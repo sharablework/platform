@@ -16,7 +16,7 @@
 		"@sharablework/cli": "workspace:*",
 		"@sharablework/connector-airtable": "^0.1.0",
 		"@sharablework/connector-google-sheets": "^0.1.0",
-		"@sharablework/connector-salesforce": "^0.1.0",
+		"@sharablework/connector-salesforce": "^0.2.0",
 		"@sharablework/core": "workspace:*",
 		"@sharablework/database": "workspace:*",
 		"@sharablework/metadata": "workspace:*",
