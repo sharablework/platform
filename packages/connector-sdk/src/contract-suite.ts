@@ -26,6 +26,32 @@ export function runContractSuite(setup: ContractSetup): void {
 			if (c.manifest.capabilities.query) expect(c.records.query).toBeTypeOf('function');
 			if (c.manifest.capabilities.aggregate) expect(c.records.aggregate).toBeTypeOf('function');
 			if (c.manifest.auth.kind === 'oauth2') expect(c.auth).toBeDefined();
+			if (c.manifest.brand?.iconUrl) {
+				expect(c.manifest.brand.iconUrl).toMatch(/^(https:\/\/|data:image\/)/);
+			}
+			if (c.manifest.connectOptions?.length) {
+				const fieldNames = new Set<string>();
+				for (const field of c.manifest.connectOptions) {
+					expect(field.name).toMatch(/^[a-z][a-zA-Z0-9_]*$/);
+					expect(fieldNames.has(field.name), `duplicate connectOption ${field.name}`).toBe(false);
+					fieldNames.add(field.name);
+					if (field.kind === 'select') {
+						expect(field.options.length, `${field.name} options`).toBeGreaterThan(0);
+					}
+				}
+				for (const field of c.manifest.connectOptions) {
+					if (field.kind === 'domain' && field.when) {
+						for (const rule of field.when) {
+							expect(fieldNames.has(rule.field), `${field.name}.when references unknown ${rule.field}`).toBe(true);
+						}
+					}
+				}
+				if (c.manifest.auth.kind === 'oauth2') {
+					expect(Boolean(c.auth?.resolveOptions || c.auth?.site)).toBe(true);
+				} else if (c.manifest.auth.kind === 'apiKey') {
+					expect(Boolean(c.resolveKeyOptions || c.keySite)).toBe(true);
+				}
+			}
 		});
 
 		it('lists objects, then describes one in the uniform model', async () => {

@@ -17,7 +17,7 @@ import {
 export { connectRemoteConnector, type HttpConnectorOptions, httpConnector } from './http-client.ts';
 export * from './types.ts';
 
-export const SDK_VERSION = '0.1.0';
+export const SDK_VERSION = '0.2.0';
 
 /** Check a connector's shape once, at start-up: every capability it claims has a handler. */
 export function defineConnector(c: Connector): Connector {

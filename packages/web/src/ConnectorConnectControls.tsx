@@ -1,41 +1,45 @@
 /**
- * Branded OAuth connection button and Advanced options popover for external systems (starting with Salesforce).
- * Keeps the default path one click — white branded Salesforce button — while tucking sandbox and custom My Domain
- * configuration into a clean Advanced popover with explicit `https://` + subdomain + domain suffix structure.
+ * Generic, SDK-driven connection controls for external systems.
+ * Renders branded connect buttons from `manifest.brand`, inline required fields directly in the form, and optional
+ * structured fields (`boolean`, `domain`, `select`, `text`, `url`) inside a gear-icon Advanced popover — with zero
+ * connector-specific code in `packages/web`.
  */
-import { Box, Button, Group, Popover, Stack, Switch, Text, TextInput } from '@mantine/core';
+import { Box, Button, Group, Popover, Select, Stack, Switch, Text, TextInput } from '@mantine/core';
 import { IconPlugConnected, IconSettings } from '@tabler/icons-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-	formatSalesforceSite,
-	isSalesforceSiteCustomized,
-	parseSalesforceSite,
-	type SalesforceSiteConfig,
-	salesforceDisplayUrl,
-	updateSalesforceSubdomain,
-} from './salesforce-site.ts';
+	applyDomainInput,
+	areRequiredOptionsFilled,
+	type ConnectOptionField,
+	type ConnectOptionValues,
+	type ConnectorBrand,
+	defaultConnectOptions,
+	hasCustomizedOptions,
+	resolveFieldPresentation,
+	seedOptionsFromLegacySite,
+	splitConnectOptions,
+	summarizeConnectOptions,
+} from './connect-options.ts';
 
-/** Official-silhouette Salesforce Cloud mark in Salesforce Cloud Blue (#00A1E0). */
-export function SalesforceLogo({ size = 20 }: { size?: number }) {
-	const height = Math.round((size * 45) / 64);
-	return (
-		<svg viewBox="0 0 64 45" width={size} height={height} aria-hidden="true" style={{ display: 'block', flex: 'none' }}>
-			<g fill="#00A1E0">
-				<circle cx="12.5" cy="23.5" r="11.5" />
-				<circle cx="23.5" cy="14" r="13" />
-				<circle cx="39" cy="15.5" r="11.5" />
-				<circle cx="51.5" cy="22.5" r="11.5" />
-				<circle cx="43" cy="29.5" r="9.5" />
-				<circle cx="27.5" cy="31.5" r="12" />
-				<circle cx="16" cy="28" r="9" />
-			</g>
-		</svg>
-	);
-}
-
-/** Connector brand icon: Salesforce cloud logo for Salesforce, generic plug icon for other systems. */
-export function ConnectorIcon({ connector, size = 16 }: { connector: string; size?: number }) {
-	if (connector === 'salesforce') return <SalesforceLogo size={Math.round(size * 1.35)} />;
+/** Connector brand icon driven by the SDK manifest's `brand.iconUrl`, falling back to a generic plug icon. */
+export function ConnectorIcon({ brand, size = 16 }: { brand?: ConnectorBrand; size?: number }) {
+	const url = brand?.iconUrl;
+	if (url && /^(https:\/\/|data:image\/)/.test(url)) {
+		return (
+			<img
+				src={url}
+				alt=""
+				aria-hidden="true"
+				style={{
+					width: Math.round(size * 1.3),
+					height: size,
+					objectFit: 'contain',
+					display: 'block',
+					flex: 'none',
+				}}
+			/>
+		);
+	}
 	return <IconPlugConnected size={size} />;
 }
 
@@ -45,12 +49,151 @@ export interface ConnectorSiteMeta {
 	help: string;
 }
 
+/** Generic renderer for a single SDK `ConnectOptionField`. */
+export function ConnectOptionInput({
+	field,
+	values,
+	onChange,
+	onEnter,
+	autoFocus,
+}: {
+	field: ConnectOptionField;
+	values: ConnectOptionValues;
+	onChange: (next: ConnectOptionValues) => void;
+	onEnter?: () => void;
+	autoFocus?: boolean;
+}) {
+	const pres = resolveFieldPresentation(field, values);
+	if (pres.hidden) return null;
+
+	if (field.kind === 'boolean') {
+		return (
+			<Switch
+				size="sm"
+				label={field.label}
+				checked={Boolean(values[field.name])}
+				onChange={(e) => onChange({ ...values, [field.name]: e.currentTarget.checked })}
+			/>
+		);
+	}
+
+	if (field.kind === 'domain') {
+		const rawVal = values[field.name];
+		const current = typeof rawVal === 'string' ? rawVal : '';
+		return (
+			<Stack gap={6}>
+				<Text size="xs" fw={500}>
+					{field.label}
+				</Text>
+				<Box className="sharable-domain-input">
+					{pres.prefix && <span className="sharable-domain-addon sharable-domain-prefix">{pres.prefix}</span>}
+					<input
+						type="text"
+						className="sharable-domain-field"
+						aria-label={field.label}
+						placeholder={pres.placeholder}
+						value={current}
+						onChange={(e) => onChange(applyDomainInput(field, e.currentTarget.value, values))}
+						onKeyDown={(e) => {
+							if (e.key === 'Enter' && onEnter) {
+								e.preventDefault();
+								onEnter();
+							}
+						}}
+						autoComplete="off"
+						spellCheck={false}
+						data-autofocus={autoFocus || undefined}
+					/>
+					{pres.suffix && <span className="sharable-domain-addon sharable-domain-suffix">{pres.suffix}</span>}
+				</Box>
+			</Stack>
+		);
+	}
+
+	if (field.kind === 'select') {
+		const current = typeof values[field.name] === 'string' ? values[field.name] : null;
+		return (
+			<Select
+				size="xs"
+				label={field.label}
+				data={field.options}
+				value={current || null}
+				onChange={(v) => onChange({ ...values, [field.name]: v ?? '' })}
+				clearable={!field.required}
+			/>
+		);
+	}
+
+	const rawVal = values[field.name];
+	const current = typeof rawVal === 'string' ? rawVal : '';
+	return (
+		<TextInput
+			size="xs"
+			type={field.kind === 'url' ? 'url' : 'text'}
+			label={field.label}
+			placeholder={pres.placeholder}
+			value={current}
+			onChange={(e) => onChange({ ...values, [field.name]: e.currentTarget.value })}
+			onKeyDown={(e) => {
+				if (e.key === 'Enter' && onEnter) {
+					e.preventDefault();
+					onEnter();
+				}
+			}}
+			data-autofocus={autoFocus || undefined}
+		/>
+	);
+}
+
+/** Render a connector's `connectOptions` inline (used by API-key connection modals and cards). */
+export function ConnectOptionsFieldList({
+	fields,
+	values,
+	onChange,
+	autoFocusFirst = false,
+}: {
+	fields: ConnectOptionField[];
+	values: ConnectOptionValues;
+	onChange: (next: ConnectOptionValues) => void;
+	autoFocusFirst?: boolean;
+}) {
+	return (
+		<>
+			{fields.map((field, idx) => (
+				<ConnectOptionInput
+					key={field.name}
+					field={field}
+					values={values}
+					onChange={onChange}
+					autoFocus={autoFocusFirst && idx === 0}
+				/>
+			))}
+		</>
+	);
+}
+
+function readStoredOptions(key: string): Partial<ConnectOptionValues> | undefined {
+	try {
+		const raw = localStorage.getItem(key);
+		if (!raw) return undefined;
+		const parsed = JSON.parse(raw);
+		if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+			return parsed as Partial<ConnectOptionValues>;
+		}
+	} catch {
+		// Ignore malformed or unavailable localStorage values.
+	}
+	return undefined;
+}
+
 export function OAuthConnectControls({
 	connectorSlug,
 	connectorLabel,
+	connectOptions,
+	brand,
 	siteMeta,
 	initialSite,
-	defaultSandbox = false,
+	defaultValues,
 	loading = false,
 	waiting = false,
 	size = 'xs',
@@ -58,69 +201,105 @@ export function OAuthConnectControls({
 }: {
 	connectorSlug: string;
 	connectorLabel: string;
+	connectOptions?: ConnectOptionField[];
+	brand?: ConnectorBrand;
 	siteMeta?: ConnectorSiteMeta;
 	initialSite?: string;
-	defaultSandbox?: boolean;
+	defaultValues?: Partial<ConnectOptionValues>;
 	loading?: boolean;
 	waiting?: boolean;
 	size?: 'xs' | 'sm';
-	onConnect: (site?: string) => void;
+	onConnect: (payload: { options?: ConnectOptionValues; site?: string }) => void;
 }) {
-	const isSalesforce = connectorSlug === 'salesforce';
-	const storageKey = `sharable:site:${connectorSlug}`;
+	const fields = useMemo(() => connectOptions ?? [], [connectOptions]);
+	const hasSdkOptions = fields.length > 0;
+	const { inline, advanced } = useMemo(() => splitConnectOptions(fields), [fields]);
+	const optionsStorageKey = `sharable:connect-options:${connectorSlug}`;
+	const legacySiteKey = `sharable:site:${connectorSlug}`;
+
 	const [advancedOpen, setAdvancedOpen] = useState(false);
-
-	const [sfConfig, setSfConfig] = useState<SalesforceSiteConfig>(() => {
-		const stored = initialSite ?? localStorage.getItem(storageKey) ?? '';
-		if (stored) return parseSalesforceSite(stored);
-		return { isSandbox: defaultSandbox, subdomain: '' };
+	const [values, setValues] = useState<ConnectOptionValues>(() => {
+		if (!hasSdkOptions) return {};
+		const stored = readStoredOptions(optionsStorageKey);
+		if (stored) return defaultConnectOptions(fields, stored);
+		const fromInitial = seedOptionsFromLegacySite(fields, initialSite ?? localStorage.getItem(legacySiteKey));
+		return defaultConnectOptions(fields, { ...defaultValues, ...fromInitial });
 	});
-	const [otherSite, setOtherSite] = useState(() => initialSite ?? localStorage.getItem(storageKey) ?? '');
+	const [legacySite, setLegacySite] = useState(() => initialSite ?? localStorage.getItem(legacySiteKey) ?? '');
 
-	// Keep sandbox default in sync when switching between Production and Sandbox tabs on ConnectionsPage.
+	// Sync when `connectOptions` arrive asynchronously after initial render, or when `defaultValues` changes (e.g. Sandbox tab).
+	const fieldsSignature = fields.map((f) => f.name).join(',');
+	const defaultSignature = JSON.stringify(defaultValues ?? {});
 	useEffect(() => {
-		if (!isSalesforce) return;
-		const stored = initialSite ?? localStorage.getItem(storageKey) ?? '';
-		if (!stored) setSfConfig((prev) => (prev.subdomain ? prev : { isSandbox: defaultSandbox, subdomain: '' }));
-	}, [defaultSandbox, isSalesforce, initialSite, storageKey]);
+		if (!hasSdkOptions) return;
+		const stored = readStoredOptions(optionsStorageKey);
+		if (stored) {
+			setValues(defaultConnectOptions(fields, stored));
+			return;
+		}
+		const fromInitial = seedOptionsFromLegacySite(fields, initialSite ?? localStorage.getItem(legacySiteKey));
+		const parsedDefaults = JSON.parse(defaultSignature) as Partial<ConnectOptionValues>;
+		setValues(defaultConnectOptions(fields, { ...parsedDefaults, ...fromInitial }));
+	}, [fieldsSignature, defaultSignature, hasSdkOptions, fields, optionsStorageKey, legacySiteKey, initialSite]);
 
-	const customized = isSalesforce ? isSalesforceSiteCustomized(sfConfig) : otherSite.trim().length > 0;
-	const resolvedSite = isSalesforce ? formatSalesforceSite(sfConfig) : otherSite.trim();
+	const customized = hasSdkOptions ? hasCustomizedOptions(fields, values) : legacySite.trim().length > 0;
+	const summary = hasSdkOptions
+		? summarizeConnectOptions(fields, values)
+		: legacySite.trim()
+			? legacySite.trim()
+			: undefined;
+	const canConnect = !hasSdkOptions || areRequiredOptionsFilled(fields, values);
 	const busy = loading || waiting;
+	const brandedLight = brand?.buttonStyle === 'branded-light';
+	const showAdvanced = advanced.length > 0 || (!hasSdkOptions && Boolean(siteMeta));
 
 	const triggerConnect = () => {
-		if (siteMeta || isSalesforce) {
+		if (hasSdkOptions) {
 			try {
-				localStorage.setItem(storageKey, resolvedSite);
+				localStorage.setItem(optionsStorageKey, JSON.stringify(values));
+			} catch {
+				// Ignore storage errors.
+			}
+			onConnect({ options: values });
+			return;
+		}
+		const trimmed = legacySite.trim();
+		if (siteMeta) {
+			try {
+				localStorage.setItem(legacySiteKey, trimmed);
 			} catch {
 				// Ignore storage errors.
 			}
 		}
-		onConnect(resolvedSite || undefined);
+		onConnect({ ...(trimmed ? { site: trimmed } : {}) });
 	};
-
-	const suffix = sfConfig.isSandbox ? '.sandbox.my.salesforce.com' : '.my.salesforce.com';
 
 	return (
 		<Stack gap={6}>
+			{inline.length > 0 && (
+				<Stack gap="xs">
+					<ConnectOptionsFieldList fields={inline} values={values} onChange={setValues} />
+				</Stack>
+			)}
 			<Group gap="xs" wrap="wrap" align="center">
 				<Button
 					type="button"
 					size={size}
-					variant={isSalesforce ? 'default' : 'filled'}
-					className={isSalesforce ? 'sharable-connect-btn-branded' : undefined}
-					leftSection={<ConnectorIcon connector={connectorSlug} size={size === 'xs' ? 14 : 16} />}
+					variant={brandedLight ? 'default' : 'filled'}
+					className={brandedLight ? 'sharable-connect-btn-branded' : undefined}
+					leftSection={<ConnectorIcon brand={brand} size={size === 'xs' ? 14 : 16} />}
 					loading={busy}
+					disabled={!canConnect}
 					onClick={triggerConnect}
 				>
 					{waiting ? `Waiting for ${connectorLabel}…` : `Connect ${connectorLabel}`}
 				</Button>
-				{(siteMeta || isSalesforce) && (
+				{showAdvanced && (
 					<Popover
 						opened={advancedOpen}
 						onChange={setAdvancedOpen}
 						position="bottom-start"
-						width={isSalesforce ? 364 : 320}
+						width={364}
 						shadow="md"
 						withArrow
 					>
@@ -139,77 +318,43 @@ export function OAuthConnectControls({
 							</Button>
 						</Popover.Target>
 						<Popover.Dropdown p="sm">
-							{isSalesforce ? (
-								<Stack gap="sm">
-									<Text size="xs" fw={600}>
-										Salesforce connection options
-									</Text>
-									<Switch
-										size="sm"
-										label="Sandbox"
-										checked={sfConfig.isSandbox}
-										onChange={(e) => {
-											const nextSandbox = e.currentTarget.checked;
-											setSfConfig((prev) => ({ ...prev, isSandbox: nextSandbox }));
-										}}
-									/>
-									<Stack gap={6}>
-										<Text size="xs" fw={500}>
-											Custom domain (optional)
-										</Text>
-										<Box className="sharable-domain-input">
-											<span className="sharable-domain-addon sharable-domain-prefix">https://</span>
-											<input
-												type="text"
-												className="sharable-domain-field"
-												aria-label="Salesforce subdomain"
-												placeholder={sfConfig.isSandbox ? 'acme--dev' : 'acme'}
-												value={sfConfig.subdomain}
-												onChange={(e) =>
-													setSfConfig(updateSalesforceSubdomain(e.currentTarget.value, sfConfig.isSandbox))
-												}
-												onKeyDown={(e) => {
-													if (e.key === 'Enter') {
-														e.preventDefault();
-														setAdvancedOpen(false);
-													}
-												}}
-												autoComplete="off"
-												spellCheck={false}
-											/>
-											<span className="sharable-domain-addon sharable-domain-suffix">{suffix}</span>
-										</Box>
-									</Stack>
-									<Group justify="flex-end">
-										<Button type="button" size="xs" variant="light" onClick={() => setAdvancedOpen(false)}>
-											Done
-										</Button>
-									</Group>
-								</Stack>
-							) : (
-								<Stack gap="sm">
+							<Stack gap="sm">
+								<Text size="xs" fw={600}>
+									{connectorLabel} connection options
+								</Text>
+								{hasSdkOptions ? (
+									advanced.map((field) => (
+										<ConnectOptionInput
+											key={field.name}
+											field={field}
+											values={values}
+											onChange={setValues}
+											onEnter={() => setAdvancedOpen(false)}
+										/>
+									))
+								) : (
 									<TextInput
 										size="xs"
 										label={siteMeta?.label}
 										placeholder={siteMeta?.placeholder}
 										description={siteMeta?.help}
-										value={otherSite}
-										onChange={(e) => setOtherSite(e.currentTarget.value)}
+										value={legacySite}
+										onChange={(e) => setLegacySite(e.currentTarget.value)}
 									/>
-									<Group justify="flex-end">
-										<Button type="button" size="xs" variant="light" onClick={() => setAdvancedOpen(false)}>
-											Done
-										</Button>
-									</Group>
-								</Stack>
-							)}
+								)}
+								<Group justify="flex-end">
+									<Button type="button" size="xs" variant="light" onClick={() => setAdvancedOpen(false)}>
+										Done
+									</Button>
+								</Group>
+							</Stack>
 						</Popover.Dropdown>
 					</Popover>
 				)}
 			</Group>
-			{customized && (
+			{summary && (
 				<Text size="xs" c="dimmed" truncate>
-					{isSalesforce ? `Using ${salesforceDisplayUrl(sfConfig)}` : `Using ${otherSite.trim()}`}
+					Using {summary}
 				</Text>
 			)}
 		</Stack>

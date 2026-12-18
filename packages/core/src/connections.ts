@@ -5,7 +5,13 @@
  * who set it up, "acting as shared").
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { type CallContext, type Credential, isConnectorError } from '@sharablework/connector-sdk';
+import {
+	type CallContext,
+	type ConnectOptionField,
+	type ConnectorBrand,
+	type Credential,
+	isConnectorError,
+} from '@sharablework/connector-sdk';
 import { type CodeDescription, codeConnector, codeError } from '@sharablework/connector-sdk/code';
 import { restConnector, restConnectorName } from '@sharablework/connector-sdk/rest';
 import type { Db, Tx } from '@sharablework/database';
@@ -169,6 +175,8 @@ export class ConnectionsService {
 			help?: string;
 			custom?: boolean;
 			site?: { label: string; placeholder: string; help: string };
+			connectOptions?: ConnectOptionField[];
+			brand?: ConnectorBrand;
 		}[]
 	> {
 		const own = await this.custom(p.workspaceId, p.environment);
@@ -234,12 +242,16 @@ export class ConnectionsService {
 		auth?: string;
 		help?: string;
 		site?: { label: string; placeholder: string; help: string };
+		connectOptions?: ConnectOptionField[];
+		brand?: ConnectorBrand;
 	}[] {
 		return (this.host.connectors?.names() ?? []).flatMap((n) => {
 			const h = this.host.connectors?.get(n);
 			if (!h) return [];
 			const site = h.connector.auth?.site ?? h.connector.keySite;
 			const key = h.connector.manifest.auth.kind === 'apiKey';
+			const connectOptions = h.connector.manifest.connectOptions;
+			const brand = h.connector.manifest.brand;
 			return [
 				{
 					name: n,
@@ -247,6 +259,8 @@ export class ConnectionsService {
 					...(key ? { auth: 'apiKey' } : {}),
 					...(key && h.connector.keyHelp ? { help: h.connector.keyHelp } : {}),
 					...(site ? { site: { label: site.label, placeholder: site.placeholder, help: site.help } } : {}),
+					...(connectOptions?.length ? { connectOptions } : {}),
+					...(brand ? { brand } : {}),
 				},
 			];
 		});
@@ -297,14 +311,25 @@ export class ConnectionsService {
 	async start(
 		p: Principal,
 		connector: string,
-		opts: { redirectUri: string; returnTo: string; site?: string },
+		opts: { redirectUri: string; returnTo: string; site?: string; options?: Record<string, unknown> },
 	): Promise<string> {
 		if (!p.memberId) throw new ProblemError('forbidden', 'Sign in to connect an account.');
 		const h = await this.resolve(p.workspaceId, p.environment, connector);
 		if (!h.connector.auth) throw new ProblemError('badRequest', `${h.connector.manifest.label} doesn't use a sign-in.`);
-		// Each customer's own sign-in address (Salesforce My Domain), checked by the connector: the secret goes there.
+		// Structured SDK options first, falling back to legacy `site` normalization.
 		let site: string | undefined;
-		if (h.connector.auth.site && opts.site?.trim()) {
+		let resolvedOptions: Record<string, string | boolean> | undefined;
+		if (opts.options && h.connector.auth.resolveOptions) {
+			try {
+				const resolved = h.connector.auth.resolveOptions(opts.options);
+				site = resolved.site;
+				resolvedOptions = resolved.values;
+			} catch (e) {
+				throw new ProblemError('validation', e instanceof Error ? e.message : String(e), [
+					{ path: 'options', code: 'invalid_options', message: e instanceof Error ? e.message : String(e) },
+				]);
+			}
+		} else if (h.connector.auth.site && opts.site?.trim()) {
 			try {
 				site = h.connector.auth.site.normalize(opts.site);
 			} catch (e) {
@@ -325,11 +350,17 @@ export class ConnectionsService {
 					connector,
 					return_to: opts.returnTo,
 					site: site ?? null,
+					options: resolvedOptions ? (JSON.stringify(resolvedOptions) as never) : null,
 					expires_at: new Date(Date.now() + STATE_TTL_MS),
 				})
 				.execute(),
 		);
-		return h.connector.auth.authorizeUrl({ redirectUri: opts.redirectUri, state, ...(site ? { site } : {}) });
+		return h.connector.auth.authorizeUrl({
+			redirectUri: opts.redirectUri,
+			state,
+			...(site ? { site } : {}),
+			...(resolvedOptions ? { options: resolvedOptions } : {}),
+		});
 	}
 
 	/** Where a connection attempt should return to, before finishing it (so an error lands there too). */
@@ -362,9 +393,20 @@ export class ConnectionsService {
 		const h = await this.resolve(row.workspace_id, row.environment, row.connector);
 		const auth = h.connector.auth;
 		if (!auth) throw new ProblemError('badRequest', 'This connector has no sign-in.');
+		const stateOptions =
+			row.options && typeof row.options === 'object' ? (row.options as Record<string, string | boolean>) : undefined;
 		let credential: Credential;
 		try {
-			credential = await auth.exchange({ code, redirectUri, state, ...(row.site ? { site: row.site } : {}) }, h.fetch);
+			credential = await auth.exchange(
+				{
+					code,
+					redirectUri,
+					state,
+					...(row.site ? { site: row.site } : {}),
+					...(stateOptions ? { options: stateOptions } : {}),
+				},
+				h.fetch,
+			);
 		} catch (e) {
 			throw asProblem(e, h.connector.manifest.label);
 		}
@@ -471,18 +513,33 @@ export class ConnectionsService {
 	}
 
 	/**
-	 * Connect a system that uses an API key (custom `rest` connectors): the person gives the key, it is tried with one
-	 * small read, and kept encrypted like any sign-in.
+	 * Connect a system that uses an API key (custom `rest` connectors, Snowflake, Supabase): the person gives the key,
+	 * it is tried with one small read, and kept encrypted like any sign-in.
 	 */
-	async connectWithKey(p: Principal, connector: string, apiKey: string, site?: string): Promise<string> {
+	async connectWithKey(
+		p: Principal,
+		connector: string,
+		apiKey: string,
+		site?: string,
+		options?: Record<string, unknown>,
+	): Promise<string> {
 		if (!p.memberId) throw new ProblemError('forbidden', 'Sign in to connect an account.');
 		const h = await this.resolve(p.workspaceId, p.environment, connector);
 		const m = h.connector.manifest;
 		if (m.auth.kind !== 'apiKey') throw new ProblemError('validation', `${m.label} doesn't connect with an API key.`);
 		if (!apiKey.trim()) throw new ProblemError('validation', `Give the API key for ${m.label}.`);
-		// Systems at the customer's own address (a Snowflake account): the key goes only to an address of theirs.
+		// Structured SDK options first, falling back to legacy `keySite`.
 		let at: string | undefined;
-		if (h.connector.keySite) {
+		let resolvedOptions: Record<string, string | boolean> | undefined;
+		if (options && h.connector.resolveKeyOptions) {
+			try {
+				const resolved = h.connector.resolveKeyOptions(options);
+				at = resolved.site;
+				resolvedOptions = resolved.values;
+			} catch (e) {
+				throw new ProblemError('validation', (e as Error).message);
+			}
+		} else if (h.connector.keySite) {
 			if (!site?.trim()) throw new ProblemError('validation', `Give your ${h.connector.keySite.label.toLowerCase()}.`);
 			try {
 				at = h.connector.keySite.normalize(site);
@@ -490,7 +547,11 @@ export class ConnectionsService {
 				throw new ProblemError('validation', (e as Error).message);
 			}
 		}
-		const credential: Credential = { apiKey: apiKey.trim(), ...(at ? { site: at } : {}) };
+		const credential: Credential = {
+			apiKey: apiKey.trim(),
+			...(at ? { site: at } : {}),
+			...(resolvedOptions ? { options: resolvedOptions } : {}),
+		};
 		const ctx = { credential, fetch: h.fetch };
 		// One small read with the key: the list, then one record of the first thing in it.
 		try {

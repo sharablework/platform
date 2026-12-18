@@ -31,7 +31,14 @@ import { IconArrowLeft, IconFlask, IconPlugConnected, IconPlus, IconTable, IconT
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { ConnectorIcon, OAuthConnectControls } from '../ConnectorConnectControls.tsx';
+import { ConnectOptionsFieldList, ConnectorIcon, OAuthConnectControls } from '../ConnectorConnectControls.tsx';
+import {
+	areRequiredOptionsFilled,
+	type ConnectOptionField,
+	type ConnectOptionValues,
+	type ConnectorBrand,
+	defaultConnectOptions,
+} from '../connect-options.ts';
 import { openOAuthPopup, popupReturnTo, waitForOAuthPopup } from '../oauth-popup.ts';
 import { useMe } from '../session.tsx';
 import { type AdminRequestView, MessageToAdmin } from './AdminRequestPage.tsx';
@@ -41,6 +48,8 @@ interface Available {
 	name: string;
 	label: string;
 	site?: { label: string; placeholder: string; help: string };
+	connectOptions?: ConnectOptionField[];
+	brand?: ConnectorBrand;
 	/** Custom connectors: how they connect, and where to find the key. */
 	auth?: string;
 	help?: string;
@@ -62,14 +71,16 @@ function KeyModal({
 	onConnected?: (connection: string) => void;
 }) {
 	const qc = useQueryClient();
+	const fields = system.connectOptions ?? [];
 	const [key, setKey] = useState('');
 	const [site, setSite] = useState('');
+	const [options, setOptions] = useState<ConnectOptionValues>(() => defaultConnectOptions(fields));
 	const save = useMutation({
 		mutationFn: () =>
 			api.post<{ connection: string }>(`/api/admin/v1/w/${ws}/connections/start${envQuery}`, {
 				connector: system.name,
 				apiKey: key,
-				...(system.site ? { site } : {}),
+				...(fields.length > 0 ? { options } : system.site ? { site } : {}),
 			}),
 		onSuccess: (r) => {
 			notifications.show({ color: 'teal', message: `${system.label} is connected.` });
@@ -87,15 +98,19 @@ function KeyModal({
 				}}
 			>
 				<Stack>
-					{system.site && (
-						<TextInput
-							label={system.site.label}
-							placeholder={system.site.placeholder}
-							description={system.site.help}
-							value={site}
-							onChange={(e) => setSite(e.currentTarget.value)}
-							data-autofocus
-						/>
+					{fields.length > 0 ? (
+						<ConnectOptionsFieldList fields={fields} values={options} onChange={setOptions} autoFocusFirst />
+					) : (
+						system.site && (
+							<TextInput
+								label={system.site.label}
+								placeholder={system.site.placeholder}
+								description={system.site.help}
+								value={site}
+								onChange={(e) => setSite(e.currentTarget.value)}
+								data-autofocus
+							/>
+						)
 					)}
 					<PasswordInput
 						label={system.name === 'snowflake' ? 'Access token' : 'API key'}
@@ -104,7 +119,7 @@ function KeyModal({
 						onChange={(e) => setKey(e.currentTarget.value)}
 						error={save.error instanceof Error ? save.error.message : undefined}
 						autoComplete="off"
-						data-autofocus={!system.site}
+						data-autofocus={!system.site && fields.length === 0}
 					/>
 					<Group justify="flex-end">
 						<Button variant="default" onClick={onClose}>
@@ -113,7 +128,10 @@ function KeyModal({
 						<Button
 							type="submit"
 							loading={save.isPending}
-							disabled={!key.trim() || (Boolean(system.site) && !site.trim())}
+							disabled={
+								!key.trim() ||
+								(fields.length > 0 ? !areRequiredOptionsFilled(fields, options) : Boolean(system.site) && !site.trim())
+							}
 						>
 							Connect
 						</Button>
@@ -266,11 +284,13 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 	const connect = useMutation({
 		mutationFn: async ({
 			connector,
+			options,
 			site,
 			popup,
 			attempt,
 		}: {
 			connector: string;
+			options?: ConnectOptionValues;
 			site?: string;
 			popup: Window | null;
 			attempt: string;
@@ -279,7 +299,7 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 			const r = await api.post<{ url: string }>(`/api/admin/v1/w/${ws}/connections/start${envQuery}`, {
 				connector,
 				returnTo: popup ? popupReturnTo(attempt) : fallbackReturnTo,
-				...(site ? { site } : {}),
+				...(options ? { options } : site ? { site } : {}),
 			});
 			return { url: r.url, connector, popup, attempt };
 		},
@@ -327,18 +347,31 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 		onError: (e) => notifications.show({ color: 'red', message: (e as Error).message }),
 	});
 	const [keyFor, setKeyFor] = useState<Available | null>(null);
-	const startOAuth = (connector: string, label: string, site?: string) => {
+	const startOAuth = (connector: string, label: string, payload?: { options?: ConnectOptionValues; site?: string }) => {
 		const popup = openOAuthPopup(label);
 		const attempt = crypto.randomUUID();
-		connect.mutate({ connector, site, popup, attempt });
+		connect.mutate({ connector, options: payload?.options, site: payload?.site, popup, attempt });
 	};
 	const start = (connector: string) => {
 		const a = q.data?.available.find((x) => x.name === connector);
-		if (a?.auth === 'apiKey') setKeyFor(a);
-		else {
-			const remembered = a?.site ? (localStorage.getItem(`sharable:site:${connector}`) ?? undefined) : undefined;
-			startOAuth(connector, a?.label ?? connector, remembered || undefined);
+		if (a?.auth === 'apiKey') {
+			setKeyFor(a);
+			return;
 		}
+		let storedOptions: ConnectOptionValues | undefined;
+		if (a?.connectOptions?.length) {
+			try {
+				const raw = localStorage.getItem(`sharable:connect-options:${connector}`);
+				if (raw) storedOptions = JSON.parse(raw) as ConnectOptionValues;
+			} catch {
+				// Ignore malformed stored options.
+			}
+		}
+		const remembered =
+			!storedOptions && a?.site ? (localStorage.getItem(`sharable:site:${connector}`) ?? undefined) : undefined;
+		startOAuth(connector, a?.label ?? connector, {
+			...(storedOptions ? { options: storedOptions } : remembered ? { site: remembered } : {}),
+		});
 	};
 	// From the AI: "paste your key here".
 	const keyParam = search.get('key');
@@ -374,11 +407,13 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 								<OAuthConnectControls
 									connectorSlug={onlyAvail.name}
 									connectorLabel={onlyAvail.label}
+									connectOptions={onlyAvail.connectOptions}
+									brand={onlyAvail.brand}
 									siteMeta={onlyAvail.site}
 									loading={connect.isPending && connect.variables?.connector === onlyAvail.name}
 									waiting={waitingConnector === onlyAvail.name}
 									size="xs"
-									onConnect={(site) => startOAuth(onlyAvail.name, onlyAvail.label, site)}
+									onConnect={(payload) => startOAuth(onlyAvail.name, onlyAvail.label, payload)}
 								/>
 							))}
 					</Stack>
@@ -387,6 +422,7 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 						<ConnectionCard
 							key={c.id}
 							c={c}
+							brand={available.find((a) => a.name === c.connector)?.brand}
 							health={q.data?.health?.[c.id]}
 							inSandbox={false}
 							connecting={
@@ -452,6 +488,7 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 						<ConnectionCard
 							key={c.id}
 							c={c}
+							brand={available.find((a) => a.name === c.connector)?.brand}
 							health={q.data?.health?.[c.id]}
 							inSandbox={inSandbox}
 							connecting={
@@ -494,12 +531,14 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 										key={a.name}
 										connectorSlug={a.name}
 										connectorLabel={a.label}
+										connectOptions={a.connectOptions}
+										brand={a.brand}
 										siteMeta={a.site}
-										defaultSandbox={inSandbox}
+										defaultValues={inSandbox ? { sandbox: true } : undefined}
 										loading={connect.isPending && connect.variables?.connector === a.name}
 										waiting={waitingConnector === a.name}
 										size="sm"
-										onConnect={(site) => startOAuth(a.name, a.label, site)}
+										onConnect={(payload) => startOAuth(a.name, a.label, payload)}
 									/>
 								),
 							)}
@@ -534,6 +573,7 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 
 function ConnectionCard({
 	c,
+	brand,
 	health,
 	inSandbox,
 	connecting,
@@ -544,6 +584,7 @@ function ConnectionCard({
 	onRemove,
 }: {
 	c: Connection;
+	brand?: ConnectorBrand;
 	health?: Health;
 	inSandbox: boolean;
 	connecting: boolean;
@@ -557,7 +598,7 @@ function ConnectionCard({
 		<Card withBorder padding="md">
 			<Group justify="space-between" wrap="nowrap">
 				<Group gap="sm" wrap="nowrap">
-					<ConnectorIcon connector={c.connector} size={20} />
+					<ConnectorIcon brand={brand} size={20} />
 					<div>
 						<Group gap={6}>
 							<Text fw={600}>{c.connectorLabel}</Text>

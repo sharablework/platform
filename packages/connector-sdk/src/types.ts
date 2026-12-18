@@ -6,10 +6,82 @@ import type { FieldDef, FieldType, Filter, SortSpec, TableDef } from '@sharablew
 
 export const CONTRACT_VERSION = '1';
 
+/** Conditional UI override on a connection option field driven by another option's value (e.g. a Sandbox toggle). */
+export interface ConnectOptionWhen {
+	field: string;
+	equals: string | boolean;
+	prefix?: string;
+	suffix?: string;
+	placeholder?: string;
+	hidden?: boolean;
+}
+
+/**
+ * Declarative, JSON-serializable schema for a connector's connection-time options (sandbox toggles, My Domain
+ * subdomains, regional endpoints, warehouses, …). Rendered generically by Sharable's UI without connector-specific code.
+ */
+export type ConnectOptionField =
+	| {
+			name: string;
+			kind: 'boolean';
+			label: string;
+			default?: boolean;
+			placement?: 'inline' | 'advanced';
+	  }
+	| {
+			name: string;
+			kind: 'domain';
+			label: string;
+			required?: boolean;
+			prefix?: string;
+			suffix?: string;
+			placeholder?: string;
+			/** Alternate host suffixes stripped automatically when a person pastes a full URL into the subdomain input. */
+			stripSuffixes?: string[];
+			/** Conditional overrides driven by another option's value (e.g. switching suffix when sandbox is on). */
+			when?: ConnectOptionWhen[];
+			placement?: 'inline' | 'advanced';
+	  }
+	| {
+			name: string;
+			kind: 'select';
+			label: string;
+			required?: boolean;
+			options: { value: string; label: string }[];
+			default?: string;
+			placement?: 'inline' | 'advanced';
+	  }
+	| {
+			name: string;
+			kind: 'text' | 'url';
+			label: string;
+			required?: boolean;
+			placeholder?: string;
+			placement?: 'inline' | 'advanced';
+	  };
+
+/** Optional branding hints for a connector's connect button and connection cards. */
+export interface ConnectorBrand {
+	/** Brand icon URL (`https://` or `data:image/svg+xml`) rendered inside the connect button and cards. */
+	iconUrl?: string;
+	/** `'branded-light'` renders a crisp white branded OAuth button; `'default'` uses Sharable's standard button. */
+	buttonStyle?: 'branded-light' | 'default';
+}
+
+/** Validated and normalized result returned by a connector's `resolveOptions` handler. */
+export interface ResolvedConnectOptions {
+	/** Normalized sign-in / API host URL (passed as `site` to OAuth handlers or stored in the credential). */
+	site?: string;
+	/** Additional validated options kept across the OAuth round-trip and/or stored in the credential. */
+	values?: Record<string, string | boolean>;
+}
+
 export interface ConnectorManifest {
 	name: string;
 	label: string;
 	iconUrl?: string;
+	brand?: ConnectorBrand;
+	connectOptions?: ConnectOptionField[];
 	contractVersion: typeof CONTRACT_VERSION;
 	auth: { kind: 'oauth2' | 'apiKey' | 'basic' | 'none'; scopes?: string[] };
 	capabilities: {
@@ -141,16 +213,34 @@ export interface AuthHandlers {
 	 * For vendors where each customer signs in at their own address (Salesforce My Domain): what to ask the person,
 	 * and how to read their answer into the address the sign-in goes to. `normalize` throws an Error, in plain words,
 	 * for anything that isn't the vendor's: the platform sends its client secret there.
+	 *
+	 * New connectors should prefer `manifest.connectOptions` + `resolveOptions` for structured multi-field options.
 	 */
 	site?: { label: string; placeholder: string; help: string; normalize(input: string): string };
+	/**
+	 * Validate and normalize structured `manifest.connectOptions` values before starting OAuth. Throw an Error in plain
+	 * words if any value is invalid or points outside the vendor's own hosts.
+	 */
+	resolveOptions?(options: Record<string, unknown>): ResolvedConnectOptions;
 	/** The vendor's consent page. `site` is the normalised address, when the connector has one. */
-	authorizeUrl(p: { redirectUri: string; state: string; site?: string }): string;
+	authorizeUrl(p: {
+		redirectUri: string;
+		state: string;
+		site?: string;
+		options?: Record<string, string | boolean>;
+	}): string;
 	/**
 	 * Exchange the code from the vendor's redirect for a credential (which keeps the site for refreshes). `state` is
 	 * the one `authorizeUrl` got, for vendors that need a PKCE verifier derived from it.
 	 */
 	exchange(
-		p: { code: string; redirectUri: string; site?: string; state?: string },
+		p: {
+			code: string;
+			redirectUri: string;
+			site?: string;
+			options?: Record<string, string | boolean>;
+			state?: string;
+		},
 		fetchImpl: typeof fetch,
 	): Promise<Credential>;
 	refresh(credential: Credential, fetchImpl: typeof fetch): Promise<Credential>;
@@ -185,6 +275,11 @@ export interface Connector {
 	 * vendor's: the key is sent there. The address is kept in the credential as `site`.
 	 */
 	keySite?: { label: string; placeholder: string; help: string; normalize(input: string): string };
+	/**
+	 * Validate and normalize structured `manifest.connectOptions` values for API-key connectors. Throw an Error in plain
+	 * words if any value is invalid or points outside the vendor's own hosts.
+	 */
+	resolveKeyOptions?(options: Record<string, unknown>): ResolvedConnectOptions;
 	/** For key connectors: the key, in the person's words (where to make one). */
 	keyHelp?: string;
 	catalog(ctx: CallContext, req: { object?: string }): Promise<{ objects: CatalogObject[] }>;
