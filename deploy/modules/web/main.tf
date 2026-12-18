@@ -67,6 +67,13 @@ variable "price_class" {
   default = "PriceClass_100"
 }
 
+variable "smoke_test_token" {
+  description = "Optional shared token allowing CI smoke tests (`GET /api/health` and `GET /`) to bypass WAF IP reputation blocks on shared GitHub Actions runner IPs."
+  type        = string
+  default     = null
+  sensitive   = true
+}
+
 data "aws_caller_identity" "current" {}
 
 locals {
@@ -262,6 +269,86 @@ resource "aws_wafv2_web_acl" "this" {
 
   default_action {
     allow {}
+  }
+
+  # Allow CI smoke tests on `GET /api/health` and `GET /` when carrying the cell's smoke token so flagged shared
+  # GitHub Actions runner IPs never fail a healthy deployment. Every other path stays behind full WAF protection.
+  dynamic "rule" {
+    for_each = var.smoke_test_token != null ? [1] : []
+    content {
+      name     = "ci-smoke-test"
+      priority = 0
+      action {
+        allow {}
+      }
+      statement {
+        and_statement {
+          statement {
+            byte_match_statement {
+              search_string         = var.smoke_test_token
+              positional_constraint = "EXACTLY"
+              field_to_match {
+                single_header {
+                  name = "x-sharable-smoke-token"
+                }
+              }
+              text_transformation {
+                priority = 0
+                type     = "NONE"
+              }
+            }
+          }
+          statement {
+            byte_match_statement {
+              search_string         = "GET"
+              positional_constraint = "EXACTLY"
+              field_to_match {
+                method {}
+              }
+              text_transformation {
+                priority = 0
+                type     = "NONE"
+              }
+            }
+          }
+          statement {
+            or_statement {
+              statement {
+                byte_match_statement {
+                  search_string         = "/api/health"
+                  positional_constraint = "EXACTLY"
+                  field_to_match {
+                    uri_path {}
+                  }
+                  text_transformation {
+                    priority = 0
+                    type     = "NONE"
+                  }
+                }
+              }
+              statement {
+                byte_match_statement {
+                  search_string         = "/"
+                  positional_constraint = "EXACTLY"
+                  field_to_match {
+                    uri_path {}
+                  }
+                  text_transformation {
+                    priority = 0
+                    type     = "NONE"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      visibility_config {
+        cloudwatch_metrics_enabled = true
+        metric_name                = "${var.name}-ci-smoke-test"
+        sampled_requests_enabled   = true
+      }
+    }
   }
 
   rule {

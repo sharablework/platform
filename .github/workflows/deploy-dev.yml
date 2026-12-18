@@ -98,7 +98,11 @@ jobs:
         id: params
         run: |
           aws ssm get-parameters-by-path --path /sharable/dev/ --query 'Parameters[].[Name,Value]' --output text |
-            while read -r name value; do echo "${name##*/}=$value"; done >> "$GITHUB_OUTPUT"
+            while read -r name value; do
+              key="${name##*/}"
+              if [ "$key" = "smoke_test_token" ]; then echo "::add-mask::$value"; fi
+              echo "$key=$value" >> "$GITHUB_OUTPUT"
+            done
 
       # --- API image ---------------------------------------------------------------------------------------------
       - uses: aws-actions/amazon-ecr-login@v2
@@ -232,10 +236,22 @@ jobs:
       - name: Smoke test
         env:
           URL: ${{ steps.params.outputs.public_url }}
+          SMOKE_TOKEN: ${{ steps.params.outputs.smoke_test_token }}
         run: |
-          for _ in $(seq 1 20); do
-            if curl -fsS "$URL/api/health" && curl -fsS -o /dev/null "$URL/"; then echo; echo "Dev cell is up at $URL"; exit 0; fi
+          HDR=()
+          if [ -n "$SMOKE_TOKEN" ]; then HDR=(-H "x-sharable-smoke-token: $SMOKE_TOKEN"); fi
+          for attempt in $(seq 1 20); do
+            health_code=$(curl -sS "${HDR[@]}" -D /tmp/smoke-health.hdr -o /tmp/smoke-health.body -w '%{http_code}' "$URL/api/health" || echo 000)
+            root_code=$(curl -sS "${HDR[@]}" -D /tmp/smoke-root.hdr -o /dev/null -w '%{http_code}' "$URL/" || echo 000)
+            if [ "$health_code" = "200" ] && [ "$root_code" = "200" ]; then
+              cat /tmp/smoke-health.body
+              echo
+              echo "Dev cell is up at $URL"
+              exit 0
+            fi
+            echo "Attempt $attempt/20: /api/health=$health_code, /=$root_code"
+            if [ "$health_code" != "200" ]; then head -n 12 /tmp/smoke-health.hdr 2>/dev/null || true; fi
             sleep 15
           done
-          echo "::error::$URL/api/health did not answer"
+          echo "::error::$URL/api/health did not answer (last status: /api/health=$health_code, /=$root_code)"
           exit 1
