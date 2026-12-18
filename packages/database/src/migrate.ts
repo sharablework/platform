@@ -39,6 +39,7 @@ import * as m0033 from './migrations/0033_invite_reminders.ts';
 import * as m0034 from './migrations/0034_access_list_from_definitions.ts';
 import * as m0035 from './migrations/0035_notifications.ts';
 import * as m0036 from './migrations/0036_slack.ts';
+import * as m0037 from './migrations/0037_connection_options.ts';
 
 export interface MigrationOptions {
 	appRole: string;
@@ -88,6 +89,7 @@ export const MIGRATIONS: Migration[] = [
 	m0034,
 	m0035,
 	m0036,
+	m0037,
 ];
 
 // biome-ignore lint/suspicious/noExplicitAny: migrations run on any schema

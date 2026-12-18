@@ -16,6 +16,7 @@ import { googleSheetsConnector } from '@sharablework/connector-google-sheets';
 import { fakeGoogleSheets } from '@sharablework/connector-google-sheets/fake';
 import { salesforceConnector } from '@sharablework/connector-salesforce';
 import { fakeSalesforce } from '@sharablework/connector-salesforce/fake';
+import type { ConnectOptionField, Connector, ConnectorBrand } from '@sharablework/connector-sdk';
 import { snowflakeConnector } from '@sharablework/connector-snowflake';
 import { supabaseConnector } from '@sharablework/connector-supabase';
 import { fakeSupabase } from '@sharablework/connector-supabase/fake';
@@ -26,15 +27,147 @@ export const FAKE_SALESFORCE_PATH = '/api/dev/fake-salesforce';
 export const FAKE_GOOGLE_PATH = '/api/dev/fake-google';
 export const FAKE_AIRTABLE_PATH = '/api/dev/fake-airtable';
 
+const SALESFORCE_ICON_SVG =
+	'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 45"><g fill="#00A1E0">' +
+	'<circle cx="12.5" cy="23.5" r="11.5"/><circle cx="23.5" cy="14" r="13"/><circle cx="39" cy="15.5" r="11.5"/>' +
+	'<circle cx="51.5" cy="22.5" r="11.5"/><circle cx="43" cy="29.5" r="9.5"/><circle cx="27.5" cy="31.5" r="12"/>' +
+	'<circle cx="16" cy="28" r="9"/></g></svg>';
+
+const SALESFORCE_BRAND: ConnectorBrand = {
+	iconUrl: `data:image/svg+xml,${encodeURIComponent(SALESFORCE_ICON_SVG)}`,
+	buttonStyle: 'branded-light',
+};
+
+const SALESFORCE_CONNECT_OPTIONS: ConnectOptionField[] = [
+	{
+		name: 'sandbox',
+		kind: 'boolean',
+		label: 'Sandbox',
+		placement: 'advanced',
+	},
+	{
+		name: 'subdomain',
+		kind: 'domain',
+		label: 'Custom domain (optional)',
+		prefix: 'https://',
+		suffix: '.my.salesforce.com',
+		placeholder: 'acme',
+		stripSuffixes: [
+			'.my.salesforce-setup.com',
+			'.lightning.force.com',
+			'.sandbox.my.salesforce-setup.com',
+			'.sandbox.lightning.force.com',
+		],
+		when: [
+			{
+				field: 'sandbox',
+				equals: true,
+				suffix: '.sandbox.my.salesforce.com',
+				placeholder: 'acme--dev',
+			},
+		],
+		placement: 'advanced',
+	},
+];
+
+const SNOWFLAKE_CONNECT_OPTIONS: ConnectOptionField[] = [
+	{
+		name: 'account',
+		kind: 'domain',
+		label: 'Your Snowflake account',
+		required: true,
+		prefix: 'https://',
+		suffix: '.snowflakecomputing.com',
+		placeholder: 'orgname-account',
+		placement: 'inline',
+	},
+];
+
+/**
+ * Populate SDK `connectOptions`, `brand`, and `resolveOptions` on published connector packages that haven't yet
+ * shipped them natively. When a connector package declares its own, those take precedence untouched.
+ */
+function withSalesforceOptions(connector: Connector): Connector {
+	const hasOptions = Boolean(connector.manifest.connectOptions?.length);
+	const hasBrand = Boolean(connector.manifest.brand);
+	const hasResolver = Boolean(connector.auth?.resolveOptions);
+	if (hasOptions && hasBrand && hasResolver) return connector;
+	return {
+		...connector,
+		manifest: {
+			...connector.manifest,
+			...(!hasBrand ? { brand: SALESFORCE_BRAND } : {}),
+			...(!hasOptions ? { connectOptions: SALESFORCE_CONNECT_OPTIONS } : {}),
+		},
+		...(connector.auth
+			? {
+					auth: {
+						...connector.auth,
+						...(!hasResolver
+							? {
+									resolveOptions(options: Record<string, unknown>) {
+										const sandbox = Boolean(options.sandbox);
+										const rawSub = typeof options.subdomain === 'string' ? options.subdomain.trim() : '';
+										const normalize = connector.auth?.site?.normalize;
+										const values: Record<string, string | boolean> = {
+											sandbox,
+											...(rawSub ? { subdomain: rawSub } : {}),
+										};
+										if (!rawSub) {
+											if (!sandbox) return { values };
+											const site = normalize ? normalize('sandbox') : 'https://test.salesforce.com';
+											return { site, values };
+										}
+										const candidate = /^[a-z0-9-]+$/i.test(rawSub)
+											? sandbox
+												? `${rawSub}.sandbox.my.salesforce.com`
+												: `${rawSub}.my.salesforce.com`
+											: rawSub;
+										const site = normalize ? normalize(candidate) : `https://${candidate}`;
+										return { site, values };
+									},
+								}
+							: {}),
+					},
+				}
+			: {}),
+	};
+}
+
+function withSnowflakeOptions(connector: Connector): Connector {
+	const hasOptions = Boolean(connector.manifest.connectOptions?.length);
+	const hasResolver = Boolean(connector.resolveKeyOptions);
+	if (hasOptions && hasResolver) return connector;
+	return {
+		...connector,
+		manifest: {
+			...connector.manifest,
+			...(!hasOptions ? { connectOptions: SNOWFLAKE_CONNECT_OPTIONS } : {}),
+		},
+		...(!hasResolver
+			? {
+					resolveKeyOptions(options: Record<string, unknown>) {
+						const raw = typeof options.account === 'string' ? options.account.trim() : '';
+						if (!raw) throw new Error('Give your Snowflake account.');
+						const site = connector.keySite ? connector.keySite.normalize(raw) : raw;
+						return { site, values: { account: raw } };
+					},
+				}
+			: {}),
+	};
+}
+
 export function connectorsFromEnv(env: Record<string, string | undefined>, apiUrl: string): ConnectorsPort | undefined {
 	const handles = new Map<string, ConnectorHandle>();
 	if (env.SALESFORCE_CLIENT_ID && env.SALESFORCE_CLIENT_SECRET) {
 		handles.set('salesforce', {
-			connector: salesforceConnector({
-				clientId: env.SALESFORCE_CLIENT_ID,
-				clientSecret: env.SALESFORCE_CLIENT_SECRET,
-				loginUrl: env.SALESFORCE_LOGIN_URL,
-			}),
+			connector: withSalesforceOptions(
+				salesforceConnector({
+					clientId: env.SALESFORCE_CLIENT_ID,
+					clientSecret: env.SALESFORCE_CLIENT_SECRET,
+					loginUrl: env.SALESFORCE_LOGIN_URL,
+				}),
+			),
 			fetch,
 		});
 	} else if (env.SHARABLE_FAKE_SALESFORCE === '1' && env.SHARABLE_HOST !== 'cloud') {
@@ -59,7 +192,8 @@ export function connectorsFromEnv(env: Record<string, string | undefined>, apiUr
 		handles.set('airtable', fakeAirtableHandle(`${api}${FAKE_AIRTABLE_PATH}`));
 	}
 	if (env.SHARABLE_FAKE_SNOWFLAKE === '1' && local) handles.set('snowflake', fakeSnowflakeHandle());
-	else if (env.SHARABLE_SNOWFLAKE !== '0') handles.set('snowflake', { connector: snowflakeConnector(), fetch });
+	else if (env.SHARABLE_SNOWFLAKE !== '0')
+		handles.set('snowflake', { connector: withSnowflakeOptions(snowflakeConnector()), fetch });
 	if (env.SHARABLE_FAKE_SUPABASE === '1' && local) handles.set('supabase', fakeSupabaseHandle());
 	else if (env.SHARABLE_SUPABASE !== '0') handles.set('supabase', { connector: supabaseConnector(), fetch });
 	return handles.size ? connectorsPort(handles) : undefined;
@@ -78,7 +212,7 @@ export function fakeSupabaseHandle(): ConnectorHandle {
 export function fakeSnowflakeHandle(): ConnectorHandle {
 	let fake: Promise<{ fetch: typeof fetch }> | undefined;
 	return {
-		connector: snowflakeConnector(),
+		connector: withSnowflakeOptions(snowflakeConnector()),
 		fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
 			fake ??= import('@sharablework/connector-snowflake/fake').then((m) => m.fakeSnowflake());
 			return (await fake).fetch(input, init);
@@ -105,7 +239,7 @@ export function fakeAirtableHandle(authUrl: string): ConnectorHandle {
 export function fakeSalesforceHandle(loginUrl: string): ConnectorHandle {
 	const fake = fakeSalesforce();
 	return {
-		connector: salesforceConnector({ clientId: 'fake', clientSecret: 'fake', loginUrl }),
+		connector: withSalesforceOptions(salesforceConnector({ clientId: 'fake', clientSecret: 'fake', loginUrl })),
 		fetch: fake.fetch,
 	};
 }

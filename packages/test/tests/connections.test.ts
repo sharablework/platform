@@ -45,9 +45,26 @@ describe('connections and live tables', () => {
 
 		const list = await maker.request('GET', admin('/connections'));
 		expect(list.body.available).toEqual([
-			{ name: 'salesforce', label: 'Salesforce', site: expect.objectContaining({ label: 'Your Salesforce address' }) },
+			expect.objectContaining({
+				name: 'salesforce',
+				label: 'Salesforce',
+				site: expect.objectContaining({ label: 'Your Salesforce address' }),
+				brand: expect.objectContaining({ buttonStyle: 'branded-light' }),
+				connectOptions: [
+					expect.objectContaining({ name: 'sandbox', kind: 'boolean', placement: 'advanced' }),
+					expect.objectContaining({ name: 'subdomain', kind: 'domain', suffix: '.my.salesforce.com' }),
+				],
+			}),
 		]);
-		// An address that isn't Salesforce's is refused before anything is sent there.
+		// Structured SDK options resolve to the expected Salesforce login host.
+		const sandboxStart = await maker.request('POST', admin('/connections/start'), {
+			connector: 'salesforce',
+			returnTo: '/studio',
+			options: { sandbox: true, subdomain: 'acme--dev' },
+		});
+		expect(sandboxStart.status).toBe(200);
+		expect(new URL(sandboxStart.body.url).origin).toBe('https://acme--dev.sandbox.my.salesforce.com');
+		// An address that isn't Salesforce's is refused before anything is sent there (both legacy `site` and `options`).
 		const bad = await maker.request('POST', admin('/connections/start'), {
 			connector: 'salesforce',
 			returnTo: '/studio',
@@ -55,6 +72,13 @@ describe('connections and live tables', () => {
 		});
 		expect(bad.status).toBe(422);
 		expect(bad.body.detail).toMatch(/isn't a Salesforce address/);
+		const badOptions = await maker.request('POST', admin('/connections/start'), {
+			connector: 'salesforce',
+			returnTo: '/studio',
+			options: { sandbox: false, subdomain: 'login.evil.example' },
+		});
+		expect(badOptions.status).toBe(422);
+		expect(badOptions.body.detail).toMatch(/isn't a Salesforce address/);
 		expect(list.body.items).toEqual([
 			expect.objectContaining({ name: 'salesforce', account: 'Ada Admin', status: 'active', mine: true }),
 		]);

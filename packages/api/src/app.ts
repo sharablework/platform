@@ -729,6 +729,10 @@ export function createApp(
 	);
 	admin.post('/connections/start', async (c) => {
 		const body = await jsonBody(c);
+		const options =
+			body.options && typeof body.options === 'object' && !Array.isArray(body.options)
+				? (body.options as Record<string, unknown>)
+				: undefined;
 		// A system that connects with an API key: no sign-in page, the key is tried and kept.
 		if (typeof body.apiKey === 'string')
 			return c.json({
@@ -737,6 +741,7 @@ export function createApp(
 					String(body.connector ?? ''),
 					body.apiKey,
 					typeof body.site === 'string' ? body.site : undefined,
+					options,
 				),
 			});
 		const returnTo = typeof body.returnTo === 'string' && body.returnTo.startsWith('/') ? body.returnTo : '/';
@@ -744,6 +749,7 @@ export function createApp(
 			redirectUri: connectionCallback,
 			returnTo,
 			...(typeof body.site === 'string' ? { site: body.site } : {}),
+			...(options ? { options } : {}),
 		});
 		return c.json({ url });
 	});

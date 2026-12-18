@@ -195,6 +195,31 @@ test('Salesforce connect card uses branded button, Advanced popover for sandbox/
 					{
 						name: 'salesforce',
 						label: 'Salesforce',
+						brand: {
+							iconUrl:
+								'data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2045%22%3E%3Ccircle%20cx%3D%2232%22%20cy%3D%2222%22%20r%3D%2220%22%20fill%3D%22%2300A1E0%22%2F%3E%3C%2Fsvg%3E',
+							buttonStyle: 'branded-light',
+						},
+						connectOptions: [
+							{ name: 'sandbox', kind: 'boolean', label: 'Sandbox', placement: 'advanced' },
+							{
+								name: 'subdomain',
+								kind: 'domain',
+								label: 'Custom domain (optional)',
+								prefix: 'https://',
+								suffix: '.my.salesforce.com',
+								placeholder: 'acme',
+								when: [
+									{
+										field: 'sandbox',
+										equals: true,
+										suffix: '.sandbox.my.salesforce.com',
+										placeholder: 'acme--dev',
+									},
+								],
+								placement: 'advanced',
+							},
+						],
 						site: {
 							label: 'Your Salesforce address',
 							placeholder: 'acme.my.salesforce.com',
@@ -252,7 +277,7 @@ test('Salesforce connect card uses branded button, Advanced popover for sandbox/
 	await expect(popover.getByText(/Leave blank for standard/)).toHaveCount(0);
 	await expect(popover.getByText(/Sign-in address:/)).toHaveCount(0);
 
-	const subdomain = popover.getByRole('textbox', { name: 'Salesforce subdomain' });
+	const subdomain = popover.getByRole('textbox', { name: 'Custom domain (optional)' });
 	await subdomain.fill('acme--dev');
 	await popover.getByRole('switch', { name: 'Sandbox' }).click();
 	await expect(popover.getByText('.sandbox.my.salesforce.com', { exact: true })).toBeVisible();
@@ -270,7 +295,7 @@ test('Salesforce connect card uses branded button, Advanced popover for sandbox/
 	expect(startPayloads).toHaveLength(1);
 	expect(startPayloads[0]).toMatchObject({
 		connector: 'salesforce',
-		site: 'acme--dev.sandbox.my.salesforce.com',
+		options: { sandbox: true, subdomain: 'acme--dev' },
 	});
 	expect(String(startPayloads[0].returnTo)).toMatch(/^\/oauth\/connection-complete\?attempt=/);
 	await expect(page.getByText('Salesforce connected')).toBeVisible();

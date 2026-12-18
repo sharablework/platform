@@ -287,7 +287,13 @@ export function builderTools(core: Core): ToolDef[] {
 					.string()
 					.optional()
 					.describe(
-						'Salesforce: the address the person opens Salesforce at (e.g. acme.my.salesforce.com, or "sandbox"). Ask them; leave out for login.salesforce.com. Many orgs only accept their own address.',
+						'Legacy single-string address override (e.g. acme.my.salesforce.com, or "sandbox"). Prefer `options` when the connector declares `connectOptions`.',
+					),
+				options: z
+					.record(z.string(), z.union([z.string(), z.boolean()]))
+					.optional()
+					.describe(
+						'Structured connection options declared by the connector (e.g. { sandbox: true, subdomain: "acme--dev" } for Salesforce).',
 					),
 				environment: z
 					.string()
@@ -336,6 +342,7 @@ export function builderTools(core: Core): ToolDef[] {
 					redirectUri: `${ctx.apiUrl ?? ctx.webUrl}/api/connections/callback`,
 					returnTo,
 					...(a.site ? { site: a.site } : {}),
+					...(a.options ? { options: a.options } : {}),
 				});
 				return {
 					connector: connector.label,

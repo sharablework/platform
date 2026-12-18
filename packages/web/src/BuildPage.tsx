@@ -52,7 +52,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { type Conversation, ResizeHandle, useBuildPaneWidth } from './build-layout.tsx';
-import { OAuthConnectControls } from './ConnectorConnectControls.tsx';
+import { ConnectOptionsFieldList, OAuthConnectControls } from './ConnectorConnectControls.tsx';
+import {
+	areRequiredOptionsFilled,
+	type ConnectOptionField,
+	type ConnectOptionValues,
+	type ConnectorBrand,
+	defaultConnectOptions,
+} from './connect-options.ts';
 import {
 	BuilderBar,
 	PREVIEW_COMMAND,
@@ -991,6 +998,8 @@ interface AvailableConnector {
 	auth?: string;
 	help?: string;
 	site?: { label: string; placeholder: string; help: string };
+	connectOptions?: ConnectOptionField[];
+	brand?: ConnectorBrand;
 }
 
 interface ExistingConnection {
@@ -1049,9 +1058,15 @@ function ConnectCard({
 	const existing = matches.find((c) => c.mine) ?? matches[0];
 	const connectorSlug = avail?.name ?? prompt.connectorName;
 	const isApiKey = prompt.auth === 'apiKey' || avail?.auth === 'apiKey';
+	const keyOptionsFields = avail?.connectOptions ?? [];
 	const [site, setSite] = useState(
 		() => prompt.site ?? localStorage.getItem(`sharable:site:${prompt.connectorName}`) ?? '',
 	);
+	const [keyOptions, setKeyOptions] = useState<ConnectOptionValues>(() => defaultConnectOptions(keyOptionsFields));
+	const keyFieldsSig = keyOptionsFields.map((f) => f.name).join(',');
+	useEffect(() => {
+		if (keyOptionsFields.length > 0) setKeyOptions((prev) => defaultConnectOptions(keyOptionsFields, prev));
+	}, [keyFieldsSig, keyOptionsFields]);
 	const [apiKey, setApiKey] = useState('');
 	const [waitingForPopup, setWaitingForPopup] = useState(false);
 	const cancelWaitRef = useRef<(() => void) | null>(null);
@@ -1067,10 +1082,12 @@ function ConnectCard({
 
 	const startOAuth = useMutation({
 		mutationFn: async ({
+			options: chosenOptions,
 			site: chosenSite,
 			popup,
 			attempt,
 		}: {
+			options?: ConnectOptionValues;
 			site?: string;
 			popup: Window | null;
 			attempt: string;
@@ -1079,7 +1096,7 @@ function ConnectCard({
 			const r = await api.post<{ url: string }>(`/api/admin/v1/w/${ws}/connections/start${envQuery}`, {
 				connector: connectorSlug,
 				returnTo: popup ? popupReturnTo(attempt) : returnTo,
-				...(trimmed ? { site: trimmed } : {}),
+				...(chosenOptions ? { options: chosenOptions } : trimmed ? { site: trimmed } : {}),
 			});
 			return { url: r.url, popup, attempt };
 		},
@@ -1118,7 +1135,7 @@ function ConnectCard({
 			api.post(`/api/admin/v1/w/${ws}/connections/start${envQuery}`, {
 				connector: connectorSlug,
 				apiKey,
-				...(avail?.site ? { site: site.trim() } : {}),
+				...(keyOptionsFields.length > 0 ? { options: keyOptions } : avail?.site ? { site: site.trim() } : {}),
 			}),
 		onSuccess: () => {
 			setApiKey('');
@@ -1169,15 +1186,19 @@ function ConnectCard({
 					}}
 				>
 					<Stack gap="xs">
-						{avail?.site && (
-							<TextInput
-								size="xs"
-								label={avail.site.label}
-								placeholder={avail.site.placeholder}
-								description={avail.site.help}
-								value={site}
-								onChange={(e) => setSite(e.currentTarget.value)}
-							/>
+						{keyOptionsFields.length > 0 ? (
+							<ConnectOptionsFieldList fields={keyOptionsFields} values={keyOptions} onChange={setKeyOptions} />
+						) : (
+							avail?.site && (
+								<TextInput
+									size="xs"
+									label={avail.site.label}
+									placeholder={avail.site.placeholder}
+									description={avail.site.help}
+									value={site}
+									onChange={(e) => setSite(e.currentTarget.value)}
+								/>
+							)
 						)}
 						<PasswordInput
 							size="xs"
@@ -1194,7 +1215,12 @@ function ConnectCard({
 								size="xs"
 								leftSection={<IconPlugConnected size={14} />}
 								loading={saveKey.isPending}
-								disabled={!apiKey.trim() || (Boolean(avail?.site) && !site.trim())}
+								disabled={
+									!apiKey.trim() ||
+									(keyOptionsFields.length > 0
+										? !areRequiredOptionsFilled(keyOptionsFields, keyOptions)
+										: Boolean(avail?.site) && !site.trim())
+								}
 							>
 								Connect {prompt.connector}
 							</Button>
@@ -1223,17 +1249,19 @@ function ConnectCard({
 				<OAuthConnectControls
 					connectorSlug={connectorSlug}
 					connectorLabel={prompt.connector}
+					connectOptions={avail?.connectOptions}
+					brand={avail?.brand}
 					siteMeta={avail?.site}
 					initialSite={prompt.site}
-					defaultSandbox={env !== 'production'}
+					defaultValues={env !== 'production' ? { sandbox: true } : undefined}
 					loading={startOAuth.isPending}
 					waiting={waitingForPopup}
 					size="xs"
-					onConnect={(chosenSite) => {
+					onConnect={({ options, site: chosenSite }) => {
 						// Open the popup synchronously inside the click handler so browsers never block it.
 						const popup = openOAuthPopup(prompt.connector);
 						const attempt = crypto.randomUUID();
-						startOAuth.mutate({ site: chosenSite, popup, attempt });
+						startOAuth.mutate({ options, site: chosenSite, popup, attempt });
 					}}
 				/>
 			</Stack>

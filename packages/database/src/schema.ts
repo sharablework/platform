@@ -336,6 +336,8 @@ export interface ConnectionStatesTable {
 	return_to: string;
 	/** The address the person signs in at, for connectors that have one (Salesforce My Domain). */
 	site: string | null;
+	/** Validated structured connection options (SDK `manifest.connectOptions`) kept across the OAuth round-trip. */
+	options: Record<string, string | boolean> | null;
 	expires_at: Timestamp;
 }
 
