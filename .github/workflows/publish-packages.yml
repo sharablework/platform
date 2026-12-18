@@ -128,8 +128,8 @@ jobs:
               echo "@sharablework:registry=https://npm.pkg.github.com"
               echo "//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}"
             } >> "${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}"
-            pnpm config set --location user "@sharablework:registry" "https://npm.pkg.github.com"
-            pnpm config set --location user "//npm.pkg.github.com/:_authToken" "$GITHUB_TOKEN"
+            pnpm config set --location global "@sharablework:registry" "https://npm.pkg.github.com"
+            pnpm config set --location global "//npm.pkg.github.com/:_authToken" "$GITHUB_TOKEN"
             export NODE_AUTH_TOKEN="$GITHUB_TOKEN"
           else
             export NODE_AUTH_TOKEN="$NPM_TOKEN"
