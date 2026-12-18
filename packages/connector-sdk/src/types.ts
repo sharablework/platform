@@ -211,4 +211,15 @@ export class ConnectorError extends Error {
 	}
 }
 
+/**
+ * Type guard that matches `ConnectorError` even across separate `@sharablework/connector-sdk` copies
+ * (for example, standalone npm connector packages loaded alongside the platform's workspace SDK).
+ */
+export function isConnectorError(e: unknown): e is ConnectorError {
+	return (
+		e instanceof ConnectorError ||
+		(e instanceof Error && e.name === 'ConnectorError' && typeof (e as { problem?: unknown }).problem === 'string')
+	);
+}
+
 export type { FieldType, Filter, SortSpec };

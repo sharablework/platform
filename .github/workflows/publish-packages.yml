@@ -70,10 +70,14 @@ jobs:
           registry-url: "https://registry.npmjs.org"
           cache: pnpm
 
+      - name: Configure GitHub Packages read auth
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm config set --location global "//npm.pkg.github.com/:_authToken" "$GITHUB_TOKEN"
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm vitest run packages/expressions packages/metadata packages/connector-sdk packages/extension-sdk packages/cli connectors
+      - run: pnpm vitest run packages/expressions packages/metadata packages/connector-sdk packages/extension-sdk packages/cli
 
       - name: Determine publish flags
         id: opts

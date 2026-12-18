@@ -233,58 +233,6 @@ importers:
         specifier: 4.1.12
         version: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@24.19.4)(vite@8.3.4(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
-  connectors/airtable:
-    dependencies:
-      '@sharablework/connector-sdk':
-        specifier: workspace:*
-        version: link:../../packages/connector-sdk
-      '@sharablework/metadata':
-        specifier: workspace:*
-        version: link:../../packages/metadata
-
-  connectors/google-sheets:
-    dependencies:
-      '@sharablework/connector-sdk':
-        specifier: workspace:*
-        version: link:../../packages/connector-sdk
-      '@sharablework/metadata':
-        specifier: workspace:*
-        version: link:../../packages/metadata
-
-  connectors/salesforce:
-    dependencies:
-      '@sharablework/connector-sdk':
-        specifier: workspace:*
-        version: link:../../packages/connector-sdk
-      '@sharablework/metadata':
-        specifier: workspace:*
-        version: link:../../packages/metadata
-      hono:
-        specifier: ^4.13.16
-        version: 4.13.24
-
-  connectors/snowflake:
-    dependencies:
-      '@sharablework/connector-sdk':
-        specifier: workspace:*
-        version: link:../../packages/connector-sdk
-      '@sharablework/metadata':
-        specifier: workspace:*
-        version: link:../../packages/metadata
-    devDependencies:
-      '@electric-sql/pglite':
-        specifier: 0.6.3
-        version: 0.6.3
-
-  connectors/supabase:
-    dependencies:
-      '@sharablework/connector-sdk':
-        specifier: workspace:*
-        version: link:../../packages/connector-sdk
-      '@sharablework/metadata':
-        specifier: workspace:*
-        version: link:../../packages/metadata
-
   packages/api:
     dependencies:
       '@better-auth/mcp':
@@ -303,23 +251,23 @@ importers:
         specifier: ^1.32.2
         version: 1.32.2(zod@4.6.7)
       '@sharablework/connector-airtable':
-        specifier: workspace:*
-        version: link:../../connectors/airtable
+        specifier: ^0.1.0
+        version: 0.1.0
       '@sharablework/connector-google-sheets':
-        specifier: workspace:*
-        version: link:../../connectors/google-sheets
+        specifier: ^0.1.0
+        version: 0.1.0
       '@sharablework/connector-salesforce':
-        specifier: workspace:*
-        version: link:../../connectors/salesforce
+        specifier: ^0.1.0
+        version: 0.1.0
       '@sharablework/connector-sdk':
         specifier: workspace:*
         version: link:../connector-sdk
       '@sharablework/connector-snowflake':
-        specifier: workspace:*
-        version: link:../../connectors/snowflake
+        specifier: ^0.1.0
+        version: 0.1.0(@electric-sql/pglite@0.6.3)
       '@sharablework/connector-supabase':
-        specifier: workspace:*
-        version: link:../../connectors/supabase
+        specifier: ^0.1.0
+        version: 0.1.0
       '@sharablework/core':
         specifier: workspace:*
         version: link:../core
@@ -676,14 +624,14 @@ importers:
         specifier: workspace:*
         version: link:../cli
       '@sharablework/connector-airtable':
-        specifier: workspace:*
-        version: link:../../connectors/airtable
+        specifier: ^0.1.0
+        version: 0.1.0
       '@sharablework/connector-google-sheets':
-        specifier: workspace:*
-        version: link:../../connectors/google-sheets
+        specifier: ^0.1.0
+        version: 0.1.0
       '@sharablework/connector-salesforce':
-        specifier: workspace:*
-        version: link:../../connectors/salesforce
+        specifier: ^0.1.0
+        version: 0.1.0
       '@sharablework/core':
         specifier: workspace:*
         version: link:../core
@@ -2549,6 +2497,32 @@ packages:
 
   '@rolldown/pluginutils@1.1.1':
     resolution: {integrity: sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA==}
+
+  '@sharablework/connector-airtable@0.1.0':
+    resolution: {integrity: sha512-LjK8IxLAz0px/n1UrvHQHVU5pdwaNwXezw9oID1aY4CSf3bYZ8uZC1LaiKvEApaOqHycAxjUogKmMPj07ssYTg==, tarball: https://npm.pkg.github.com/download/@sharablework/connector-airtable/0.1.0/b16aab6497fb0249cb865987036ce50f4bc02973}
+
+  '@sharablework/connector-google-sheets@0.1.0':
+    resolution: {integrity: sha512-lf/f4KO1y/yvk9zn98M9S9iGhjnIgU5MCmW0b9C3ytkLoY8Qakhqd7jkzQDKgg4JC23bON52eknlXk3dyEXoWw==, tarball: https://npm.pkg.github.com/download/@sharablework/connector-google-sheets/0.1.0/37054682a6e1c1487e53a0a7ead8b253db1a5790}
+
+  '@sharablework/connector-salesforce@0.1.0':
+    resolution: {integrity: sha512-+EhQH/Vj+L+PC2ETkhMqUZjS1HulqX1StDhc97U0ZjzsPP2nKJZGs47xhYweCvAP74Kk1GeG3G8b6NU+wrQV3g==, tarball: https://npm.pkg.github.com/download/@sharablework/connector-salesforce/0.1.0/6867859864e3daabc35a7e4f5ce9128c02effdf2}
+
+  '@sharablework/connector-sdk@0.1.0':
+    resolution: {integrity: sha512-NJfaEz5TvMCoiGCr31G/jP5ir8iT7uzNm4P2UbhoyESiwTu26kvNMA/+pyPuRe6aeAl5ZQQHQv04w16U41V6tQ==, tarball: https://npm.pkg.github.com/download/@sharablework/connector-sdk/0.1.0/ede15419166f5b1066d0a70265561a2aee34aafb}
+
+  '@sharablework/connector-snowflake@0.1.0':
+    resolution: {integrity: sha512-rr4mOUhBDdP7t0Z2aplbfc5KqDOVZCBzy+lHkVDe4o/UpVZkDNWTrDgUn1Jb2azw/ag2DCvfMaa2LVf+BhdnlA==, tarball: https://npm.pkg.github.com/download/@sharablework/connector-snowflake/0.1.0/a2e552ccd6c04402be0bede1e74877e1b9c80f59}
+    peerDependencies:
+      '@electric-sql/pglite': ^0.6.0
+
+  '@sharablework/connector-supabase@0.1.0':
+    resolution: {integrity: sha512-bf+t3UII3BGbkfbk4k+CJMAg76OyikRZU1gfB6uzOO8G5TMcyht5cZrYuWCdlsaFUFhRmUXYreoD5Ry54qHfMw==, tarball: https://npm.pkg.github.com/download/@sharablework/connector-supabase/0.1.0/d8f6094c64a236404af25717606786d298ecb737}
+
+  '@sharablework/expressions@0.1.0':
+    resolution: {integrity: sha512-FJROdqnq7Q5UmTX2+YCMR+Bg9MKqiUJ0GtFb3ITfcvE1sjY2ijnGIwjUqC0/8AsGPAGsJcWNmosQGC/fdSIcOQ==, tarball: https://npm.pkg.github.com/download/@sharablework/expressions/0.1.0/8843bff7f070b9a6d919b3639720c9a9af77a54c}
+
+  '@sharablework/metadata@0.1.0':
+    resolution: {integrity: sha512-vxX4dFJXINIP/s65B1F1kKV5V7x/gFSfh++bWijl5ftZbkhKqW+wbpBXR8jh77PX4rFbG36v5PDpV7P+0mkQ9Q==, tarball: https://npm.pkg.github.com/download/@sharablework/metadata/0.1.0/a191881bb39d92c67c7bef72d2a2f214d9d48a82}
 
   '@smithy/abort-controller@2.2.0':
     resolution: {integrity: sha512-wRlta7GuLWpTqtFfGo+nZyOO1vEvewdNR1R4rTxpC8XU6vG/NDyrFBhwLZsqg1NUoR1noVaXJPC/7ZK47QCySw==}
@@ -7242,6 +7216,49 @@ snapshots:
   '@rolldown/pluginutils@1.0.0-rc.3': {}
 
   '@rolldown/pluginutils@1.1.1': {}
+
+  '@sharablework/connector-airtable@0.1.0':
+    dependencies:
+      '@sharablework/connector-sdk': 0.1.0
+      '@sharablework/metadata': 0.1.0
+
+  '@sharablework/connector-google-sheets@0.1.0':
+    dependencies:
+      '@sharablework/connector-sdk': 0.1.0
+      '@sharablework/metadata': 0.1.0
+
+  '@sharablework/connector-salesforce@0.1.0':
+    dependencies:
+      '@sharablework/connector-sdk': 0.1.0
+      '@sharablework/metadata': 0.1.0
+      hono: 4.13.24
+
+  '@sharablework/connector-sdk@0.1.0':
+    dependencies:
+      '@sharablework/metadata': 0.1.0
+      hono: 4.13.24
+
+  '@sharablework/connector-snowflake@0.1.0(@electric-sql/pglite@0.6.3)':
+    dependencies:
+      '@electric-sql/pglite': 0.6.3
+      '@sharablework/connector-sdk': 0.1.0
+      '@sharablework/metadata': 0.1.0
+
+  '@sharablework/connector-supabase@0.1.0':
+    dependencies:
+      '@sharablework/connector-sdk': 0.1.0
+      '@sharablework/metadata': 0.1.0
+
+  '@sharablework/expressions@0.1.0':
+    dependencies:
+      '@marcbachmann/cel-js': 8.0.0
+      liquidjs: 10.31.0
+
+  '@sharablework/metadata@0.1.0':
+    dependencies:
+      '@sharablework/expressions': 0.1.0
+      yaml: 2.9.1
+      zod: 4.6.7
 
   '@smithy/abort-controller@2.2.0':
     dependencies:

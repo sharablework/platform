@@ -10,10 +10,13 @@ RUN npm install -g pnpm@12.14.0
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
+	--mount=type=secret,id=npm_token,required=false \
+	sh -ec 'if [ -f /run/secrets/npm_token ]; then pnpm config set --location global "//npm.pkg.github.com/:_authToken" "$(cat /run/secrets/npm_token)"; fi; \
 	pnpm install --frozen-lockfile \
 	&& pnpm bundle:api \
 	&& pnpm --filter @sharablework/api deploy --prod --config.node-linker=hoisted /out \
-	&& rm -rf /out/src && cp -r dist /out/dist
+	&& rm -rf /out/src && cp -r dist /out/dist \
+	&& rm -f /root/.config/pnpm/rc /root/.npmrc'
 
 FROM node:${NODE_VERSION}-bookworm-slim
 ENV NODE_ENV=production \

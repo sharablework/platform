@@ -9,7 +9,7 @@ This repository uses a split license so customer-facing SDKs, schemas, CLI, conn
 | Scope | License |
 | :--- | :--- |
 | Core platform (`packages/api`, `core`, `database`, `machine`, `migrator`, `platform*`, `renderer`, `runtime`, `slack`, `test`, `ui`, `web`, `deploy/`, `scripts/`) | **FSL-1.1-ALv2** (see root [`LICENSE`](LICENSE)) |
-| SDKs, schemas, expressions, CLI, connectors, plugin & skills (`packages/extension-sdk`, `packages/connector-sdk`, `packages/metadata`, `packages/expressions`, `packages/cli`, `connectors/*`, `plugin/`, `skills/`) | **Apache 2.0** (see each directory's `LICENSE`) |
+| SDKs, schemas, expressions, CLI, plugin & skills (`packages/extension-sdk`, `packages/connector-sdk`, `packages/metadata`, `packages/expressions`, `packages/cli`, `plugin/`, `skills/`) | **Apache 2.0** (see each directory's `LICENSE`; official connectors live in [sharablework/connectors](https://github.com/sharablework/connectors)) |
 
 All trademarks and brand assets remain subject to [`TRADEMARKS.md`](TRADEMARKS.md).
 

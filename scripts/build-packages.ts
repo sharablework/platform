@@ -43,51 +43,6 @@ export const PUBLISHABLE_PACKAGES: PublishablePackage[] = [
 	},
 	{ dir: 'packages/extension-sdk', group: 'sdks' },
 	{ dir: 'packages/cli', group: 'sdks' },
-	{
-		dir: 'connectors/salesforce',
-		group: 'connectors',
-		workspaceDeps: {
-			'@sharablework/connector-sdk': 'packages/connector-sdk/dist/index.d.ts',
-			'@sharablework/connector-sdk/*': 'packages/connector-sdk/dist/*.d.ts',
-			'@sharablework/metadata': 'packages/metadata/dist/index.d.ts',
-		},
-	},
-	{
-		dir: 'connectors/google-sheets',
-		group: 'connectors',
-		workspaceDeps: {
-			'@sharablework/connector-sdk': 'packages/connector-sdk/dist/index.d.ts',
-			'@sharablework/connector-sdk/*': 'packages/connector-sdk/dist/*.d.ts',
-			'@sharablework/metadata': 'packages/metadata/dist/index.d.ts',
-		},
-	},
-	{
-		dir: 'connectors/airtable',
-		group: 'connectors',
-		workspaceDeps: {
-			'@sharablework/connector-sdk': 'packages/connector-sdk/dist/index.d.ts',
-			'@sharablework/connector-sdk/*': 'packages/connector-sdk/dist/*.d.ts',
-			'@sharablework/metadata': 'packages/metadata/dist/index.d.ts',
-		},
-	},
-	{
-		dir: 'connectors/snowflake',
-		group: 'connectors',
-		workspaceDeps: {
-			'@sharablework/connector-sdk': 'packages/connector-sdk/dist/index.d.ts',
-			'@sharablework/connector-sdk/*': 'packages/connector-sdk/dist/*.d.ts',
-			'@sharablework/metadata': 'packages/metadata/dist/index.d.ts',
-		},
-	},
-	{
-		dir: 'connectors/supabase',
-		group: 'connectors',
-		workspaceDeps: {
-			'@sharablework/connector-sdk': 'packages/connector-sdk/dist/index.d.ts',
-			'@sharablework/connector-sdk/*': 'packages/connector-sdk/dist/*.d.ts',
-			'@sharablework/metadata': 'packages/metadata/dist/index.d.ts',
-		},
-	},
 ];
 
 interface PkgJson {

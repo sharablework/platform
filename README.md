@@ -12,7 +12,7 @@ An AI app builder for lightweight, governed apps on enterprise data. The product
 
 ## Run it
 
-Requires Node 24+, pnpm 12 and Docker.
+Requires Node 24+, pnpm 12 and Docker. *(While `@sharablework/connector-*` packages are hosted on GitHub Packages, authenticate once with a token that has `read:packages`: `pnpm config set --location global "//npm.pkg.github.com/:_authToken" "$(gh auth token)"`.)*
 
 ```sh
 pnpm install
@@ -109,7 +109,7 @@ Merging to `main` deploys the dev cell on AWS: OpenTofu applies the infrastructu
 | `web` | The Studio and sign-in (Mantine), design mode, the shared-app entry (runtime only), the component sandbox, and Playwright checks (`e2e/`, `e2e-real/`) |
 | `cli` | `sharable login`, `apps`, `pull`, `push`, `publish`, `token`, `mcp` (`@sharablework/cli`, Apache-2.0) |
 | `test` | API, MCP, security, and CLI tests against real Postgres, plus an architecture test |
-| `connectors/*` | Salesforce, Google Sheets, Airtable, Snowflake, and Supabase connectors, each with a fake (`@sharablework/connector-*`, Apache-2.0) |
+| `@sharablework/connector-*` | Official Salesforce, Google Sheets, Airtable, Snowflake, and Supabase connectors (Apache-2.0, maintained in [sharablework/connectors](https://github.com/sharablework/connectors)) |
 
 ### APIs
 

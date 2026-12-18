@@ -5,7 +5,7 @@
  * who set it up, "acting as shared").
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { type CallContext, ConnectorError, type Credential } from '@sharablework/connector-sdk';
+import { type CallContext, type Credential, isConnectorError } from '@sharablework/connector-sdk';
 import { type CodeDescription, codeConnector, codeError } from '@sharablework/connector-sdk/code';
 import { restConnector, restConnectorName } from '@sharablework/connector-sdk/rest';
 import type { Db, Tx } from '@sharablework/database';
@@ -504,7 +504,7 @@ export class ConnectionsService {
 				});
 			}
 		} catch (e) {
-			if (e instanceof ConnectorError && e.problem === 'credentials_expired')
+			if (isConnectorError(e) && e.problem === 'credentials_expired')
 				throw new ProblemError('validation', `${m.label} didn't accept that key.`);
 			throw asProblem(e, m.label);
 		}
@@ -632,7 +632,7 @@ export class ConnectionsService {
 					.execute();
 			} catch (e) {
 				const failures = row.refresh_failures + 1;
-				const ended = e instanceof ConnectorError && e.problem === 'credentials_expired';
+				const ended = isConnectorError(e) && e.problem === 'credentials_expired';
 				await tx
 					.updateTable('connections')
 					.set({
@@ -653,7 +653,7 @@ export class ConnectionsService {
 		try {
 			return await run();
 		} catch (e) {
-			if (e instanceof ConnectorError && e.problem === 'credentials_expired')
+			if (isConnectorError(e) && e.problem === 'credentials_expired')
 				await this.db
 					.writeAs(p)
 					.run((tx) =>
@@ -694,7 +694,7 @@ function expiry(c: Credential): Date | null {
 /** A connector's problem, in the platform's words. */
 export function asProblem(e: unknown, label: string): ProblemError {
 	if (e instanceof ProblemError) return e;
-	if (!(e instanceof ConnectorError)) return new ProblemError('unavailable', `${label} didn't answer as expected.`);
+	if (!isConnectorError(e)) return new ProblemError('unavailable', `${label} didn't answer as expected.`);
 	switch (e.problem) {
 		case 'credentials_expired':
 			return new ProblemError('unavailable', `Connect ${label} again to see this. The sign-in has ended.`);

@@ -16,7 +16,7 @@
  * - **Schedule.** A platform job every minute queues the streams that are due, one run per stream at a time.
  */
 import type { ChangesPage } from '@sharablework/connector-sdk';
-import { ConnectorError } from '@sharablework/connector-sdk';
+import { isConnectorError } from '@sharablework/connector-sdk';
 import type { Db } from '@sharablework/database';
 import {
 	canBuild,
@@ -635,7 +635,7 @@ export class StreamsService {
 				}
 			});
 		} catch (e) {
-			const problem = original instanceof ConnectorError ? original.problem : undefined;
+			const problem = isConnectorError(original) ? original.problem : undefined;
 			const message = (e as Error).message;
 			if (problem === 'credentials_expired') throw new RunFailure('AUTH_EXPIRED', message, false);
 			if (problem === 'rate_limited') throw new RunFailure('RATE_LIMITED', message, true);

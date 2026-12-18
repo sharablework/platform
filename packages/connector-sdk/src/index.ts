@@ -11,6 +11,7 @@ import {
 	ConnectorError,
 	type ConnectorProblem,
 	type Credential,
+	isConnectorError,
 } from './types.ts';
 
 export { connectRemoteConnector, type HttpConnectorOptions, httpConnector } from './http-client.ts';
@@ -79,14 +80,14 @@ export function connectorRoutes(
 	const app = new Hono();
 	const fetchImpl = opts.fetch ?? fetch;
 	app.onError((e, ctx) => {
-		const problem: ConnectorProblem = e instanceof ConnectorError ? e.problem : 'vendor_error';
+		const problem: ConnectorProblem = isConnectorError(e) ? e.problem : 'vendor_error';
 		return ctx.json(
 			{
 				type: `https://sharable.work/problems/connector/${problem.replace(/_/g, '-')}`,
 				title: e.message,
 				status: STATUS[problem],
 				problem,
-				...(e instanceof ConnectorError && e.detail ? e.detail : {}),
+				...(isConnectorError(e) && e.detail ? e.detail : {}),
 			},
 			STATUS[problem] as 400,
 			{ 'content-type': 'application/problem+json' },

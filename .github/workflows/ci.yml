@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
@@ -25,6 +26,10 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - name: Configure GitHub Packages read auth
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm config set --location global "//npm.pkg.github.com/:_authToken" "$GITHUB_TOKEN"
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
@@ -47,6 +52,10 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - name: Configure GitHub Packages read auth
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm config set --location global "//npm.pkg.github.com/:_authToken" "$GITHUB_TOKEN"
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @sharablework/web exec playwright install --with-deps chromium
       # The App Runtime on the fixtures page, checked against spec §7.9.10.
@@ -71,6 +80,8 @@ jobs:
         with:
           context: .
           push: false
+          secrets: |
+            npm_token=${{ secrets.GITHUB_TOKEN }}
           cache-from: type=gha,scope=api
           cache-to: type=gha,mode=max,scope=api
 

@@ -3,7 +3,6 @@
 	"files": {
 		"includes": [
 			"packages/**",
-			"connectors/**",
 			"!**/dist-fixtures",
 			"!**/dist-e2e",
 			"!**/playwright-report",
