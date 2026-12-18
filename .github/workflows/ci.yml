@@ -1,0 +1,94 @@
+# Required checks for every pull request (spec §15.4), and the first stage of each deploy.
+name: CI
+
+on:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  platform:
+    name: Lint, typecheck, test, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      # API tests start throwaway Postgres containers (testcontainers); the runner has Docker.
+      - run: pnpm test
+      - run: pnpm --filter @sharablework/web build
+      # A shared app's first view stays within 250 KB of JavaScript (spec §7.9.8).
+      - run: pnpm --filter @sharablework/web budget
+      - run: pnpm bundle:api
+      - run: pnpm build:packages
+
+  ui:
+    name: UI checks (screenshots, accessibility, interactions, speed)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @sharablework/web exec playwright install --with-deps chromium
+      # The App Runtime on the fixtures page, checked against spec §7.9.10.
+      - run: pnpm --filter @sharablework/web test:ui
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-report
+          path: |
+            packages/web/playwright-report
+            packages/web/test-results
+          retention-days: 7
+
+  image:
+    name: API image builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+
+  infra:
+    name: OpenTofu format and validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.11.x
+      - run: tofu fmt -check -recursive deploy
+      - name: Validate stacks
+        run: |
+          for stack in deploy/bootstrap deploy/cells/*/; do
+            echo "::group::$stack"
+            tofu -chdir="$stack" init -backend=false -input=false
+            tofu -chdir="$stack" validate
+            echo "::endgroup::"
+          done

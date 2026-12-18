@@ -1,0 +1,48 @@
+{
+	"name": "@sharablework/connector-sdk",
+	"version": "0.1.0",
+	"license": "Apache-2.0",
+	"type": "module",
+	"description": "Build connectors to the Sharable contract (spec §4): types, HTTP server & client routes, value codecs and the contract test kit",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/sharablework/platform.git",
+		"directory": "packages/connector-sdk"
+	},
+	"files": [
+		"dist",
+		"LICENSE",
+		"README.md"
+	],
+	"exports": {
+		".": "./src/index.ts",
+		"./contract": "./src/contract-suite.ts",
+		"./rest": "./src/rest.ts",
+		"./code": "./src/code.ts"
+	},
+	"publishConfig": {
+		"access": "public",
+		"exports": {
+			".": {
+				"types": "./dist/index.d.ts",
+				"import": "./dist/index.js"
+			},
+			"./contract": {
+				"types": "./dist/contract-suite.d.ts",
+				"import": "./dist/contract-suite.js"
+			},
+			"./rest": {
+				"types": "./dist/rest.d.ts",
+				"import": "./dist/rest.js"
+			},
+			"./code": {
+				"types": "./dist/code.d.ts",
+				"import": "./dist/code.js"
+			}
+		}
+	},
+	"dependencies": {
+		"@sharablework/metadata": "workspace:*",
+		"hono": "^4.13.16"
+	}
+}

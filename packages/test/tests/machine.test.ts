@@ -1,0 +1,116 @@
+// biome-ignore-all lint/suspicious/noExplicitAny: assertions read response bodies freely
+/**
+ * The machine (§7.11): an app as layers of building blocks, surfaces on top and storage at the bottom, joined by
+ * wires; every block a trail names is a block on the machine, so a replay always has somewhere to go.
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { type Client, signUp, startTestEnv, type TestEnv } from '../src/index.ts';
+
+let env: TestEnv;
+let maker: Client;
+let member: Client;
+let ws: string;
+const admin = (p = '') => `/api/admin/v1/w/${ws}${p}`;
+
+const TEMPLATES = [
+	'simple-crm',
+	'bookings',
+	'inventory',
+	'project-tracker',
+	'client-portal',
+	'survey',
+	'sales-dashboard',
+];
+
+async function ok<T = any>(r: Promise<{ status: number; body: any }>, status = [200, 201]): Promise<T> {
+	const res = await r;
+	if (!status.includes(res.status)) throw new Error(`HTTP ${res.status}: ${JSON.stringify(res.body)}`);
+	return res.body;
+}
+
+beforeAll(async () => {
+	env = await startTestEnv();
+	maker = await signUp(env, 'machine-owner@example.com', 'Max Owner');
+	ws = (await maker.request('GET', '/api/me')).body.workspaces[0].slug;
+	const { seedCrm } = await import('@sharablework/api');
+	await seedCrm(env.server.core, await env.server.core.workspaces.principalFor(maker.userId, ws));
+	await ok(maker.request('POST', admin('/apps/crm/publish')));
+	member = await signUp(env, 'machine-member@example.com', 'Mia Member');
+	await ok(maker.request('POST', admin('/members'), { email: 'machine-member@example.com', role: 'member' }));
+});
+
+afterAll(async () => {
+	await env?.stop();
+});
+
+function checkShape(m: any) {
+	expect(m.layers.map((l: any) => l.id)).toEqual(['surfaces', 'views', 'logic', 'types', 'tables', 'storage']);
+	const refs = new Set(m.layers.flatMap((l: any) => l.blocks.map((b: any) => b.ref)));
+	expect(refs.size).toBe(m.blockCount);
+	for (const w of m.wires) {
+		expect(refs.has(w.from), `wire from ${w.from}`).toBe(true);
+		expect(refs.has(w.to), `wire to ${w.to}`).toBe(true);
+	}
+	// Every block says what it is in words, and every layer but logic has something in it.
+	for (const l of m.layers) {
+		if (l.id !== 'logic') expect(l.blocks.length, l.id).toBeGreaterThan(0);
+		for (const b of l.blocks) {
+			expect(b.layer).toBe(l.id);
+			expect(b.label.length).toBeGreaterThan(0);
+		}
+	}
+	return refs;
+}
+
+describe('the machine', () => {
+	it('draws the CRM from its surfaces down to storage', async () => {
+		const m = await ok(maker.request('GET', admin('/apps/crm/machine')));
+		const refs = checkShape(m);
+		for (const ref of ['surface:web', 'recordType:deal', 'table:deal', 'storage:native', 'view:deal_form'])
+			expect(refs.has(ref), ref).toBe(true);
+		// Data types sit on their tables, and tables on storage.
+		expect(m.wires).toContainEqual({ from: 'recordType:deal', to: 'table:deal' });
+		expect(m.wires).toContainEqual({ from: 'table:deal', to: 'storage:native' });
+		const deal = m.layers.find((l: any) => l.id === 'types').blocks.find((b: any) => b.ref === 'recordType:deal');
+		expect(deal.summary.length).toBeGreaterThan(0);
+	});
+
+	it('names every block a trail passes through', async () => {
+		const data = `/api/w/${ws}/apps/crm/v1`;
+		const company = (await ok(maker.request('GET', `${data}/company`))).items[0].id;
+		await ok(
+			maker.request(
+				'POST',
+				`${data}/deal`,
+				{ title: 'Machine deal', company, amount: 500 },
+				{ 'sharable-channel': 'ui', 'sharable-view': 'deal_form' },
+			),
+		);
+		const m = await ok(maker.request('GET', admin('/apps/crm/machine')));
+		const refs = new Set(m.layers.flatMap((l: any) => l.blocks.map((b: any) => b.ref)));
+		const list = await ok(maker.request('GET', admin('/apps/crm/trails')));
+		const t = list.items.find((x: any) => x.recordTitle === 'Machine deal');
+		const full = await ok(maker.request('GET', admin(`/trails/${t.id}`)));
+		for (const s of full.steps) expect(refs.has(s.block), s.block).toBe(true);
+	});
+
+	it('is for builders only', async () => {
+		const r = await member.request('GET', admin('/apps/crm/machine'));
+		expect(r.status).toBe(403);
+	});
+
+	for (const template of TEMPLATES)
+		it(`builds ${template} into a machine`, async () => {
+			await ok(maker.request('POST', admin(`/templates/${template}/use`), {}));
+			checkShape(await ok(maker.request('GET', admin(`/apps/${template}/machine`))));
+		});
+
+	it('puts every app on the shelf', async () => {
+		const shelf = await ok(maker.request('GET', admin('/machines')));
+		const slugs = shelf.items.map((a: any) => a.slug);
+		for (const s of ['crm', ...TEMPLATES]) expect(slugs).toContain(s);
+		const crm = shelf.items.find((a: any) => a.slug === 'crm');
+		expect(crm.layers).toHaveLength(6);
+		expect(crm.today).toBeGreaterThan(0);
+	});
+});

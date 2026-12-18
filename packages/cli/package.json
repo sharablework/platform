@@ -1,0 +1,38 @@
+{
+	"name": "@sharablework/cli",
+	"version": "0.1.0",
+	"license": "Apache-2.0",
+	"type": "module",
+	"description": "The sharable command: sign in, pull and push app packages, publish",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/sharablework/platform.git",
+		"directory": "packages/cli"
+	},
+	"engines": {
+		"node": ">=22"
+	},
+	"files": [
+		"dist",
+		"LICENSE",
+		"README.md"
+	],
+	"bin": {
+		"sharable": "./src/bin.ts"
+	},
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"publishConfig": {
+		"access": "public",
+		"bin": {
+			"sharable": "./dist/bin.js"
+		},
+		"exports": {
+			".": {
+				"types": "./dist/index.d.ts",
+				"import": "./dist/index.js"
+			}
+		}
+	}
+}

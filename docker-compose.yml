@@ -1,0 +1,14 @@
+# Local Postgres for `pnpm dev`. Tests use their own throwaway database (see packages/test).
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: sharable
+      POSTGRES_PASSWORD: sharable
+      POSTGRES_DB: sharable
+    ports:
+      - "${SHARABLE_PG_PORT:-54329}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+volumes:
+  pgdata:

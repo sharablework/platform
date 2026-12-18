@@ -1,0 +1,42 @@
+{
+	"name": "@sharablework/api",
+	"version": "0.0.0",
+	"private": true,
+	"license": "FSL-1.1-ALv2",
+	"type": "module",
+	"description": "Hono app: auth, admin API, data API",
+	"exports": {
+		".": "./src/index.ts",
+		"./connectors": "./src/connectors.ts"
+	},
+	"dependencies": {
+		"@better-auth/mcp": "1.7.30",
+		"@better-auth/oauth-provider": "1.7.30",
+		"@better-auth/sso": "1.7.30",
+		"@hono/node-server": "^1.19.0",
+		"@modelcontextprotocol/sdk": "^1.32.2",
+		"@sharablework/connector-airtable": "workspace:*",
+		"@sharablework/connector-google-sheets": "workspace:*",
+		"@sharablework/connector-salesforce": "workspace:*",
+		"@sharablework/connector-sdk": "workspace:*",
+		"@sharablework/connector-snowflake": "workspace:*",
+		"@sharablework/connector-supabase": "workspace:*",
+		"@sharablework/core": "workspace:*",
+		"@sharablework/database": "workspace:*",
+		"@sharablework/expressions": "workspace:*",
+		"@sharablework/metadata": "workspace:*",
+		"@sharablework/migrator": "workspace:*",
+		"@sharablework/platform": "workspace:*",
+		"@sharablework/platform-cloud": "workspace:*",
+		"@sharablework/platform-local": "workspace:*",
+		"@sharablework/slack": "workspace:*",
+		"better-auth": "^1.7.14",
+		"hono": "^4.13.16",
+		"pg": "^8.16.0",
+		"yaml": "^2.9.1",
+		"zod": "catalog:"
+	},
+	"devDependencies": {
+		"@types/pg": "^8.15.0"
+	}
+}

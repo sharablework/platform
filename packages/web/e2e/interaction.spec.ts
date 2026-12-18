@@ -1,0 +1,177 @@
+/** Editing in place and moving around (§7.9.1–§7.9.3), with the keyboard, the mouse and the clipboard. */
+import { expect, type Page, test } from '@playwright/test';
+import { fx, open } from './helpers.ts';
+
+test.beforeEach(({ page: _page }, info) => test.skip(info.project.name === 'phone', 'Desktop interactions'));
+
+const grid = (page: Page) => page.getByRole('grid');
+const cell = (page: Page, row: number, col: string) =>
+	page
+		.getByRole('row')
+		.nth(row)
+		.getByRole('gridcell')
+		.nth(['select', 'client', 'class', 'status', 'starts', 'instructor', 'price', 'paid'].indexOf(col));
+
+test('the header stays put while the rows scroll', async ({ page }) => {
+	await open(page, '/v/booking_list');
+	const header = page.getByRole('columnheader', { name: 'Client' });
+	const before = await header.boundingBox();
+	await grid(page).hover();
+	await page.mouse.wheel(0, 900);
+	await page.waitForTimeout(200);
+	expect((await header.boundingBox())?.y).toBe(before?.y);
+	await expect(page.getByRole('heading', { name: 'Bookings' })).toBeInViewport();
+});
+
+test('typing in a cell edits it; Enter saves and moves down', async ({ page }) => {
+	await open(page, '/v/booking_list');
+	await cell(page, 1, 'price').click();
+	await page.keyboard.type('42');
+	await page.keyboard.press('Enter');
+	await expect(cell(page, 1, 'price')).toHaveText('$42.00');
+	const patch = (await fx(page).log()).find((c) => c.method === 'PATCH');
+	expect(patch?.body).toEqual({ price: 42 });
+	await expect(cell(page, 2, 'price')).toHaveAttribute('aria-selected', 'true');
+});
+
+test('a refused change goes back and says why beside the cell', async ({ page }) => {
+	await open(page, '/v/booking_list');
+	const before = await cell(page, 1, 'price').innerText();
+	await cell(page, 1, 'price').click();
+	await page.keyboard.type('-5');
+	await page.keyboard.press('Enter');
+	await expect(cell(page, 1, 'price')).toHaveText(before);
+	await expect(page.getByRole('img', { name: "The price can't be negative." })).toBeVisible();
+});
+
+test('Escape cancels an edit', async ({ page }) => {
+	await open(page, '/v/booking_list');
+	const before = await cell(page, 1, 'client').innerText();
+	await cell(page, 1, 'price').click();
+	await page.keyboard.press('ArrowLeft');
+	await page.keyboard.press('ArrowLeft');
+	await page.keyboard.press('ArrowLeft');
+	await page.keyboard.press('ArrowLeft');
+	await page.keyboard.press('ArrowLeft');
+	await page.keyboard.type('Nobody');
+	await page.keyboard.press('Escape');
+	await expect(cell(page, 1, 'client')).toHaveText(before);
+	expect((await fx(page).log()).filter((c) => c.method === 'PATCH')).toEqual([]);
+});
+
+test('a choice is picked from its list', async ({ page }) => {
+	await open(page, '/v/booking_list');
+	await cell(page, 1, 'status').dblclick();
+	await page.getByRole('option', { name: 'Done' }).click();
+	await expect(cell(page, 1, 'status')).toHaveText('Done');
+});
+
+test('a block copied from a spreadsheet pastes across rows', async ({ page, context }) => {
+	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+	await open(page, '/v/booking_list');
+	await cell(page, 1, 'price').click();
+	await page.evaluate(() => navigator.clipboard.writeText('10\n20\n30'));
+	await page.keyboard.press('ControlOrMeta+v');
+	await expect(cell(page, 1, 'price')).toHaveText('$10.00');
+	await expect(cell(page, 3, 'price')).toHaveText('$30.00');
+});
+
+test('⌘Z undoes the last change', async ({ page }) => {
+	await open(page, '/v/booking_list');
+	const before = await cell(page, 1, 'price').innerText();
+	await cell(page, 1, 'price').click();
+	await page.keyboard.type('99');
+	await page.keyboard.press('Enter');
+	await expect(cell(page, 1, 'price')).toHaveText('$99.00');
+	await page.locator('main').click({ position: { x: 5, y: 5 } });
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(cell(page, 1, 'price')).toHaveText(before);
+	await expect(page.getByText(/^Undone:/)).toBeVisible();
+});
+
+test("someone else's change shows, with an offer to apply this one on top", async ({ page }) => {
+	await open(page, '/v/booking_list');
+	const id = await page.evaluate(() => (window as unknown as { __fx: { rows: { id: string }[] } }).__fx.rows[0].id);
+	await fx(page).bump(id, { price: 77 });
+	await cell(page, 1, 'price').click();
+	await page.keyboard.type('12');
+	await page.keyboard.press('Enter');
+	await expect(page.getByText(/Someone else just changed/)).toBeVisible();
+	await expect(cell(page, 1, 'price')).toHaveText('$77.00');
+	await page.getByRole('button', { name: 'Apply mine' }).click();
+	await expect(cell(page, 1, 'price')).toHaveText('$12.00');
+});
+
+test('clicking a title opens the record beside the list; J and K step through', async ({ page }) => {
+	await open(page, '/v/booking_list');
+	const first = await cell(page, 1, 'client').innerText();
+	const second = await cell(page, 2, 'client').innerText();
+	await cell(page, 1, 'client').click();
+	const panel = page.getByRole('complementary', { name: 'Record' });
+	await expect(panel.getByRole('heading', { level: 1 })).toHaveText(first);
+	await expect(page).toHaveURL(/open=booking%3A/);
+	await page.locator('main h2').first().click();
+	await page.keyboard.press('j');
+	await expect(panel.getByRole('heading', { level: 1 })).toHaveText(second);
+	await page.keyboard.press('Escape');
+	await expect(panel).toHaveCount(0);
+});
+
+test('a field on a record page edits where it stands', async ({ page }) => {
+	await open(page, '/r/booking/rec_00003');
+	await page.getByRole('button', { name: 'Change Email' }).click({ force: true });
+	await page.keyboard.press('ControlOrMeta+a');
+	await page.keyboard.type('new@example.com');
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('link', { name: 'new@example.com' })).toBeVisible();
+});
+
+test('a card dragged to another column changes its status, with Undo', async ({ page }) => {
+	await open(page, '/v/booking_list?mode=board');
+	const from = page.getByRole('region', { name: 'Requested' });
+	const to = page.getByRole('region', { name: 'Done' });
+	const card = from.getByRole('button', { name: /Class/ }).first();
+	const name = (await card.locator('span').first().innerText()).trim();
+	const before = await to.getByRole('button', { name: /Class/ }).count();
+	const a = await card.boundingBox();
+	const b = await to.boundingBox();
+	if (!a || !b) throw new Error('board not laid out');
+	await page.mouse.move(a.x + 40, a.y + 20);
+	await page.mouse.down();
+	await page.mouse.move(a.x + 60, a.y + 40, { steps: 4 });
+	await page.mouse.move(b.x + 60, b.y + 120, { steps: 12 });
+	await page.mouse.up();
+	await expect(to.getByRole('button', { name: /Class/ })).toHaveCount(before + 1);
+	await expect(to.getByText(name).first()).toBeVisible();
+	await page.getByRole('button', { name: 'Undo' }).click();
+	await expect(to.getByRole('button', { name: /Class/ })).toHaveCount(before);
+});
+
+test('⌘K finds records and pages', async ({ page }) => {
+	await open(page, '/v/booking_list');
+	await page.keyboard.press('ControlOrMeta+k');
+	const search = page.getByRole('dialog');
+	await search.getByRole('combobox').fill('Overview');
+	await search.getByRole('option', { name: 'Overview' }).click();
+	await expect(page).toHaveURL(/\/pg\/overview/);
+});
+
+test('with reduced motion, rows fade in without moving', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await open(page, '/v/booking_list');
+	const name = await page
+		.getByRole('row')
+		.nth(1)
+		.evaluate((el) => getComputedStyle(el).animationName);
+	expect(['ui-fade', 'none']).toContain(name);
+});
+
+test('without reduced motion, rows rise in on the first load', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'no-preference' });
+	await open(page, '/v/booking_list');
+	const name = await page
+		.getByRole('row')
+		.nth(1)
+		.evaluate((el) => getComputedStyle(el).animationName);
+	expect(name).toBe('ui-enter');
+});

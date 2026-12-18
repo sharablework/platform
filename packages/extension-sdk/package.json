@@ -1,0 +1,57 @@
+{
+	"name": "@sharablework/extension-sdk",
+	"version": "0.1.0",
+	"license": "Apache-2.0",
+	"type": "module",
+	"description": "Write Sharable functions (spec §9.3): defineFunction, the typed data client, logs and the test host",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/sharablework/platform.git",
+		"directory": "packages/extension-sdk"
+	},
+	"files": [
+		"dist",
+		"LICENSE",
+		"README.md"
+	],
+	"exports": {
+		".": "./src/index.ts",
+		"./connector": "./src/connector.ts",
+		"./runtime": "./src/runtime.ts",
+		"./testing": "./src/testing.ts",
+		"./ui": "./src/ui.ts",
+		"./vitest": "./src/vitest.ts"
+	},
+	"publishConfig": {
+		"access": "public",
+		"exports": {
+			".": {
+				"types": "./dist/index.d.ts",
+				"import": "./dist/index.js"
+			},
+			"./connector": {
+				"types": "./dist/connector.d.ts",
+				"import": "./dist/connector.js"
+			},
+			"./runtime": {
+				"types": "./dist/runtime.d.ts",
+				"import": "./dist/runtime.js"
+			},
+			"./testing": {
+				"types": "./dist/testing.d.ts",
+				"import": "./dist/testing.js"
+			},
+			"./ui": {
+				"types": "./dist/ui.d.ts",
+				"import": "./dist/ui.js"
+			},
+			"./vitest": {
+				"types": "./dist/vitest.d.ts",
+				"import": "./dist/vitest.js"
+			}
+		}
+	},
+	"dependencies": {
+		"zod": "catalog:"
+	}
+}

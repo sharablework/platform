@@ -1,0 +1,24 @@
+{
+	"name": "@sharablework/slack",
+	"version": "0.0.0",
+	"private": true,
+	"license": "FSL-1.1-ALv2",
+	"type": "module",
+	"description": "Pluggable Slack extension for Sharable: Work Objects, inline dashboards, list views, form modals, Standardized Auth, App Home, and Slackbot MCP bridge — built strictly on top of Sharable HTTP APIs.",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"scripts": {
+		"start": "tsx --env-file-if-exists=.env src/standalone.ts"
+	},
+	"dependencies": {
+		"@hono/node-server": "^1.19.0",
+		"@sharablework/metadata": "workspace:*",
+		"hono": "^4.13.16",
+		"pg": "^8.16.0",
+		"zod": "catalog:"
+	},
+	"devDependencies": {
+		"@types/pg": "^8.15.0"
+	}
+}

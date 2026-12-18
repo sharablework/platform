@@ -1,0 +1,48 @@
+{
+	"name": "@sharablework/web",
+	"version": "0.0.0",
+	"private": true,
+	"license": "FSL-1.1-ALv2",
+	"type": "module",
+	"description": "The web app: the Studio and sign-in (Mantine), and the entry that serves shared apps with the App Runtime (the UI kit)",
+	"scripts": {
+		"dev": "vite",
+		"build": "vite build && vite build -c vite.runtime.config.ts",
+		"build:runtime": "vite build -c vite.runtime.config.ts --outDir public/component-runtime",
+		"preview": "vite preview",
+		"test:ui": "playwright test",
+		"test:ui:update": "playwright test visual --update-snapshots",
+		"test:real": "playwright test --config playwright.real.config.ts",
+		"budget": "node scripts/first-view-budget.mjs"
+	},
+	"dependencies": {
+		"@mantine/charts": "catalog:",
+		"@mantine/core": "catalog:",
+		"@mantine/dates": "catalog:",
+		"@mantine/hooks": "catalog:",
+		"@mantine/notifications": "catalog:",
+		"@tabler/icons-react": "catalog:",
+		"@tanstack/react-query": "^5.90.0",
+		"@sharablework/expressions": "workspace:*",
+		"@sharablework/machine": "workspace:*",
+		"@sharablework/metadata": "workspace:*",
+		"@sharablework/renderer": "workspace:*",
+		"@sharablework/runtime": "workspace:*",
+		"@sharablework/ui": "workspace:*",
+		"dayjs": "catalog:",
+		"react": "catalog:",
+		"react-dom": "catalog:",
+		"react-router": "^7.9.0",
+		"recharts": "catalog:"
+	},
+	"devDependencies": {
+		"@axe-core/playwright": "^4.14.1",
+		"@playwright/test": "^1.66.0",
+		"@tailwindcss/vite": "^4.3.5",
+		"@types/react": "catalog:",
+		"@types/react-dom": "catalog:",
+		"@vitejs/plugin-react": "^5.0.0",
+		"tailwindcss": "^4.3.5",
+		"vite": "catalog:"
+	}
+}

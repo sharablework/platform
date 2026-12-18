@@ -1,0 +1,30 @@
+{
+	"name": "@sharablework/core",
+	"version": "0.0.0",
+	"private": true,
+	"license": "FSL-1.1-ALv2",
+	"type": "module",
+	"description": "Domain services: workspaces, definitions, the data plane (records), access, audit",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"dependencies": {
+		"@sharablework/connector-sdk": "workspace:*",
+		"@sharablework/database": "workspace:*",
+		"@sharablework/expressions": "workspace:*",
+		"@sharablework/extension-sdk": "workspace:*",
+		"@sharablework/metadata": "workspace:*",
+		"@sharablework/platform": "workspace:*",
+		"esbuild": "0.28.2",
+		"exceljs": "4.4.0",
+		"fast-json-patch": "^3.1.1",
+		"hyparquet-writer": "0.18.9",
+		"kysely": "catalog:",
+		"papaparse": "^5.7.1",
+		"typescript": "^7.0.2",
+		"zod": "catalog:"
+	},
+	"devDependencies": {
+		"@types/papaparse": "^5.3.16"
+	}
+}

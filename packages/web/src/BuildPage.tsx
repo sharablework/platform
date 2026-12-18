@@ -1,0 +1,935 @@
+/**
+ * Simple mode (§7.8, §10.9): the Studio assistant beside a live preview. The person says what they want; the
+ * assistant builds with the Builder tools and the preview follows. Reached from the home page's prompt box, from
+ * Studio's "Ask AI", and from "Fix with AI".
+ *
+ * The chat sits on the page's canvas under the same light bar as the landing page; the preview is a rounded card
+ * beside it, and the handle between them sets the chat's width (kept in this browser). The card is the app; everything
+ * around it is Sharable's: the builder's bar sits on the canvas above the card, in line with the chat's header, and
+ * drives the preview in its frame (Preview as, App settings, Edit, the Studio, Publish). The chat is saved as it goes,
+ * so leaving it loses nothing: one that hasn't made an app yet waits on the workspace home, under "Not built yet".
+ */
+import {
+	ActionIcon,
+	Alert,
+	Badge,
+	Box,
+	Button,
+	Center,
+	Collapse,
+	FileButton,
+	Group,
+	List,
+	Loader,
+	Paper,
+	Pill,
+	Popover,
+	ScrollArea,
+	Stack,
+	Text,
+	ThemeIcon,
+	Tooltip,
+	UnstyledButton,
+} from '@mantine/core';
+import type { ActiveScreenInfo, InspectJumpRequest, LiveTrailPulse } from '@sharablework/machine';
+import { ApiError, type AssistantEvent, api, streamTurn } from '@sharablework/renderer';
+import { relativeTime } from '@sharablework/runtime';
+import {
+	IconAlertTriangle,
+	IconArrowBackUp,
+	IconArrowLeft,
+	IconCheck,
+	IconChevronDown,
+	IconChevronRight,
+	IconHistory,
+	IconMessageCircle,
+	IconPaperclip,
+	IconPlus,
+} from '@tabler/icons-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { SchemeLogo } from './brand/Logo.tsx';
+import { type Conversation, ResizeHandle, useBuildPaneWidth } from './build-layout.tsx';
+import {
+	BuilderBar,
+	PREVIEW_COMMAND,
+	PREVIEW_INSPECT,
+	PREVIEW_SCREEN,
+	PREVIEW_STATE,
+	PREVIEW_TRAIL,
+	type PreviewState,
+} from './design/BuilderBar.tsx';
+import { BuildInspectHost } from './design/BuildInspectHost.tsx';
+import { PromptInput } from './PromptInput.tsx';
+import { clearPendingPrompt } from './pending-prompt.ts';
+import { Markdown } from './studio/Markdown.tsx';
+
+interface Step {
+	id: string;
+	title: string;
+	detail?: string;
+	status: 'running' | 'done' | 'error';
+	message?: string;
+}
+
+type Item =
+	| { role: 'user'; text: string }
+	| { role: 'assistant'; text: string; steps: Step[]; error?: string; plan?: string[] };
+
+interface Transcript {
+	id: string;
+	title: string;
+	app: string | null;
+	items: (
+		| { role: 'user'; text: string }
+		| {
+				role: 'assistant';
+				text: string;
+				tools: { title: string; detail?: string }[];
+				plan?: string[];
+				suggestion?: string;
+		  }
+	)[];
+}
+
+/** A file to send with the next message: a spreadsheet goes through the import (§13.2), a text file as it is. */
+interface Attachment {
+	id: string;
+	filename: string;
+	spreadsheet: boolean;
+	note: string;
+}
+
+const SPREADSHEET = /\.(csv|tsv|xlsx)$/i;
+const TEXT_FILE = /\.(txt|md|json)$/i;
+/** Text files go into the message itself, so they stay small. */
+const TEXT_LIMIT = 100_000;
+
+export function BuildPage() {
+	const { ws = '', conversation: routeConversation } = useParams();
+	const [search, setSearch] = useSearchParams();
+	const routeApp = search.get('app') ?? undefined;
+	const navigate = useNavigate();
+	const qc = useQueryClient();
+	const status = useQuery({
+		queryKey: ['assistant', ws],
+		queryFn: () => api.get<{ available: boolean }>(`/api/admin/v1/w/${ws}/assistant`),
+	});
+	const [conversation, setConversation] = useState<string | undefined>(routeConversation);
+	const conversationRef = useRef<string | undefined>(undefined);
+	const [items, setItems] = useState<Item[]>([]);
+	const [loadingTranscript, setLoadingTranscript] = useState(false);
+	const [app, setApp] = useState<string | undefined>(routeApp);
+	const [draft, setDraft] = useState('');
+	const [suggestion, setSuggestion] = useState<string>();
+	const [attachments, setAttachments] = useState<Attachment[]>([]);
+	const [uploading, setUploading] = useState(false);
+	const [uploadError, setUploadError] = useState<string>();
+	const [width, setWidth] = useBuildPaneWidth();
+	const [dragging, setDragging] = useState(false);
+
+	useEffect(() => {
+		if (routeApp) setApp(routeApp);
+	}, [routeApp]);
+
+	/** Attach files for context: spreadsheets are imported (the assistant gets the import id), text files go as text. */
+	const attach = async (files: File[]) => {
+		if (!files.length) return;
+		setUploading(true);
+		setUploadError(undefined);
+		try {
+			for (const file of files) {
+				if (SPREADSHEET.test(file.name)) {
+					const form = new FormData();
+					form.append('file', file);
+					const res = await fetch(`/api/admin/v1/w/${ws}/imports`, {
+						method: 'POST',
+						credentials: 'include',
+						body: form,
+					});
+					const body = await res.json();
+					if (!res.ok) throw new Error(body.detail ?? body.title ?? 'Upload failed');
+					const sheets = (body.sheets as { name: string; rows: number; columns: { header: string }[] }[])
+						.map((sh) => `${sh.name}: ${sh.rows} rows; columns ${sh.columns.map((c) => c.header).join(', ')}`)
+						.join(' | ');
+					const note = `[Attached spreadsheet "${file.name}", import id ${body.id}. ${sheets}]`;
+					setAttachments((xs) => [...xs, { id: body.id, filename: file.name, spreadsheet: true, note }]);
+				} else if (TEXT_FILE.test(file.name)) {
+					const text = await file.text();
+					if (text.length > TEXT_LIMIT)
+						throw new Error(
+							`"${file.name}" is too long to attach. Try a shorter file, or paste the part that matters.`,
+						);
+					const note = `[Attached file "${file.name}":]\n\`\`\`\n${text}\n\`\`\``;
+					setAttachments((xs) => [...xs, { id: crypto.randomUUID(), filename: file.name, spreadsheet: false, note }]);
+				} else {
+					throw new Error(`"${file.name}" can't be attached. Attach a spreadsheet (CSV, TSV, Excel) or a text file.`);
+				}
+			}
+		} catch (e) {
+			setUploadError(e instanceof Error ? e.message : String(e));
+		} finally {
+			setUploading(false);
+		}
+	};
+	const [busy, setBusy] = useState(false);
+	const [previewKey, setPreviewKey] = useState(0);
+	// The preview in its frame says what the builder's bar shows; the bar sends back what the builder chose.
+	const frame = useRef<HTMLIFrameElement>(null);
+	const [preview, setPreview] = useState<PreviewState | null>(null);
+	const [activeScreen, setActiveScreen] = useState<ActiveScreenInfo | undefined>();
+	const [latestTrail, setLatestTrail] = useState<LiveTrailPulse | undefined>();
+	const [jumpRequest, setJumpRequest] = useState<InspectJumpRequest | undefined>();
+	useEffect(() => {
+		const on = (e: MessageEvent) => {
+			if (e.origin !== window.location.origin || e.source !== frame.current?.contentWindow) return;
+			if (e.data?.type === PREVIEW_STATE) setPreview(e.data.state as PreviewState);
+			else if (e.data?.type === PREVIEW_SCREEN) setActiveScreen(e.data.screen as ActiveScreenInfo);
+			else if (e.data?.type === PREVIEW_TRAIL) setLatestTrail(e.data.trail as LiveTrailPulse);
+			else if (e.data?.type === PREVIEW_INSPECT) {
+				// Clicking "Inspect" or "See why" inside the preview ensures Inspect mode is on and flies to that block.
+				frame.current?.contentWindow?.postMessage(
+					{ type: PREVIEW_COMMAND, command: { kind: 'inspecting', on: true } },
+					window.location.origin,
+				);
+				setPreview((p) => (p ? { ...p, inspecting: true, designing: false } : p));
+				setJumpRequest((prev) => ({
+					ref: e.data.ref as string | undefined,
+					label: e.data.label as string | undefined,
+					trailId: e.data.trailId as string | undefined,
+					seq: (prev?.seq ?? 0) + 1,
+				}));
+			}
+		};
+		window.addEventListener('message', on);
+		return () => window.removeEventListener('message', on);
+	}, []);
+	const viewport = useRef<HTMLDivElement>(null);
+	const textarea = useRef<HTMLTextAreaElement>(null);
+	const started = useRef(false);
+	const abort = useRef<AbortController | null>(null);
+
+	// Synchronize when navigating between conversations or starting a new chat (ignoring the one this page just started).
+	useEffect(() => {
+		if (routeConversation === conversationRef.current) return;
+		conversationRef.current = routeConversation;
+		setConversation(routeConversation);
+		setAttachments([]);
+		setUploadError(undefined);
+		setSuggestion(undefined);
+		if (!routeConversation) {
+			setItems([]);
+			setLoadingTranscript(false);
+			return;
+		}
+		let cancelled = false;
+		setLoadingTranscript(true);
+		api
+			.get<Transcript>(`/api/admin/v1/w/${ws}/assistant/conversations/${routeConversation}`)
+			.then((t) => {
+				if (cancelled) return;
+				setApp((a) => t.app ?? a ?? undefined);
+				const last = t.items.at(-1);
+				setSuggestion(last?.role === 'assistant' ? last.suggestion : undefined);
+				setItems(
+					t.items.map((i) =>
+						i.role === 'user'
+							? i
+							: {
+									role: 'assistant',
+									text: i.text,
+									...(i.plan ? { plan: i.plan } : {}),
+									steps: i.tools.map((x, n) => ({
+										id: `${n}`,
+										title: x.title,
+										detail: x.detail,
+										status: 'done' as const,
+									})),
+								},
+					),
+				);
+			})
+			.finally(() => {
+				if (!cancelled) setLoadingTranscript(false);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [ws, routeConversation]);
+
+	useEffect(() => {
+		viewport.current?.scrollTo({ top: viewport.current.scrollHeight, behavior: 'smooth' });
+	}, [items]);
+
+	const send = useCallback(
+		async (typed: string) => {
+			if ((!typed.trim() && !attachments.length) || busy) return;
+			const said =
+				typed.trim() ||
+				(attachments.some((a) => a.spreadsheet) && !app
+					? 'Build an app from this spreadsheet.'
+					: 'Use the attached file.');
+			const shown = attachments.length ? `${said}\n${attachments.map((a) => `📎 ${a.filename}`).join('\n')}` : said;
+			const text = attachments.length ? `${said}\n\n${attachments.map((a) => a.note).join('\n\n')}` : said;
+			setAttachments([]);
+			setSuggestion(undefined);
+			setBusy(true);
+			setDraft('');
+			setItems((xs) => [...xs, { role: 'user', text: shown }, { role: 'assistant', text: '', steps: [] }]);
+			const update = (fn: (a: Extract<Item, { role: 'assistant' }>) => void) =>
+				setItems((xs) => {
+					const next = [...xs];
+					const last = { ...(next.at(-1) as Extract<Item, { role: 'assistant' }>) };
+					last.steps = [...last.steps];
+					fn(last);
+					next[next.length - 1] = last;
+					return next;
+				});
+			const onEvent = (e: AssistantEvent) => {
+				if (e.type === 'conversation') {
+					conversationRef.current = e.id;
+					setConversation(e.id);
+					navigate(`/w/${ws}/build/${e.id}${app ? `?app=${app}` : ''}`, { replace: true });
+				} else if (e.type === 'text')
+					update((a) => {
+						a.text += e.delta;
+					});
+				else if (e.type === 'tool')
+					update((a) => {
+						const i = a.steps.findIndex((s) => s.id === e.id);
+						const step = { id: e.id, title: e.title, detail: e.detail, status: e.status, message: e.message };
+						if (i >= 0) a.steps[i] = step;
+						else a.steps.push(step);
+						if (e.status === 'done') setPreviewKey((k) => k + 1);
+					});
+				else if (e.type === 'app') setApp(e.app);
+				else if (e.type === 'plan')
+					update((a) => {
+						a.plan = e.steps;
+					});
+				else if (e.type === 'suggestion') setSuggestion(e.text);
+				else if (e.type === 'error')
+					update((a) => {
+						a.error = e.message;
+					});
+			};
+			abort.current = new AbortController();
+			try {
+				await streamTurn(ws, { text, conversation, app }, onEvent, abort.current.signal);
+			} catch (e) {
+				if (!abort.current.signal.aborted)
+					update((a) => {
+						a.error = e instanceof ApiError ? e.message : 'The connection dropped. Try again.';
+					});
+			} finally {
+				setBusy(false);
+				setPreviewKey((k) => k + 1);
+				qc.invalidateQueries({ queryKey: [`draft:${ws}`] });
+				qc.invalidateQueries({ queryKey: ['apps', ws] });
+				qc.invalidateQueries({ queryKey: ['assistant-changes', ws] });
+				qc.invalidateQueries({ queryKey: ['assistant-conversations', ws] });
+			}
+		},
+		[busy, ws, conversation, app, navigate, qc, attachments],
+	);
+
+	// Deep-link support: `?inspect=1` and/or `?trail=<id>` turns on 3D Inspect once the preview frame is ready.
+	const inspectParam = search.get('inspect') === '1';
+	const trailParam = search.get('trail') ?? undefined;
+	useEffect(() => {
+		if (!preview || (!inspectParam && !trailParam)) return;
+		frame.current?.contentWindow?.postMessage(
+			{ type: PREVIEW_COMMAND, command: { kind: 'inspecting', on: true } },
+			window.location.origin,
+		);
+		setPreview((p) => (p ? { ...p, inspecting: true, designing: false } : p));
+		if (trailParam) {
+			setJumpRequest((prev) => ({ trailId: trailParam, seq: (prev?.seq ?? 0) + 1 }));
+		}
+		setSearch(
+			(s) => {
+				const next = new URLSearchParams(s);
+				next.delete('inspect');
+				next.delete('trail');
+				return next;
+			},
+			{ replace: true },
+		);
+	}, [preview, inspectParam, trailParam, setSearch]);
+
+	// Arriving with a prompt (home page, Fix with AI): start straight away, once.
+	useEffect(() => {
+		const prompt = search.get('prompt');
+		// The prompt is in the address now: the kept copy has done its job, even if the assistant isn't connected.
+		if (prompt) clearPendingPrompt();
+		if (!prompt || started.current || !status.data?.available) return;
+		started.current = true;
+		const next = new URLSearchParams(search);
+		next.delete('prompt');
+		setSearch(next, { replace: true });
+		void send(prompt);
+	}, [search, setSearch, send, status.data]);
+
+	if (status.isPending)
+		return (
+			<Center h="100vh">
+				<Loader />
+			</Center>
+		);
+
+	const available = Boolean(status.data?.available);
+	return (
+		<Group h="100vh" gap={0} wrap="nowrap" align="stretch" className="sharable-surround">
+			<Stack w={width} gap={0} style={{ flex: 'none' }}>
+				<Group px="md" h={60} justify="space-between" wrap="nowrap">
+					<Group gap="xs" wrap="nowrap">
+						<Tooltip label="Back to workspace">
+							<ActionIcon variant="subtle" color="gray" component={Link} to={`/w/${ws}`} aria-label="Back">
+								<IconArrowLeft size={18} />
+							</ActionIcon>
+						</Tooltip>
+						<SchemeLogo layout="inline" height={24} />
+					</Group>
+					{app && (
+						<ProjectChatsMenu
+							ws={ws}
+							app={app}
+							activeConversation={conversation}
+							busy={busy}
+							onSelect={(id) => {
+								setDraft('');
+								navigate(`/w/${ws}/build/${id}?app=${encodeURIComponent(app)}`);
+							}}
+							onNewChat={() => {
+								conversationRef.current = undefined;
+								setConversation(undefined);
+								setItems([]);
+								setSuggestion(undefined);
+								setDraft('');
+								setAttachments([]);
+								setUploadError(undefined);
+								setLoadingTranscript(false);
+								navigate(`/w/${ws}/build?app=${encodeURIComponent(app)}`);
+								textarea.current?.focus();
+							}}
+						/>
+					)}
+				</Group>
+				<ScrollArea style={{ flex: 1 }} viewportRef={viewport} px="md" pb="md">
+					<Stack gap="md" pt="xs">
+						{!available && (
+							<Alert color="yellow" title="The assistant isn't connected yet">
+								This Sharable server has no AI model connected. Ask whoever runs it to connect one, or build with Claude
+								through the Sharable plugin.
+							</Alert>
+						)}
+						{loadingTranscript && (
+							<Center py="lg">
+								<Loader size="xs" />
+							</Center>
+						)}
+						{!loadingTranscript && items.length === 0 && available && (
+							<Text c="dimmed" size="sm">
+								{app
+									? 'Ask for a change to this project, or reopen one of its previous chats from the header.'
+									: 'Say what you want to build, or what to change. For example: “A booking page for my yoga studio with classes, teachers and bookings.”'}
+							</Text>
+						)}
+						{items.map((item, i) =>
+							item.role === 'user' ? (
+								<Paper
+									key={`u-${i}`}
+									px="md"
+									py="sm"
+									radius="lg"
+									withBorder
+									ml="xl"
+									style={{ alignSelf: 'flex-end', maxWidth: '85%' }}
+								>
+									<Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
+										{item.text}
+									</Text>
+								</Paper>
+							) : (
+								<Stack key={`a-${i}`} gap={8}>
+									{item.steps.length > 0 && (
+										<Stack gap={4}>
+											{item.steps.map((s) => (
+												<Group key={s.id} gap={8} wrap="nowrap">
+													{s.status === 'running' ? (
+														<Loader size={14} />
+													) : s.status === 'done' ? (
+														<ThemeIcon size={16} radius="xl" color="teal" variant="light">
+															<IconCheck size={11} />
+														</ThemeIcon>
+													) : (
+														<ThemeIcon size={16} radius="xl" color="orange" variant="light">
+															<IconAlertTriangle size={11} />
+														</ThemeIcon>
+													)}
+													<Text size="xs" c="dimmed" truncate>
+														{s.title}
+														{s.detail ? ` · ${s.detail}` : ''}
+														{s.status === 'error' && s.message ? ` · ${s.message}` : ''}
+													</Text>
+												</Group>
+											))}
+										</Stack>
+									)}
+									{item.text && <Markdown text={item.text} />}
+									{item.plan && (
+										<PlanCard
+											steps={item.plan}
+											waiting={!busy && i === items.length - 1}
+											onBuild={() => void send('Yes, build it.')}
+											onChange={() => textarea.current?.focus()}
+										/>
+									)}
+									{item.error && (
+										<Alert color="red" variant="light" p="xs">
+											{item.error}
+										</Alert>
+									)}
+									{busy && i === items.length - 1 && !item.text && item.steps.length === 0 && (
+										<Loader size="xs" type="dots" />
+									)}
+								</Stack>
+							),
+						)}
+					</Stack>
+				</ScrollArea>
+				{conversation && (
+					<ChangesPanel
+						ws={ws}
+						conversation={conversation}
+						busy={busy}
+						onUndone={() => {
+							setPreviewKey((k) => k + 1);
+							qc.invalidateQueries({ queryKey: [`draft:${ws}`] });
+						}}
+					/>
+				)}
+				<Box px="md" pb="md" pt="xs">
+					{(attachments.length > 0 || uploading || uploadError) && (
+						<Group gap="xs" mb="xs">
+							{attachments.map((a) => (
+								<Pill
+									key={a.id}
+									withRemoveButton
+									onRemove={() => setAttachments((xs) => xs.filter((x) => x.id !== a.id))}
+								>
+									📎 {a.filename}
+								</Pill>
+							))}
+							{uploading && <Loader size="xs" />}
+							{uploadError && (
+								<Text size="xs" c="red">
+									{uploadError}
+								</Text>
+							)}
+						</Group>
+					)}
+					<PromptInput
+						textareaRef={textarea}
+						label="Message to Sharable"
+						placeholder={
+							app
+								? 'Ask for a change…'
+								: items.length
+									? 'Reply, or add more detail…'
+									: 'Describe the app you want to build…'
+						}
+						suggestion={busy ? undefined : suggestion}
+						value={draft}
+						onChange={setDraft}
+						onSubmit={() => void send(draft)}
+						canSubmit={available && Boolean(draft.trim() || attachments.length)}
+						disabled={!available}
+						busy={busy}
+						onStop={() => abort.current?.abort()}
+						left={
+							<FileButton onChange={(files) => void attach(files)} accept=".csv,.tsv,.xlsx,.txt,.md,.json" multiple>
+								{(props) => (
+									<Tooltip label="Attach a spreadsheet or a text file">
+										<ActionIcon
+											{...props}
+											size={34}
+											radius="xl"
+											variant="subtle"
+											color="gray"
+											disabled={!available || busy || uploading}
+											aria-label="Attach files"
+										>
+											<IconPaperclip size={18} />
+										</ActionIcon>
+									</Tooltip>
+								)}
+							</FileButton>
+						}
+					/>
+				</Box>
+			</Stack>
+			<ResizeHandle width={width} onWidth={setWidth} onDragging={setDragging} />
+			<Stack style={{ flex: 1, minWidth: 0 }} gap={0} pr={12} pb={12}>
+				{/* The builder's bar: Sharable's, on the canvas in line with the chat's header, above the app's card. */}
+				<Group h={60} wrap="nowrap">
+					{app && preview && (
+						<BuilderBar
+							ws={ws}
+							app={app}
+							state={preview}
+							onCommand={(command) =>
+								frame.current?.contentWindow?.postMessage({ type: PREVIEW_COMMAND, command }, window.location.origin)
+							}
+							onAskAi={(prompt) => void send(prompt)}
+						/>
+					)}
+				</Group>
+				<Paper
+					withBorder
+					radius={20}
+					className="sharable-preview-card"
+					style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}
+				>
+					{app ? (
+						<BuildInspectHost
+							ws={ws}
+							app={app}
+							inspecting={Boolean(preview?.inspecting)}
+							activeScreen={activeScreen}
+							latestTrail={latestTrail}
+							jumpRequest={jumpRequest}
+							onNavigateScreen={(ref) =>
+								frame.current?.contentWindow?.postMessage(
+									{ type: PREVIEW_COMMAND, command: { kind: 'navigate', ref } },
+									window.location.origin,
+								)
+							}
+						>
+							<iframe
+								ref={frame}
+								key={previewKey}
+								title="Preview"
+								src={`/w/${ws}/p/${app}?frame=build`}
+								// While the handle is dragged, the pointer must not vanish into the preview.
+								style={{
+									width: '100%',
+									height: '100%',
+									display: 'block',
+									border: 0,
+									background: 'var(--mantine-color-body)',
+									pointerEvents: dragging ? 'none' : undefined,
+								}}
+							/>
+						</BuildInspectHost>
+					) : (
+						// While the assistant works, the glow moves: the app is on its way.
+						<Center
+							h="100%"
+							className={`sharable-hero sharable-hero-panel${busy ? ' sharable-hero-alive' : ''}`}
+							p="xl"
+							data-thinking={busy || undefined}
+						>
+							<Paper className="sharable-prompt" px="lg" py="md" maw={380}>
+								{busy ? (
+									<Group gap="sm" wrap="nowrap" justify="center">
+										<Loader size="xs" type="dots" />
+										<Text c="dimmed">Sharable is working on your app…</Text>
+									</Group>
+								) : (
+									<Text ta="center" c="dimmed">
+										The preview appears here as soon as there's an app.
+									</Text>
+								)}
+							</Paper>
+						</Center>
+					)}
+				</Paper>
+			</Stack>
+		</Group>
+	);
+}
+
+/** Previous build chats scoped to the current project, plus a quick button to start a fresh chat for it. */
+function ProjectChatsMenu({
+	ws,
+	app,
+	activeConversation,
+	busy,
+	onSelect,
+	onNewChat,
+}: {
+	ws: string;
+	app: string;
+	activeConversation?: string;
+	busy: boolean;
+	onSelect: (id: string) => void;
+	onNewChat: () => void;
+}) {
+	const [open, setOpen] = useState(false);
+	const chats = useQuery({
+		queryKey: ['assistant-conversations', ws, app],
+		queryFn: () =>
+			api.get<{ items: Conversation[] }>(
+				`/api/admin/v1/w/${ws}/assistant/conversations?app=${encodeURIComponent(app)}`,
+			),
+	});
+	const items = chats.data?.items ?? [];
+
+	return (
+		<Group gap={4} wrap="nowrap">
+			<Popover opened={open} onChange={setOpen} position="bottom-end" width={320} shadow="md">
+				<Popover.Target>
+					<Tooltip label="Previous chats for this project">
+						<Button
+							variant={open ? 'light' : 'subtle'}
+							color={open ? undefined : 'gray'}
+							size="compact-sm"
+							leftSection={<IconHistory size={15} />}
+							rightSection={
+								items.length > 0 ? (
+									<Badge size="xs" variant="light" color="gray" radius="xl">
+										{items.length}
+									</Badge>
+								) : undefined
+							}
+							aria-label="Project chats"
+							onClick={() => setOpen((o) => !o)}
+						>
+							Chats
+						</Button>
+					</Tooltip>
+				</Popover.Target>
+				<Popover.Dropdown p={0}>
+					<Group
+						justify="space-between"
+						px="sm"
+						py={8}
+						style={{ borderBottom: '1px solid var(--mantine-color-default-border)' }}
+					>
+						<Text size="sm" fw={600}>
+							Project chats
+						</Text>
+						<Button
+							size="compact-xs"
+							variant="subtle"
+							leftSection={<IconPlus size={13} />}
+							disabled={busy}
+							onClick={() => {
+								setOpen(false);
+								onNewChat();
+							}}
+						>
+							New chat
+						</Button>
+					</Group>
+					{chats.isPending ? (
+						<Center py="md">
+							<Loader size="xs" />
+						</Center>
+					) : items.length === 0 ? (
+						<Text size="sm" c="dimmed" ta="center" py="lg" px="sm">
+							No previous chats for this project yet.
+						</Text>
+					) : (
+						<ScrollArea.Autosize mah={360}>
+							<Stack gap={2} p={6}>
+								{items.map((c) => {
+									const isCurrent = c.id === activeConversation;
+									return (
+										<UnstyledButton
+											key={c.id}
+											className="sharable-chat-item"
+											data-active={isCurrent || undefined}
+											disabled={busy && !isCurrent}
+											onClick={() => {
+												setOpen(false);
+												if (!isCurrent) onSelect(c.id);
+											}}
+										>
+											<Group gap="xs" wrap="nowrap" align="flex-start">
+												<IconMessageCircle
+													size={15}
+													stroke={1.6}
+													style={{
+														flex: 'none',
+														marginTop: 3,
+														color: isCurrent ? 'var(--mantine-primary-color-filled)' : 'var(--mantine-color-dimmed)',
+													}}
+												/>
+												<Stack gap={2} style={{ minWidth: 0, flex: 1 }}>
+													<Text size="sm" fw={isCurrent ? 600 : 500} lineClamp={2} lh={1.35}>
+														{c.title}
+													</Text>
+													<Text size="xs" c="dimmed">
+														{isCurrent ? 'Current · ' : ''}
+														{relativeTime(c.updated_at)}
+													</Text>
+												</Stack>
+											</Group>
+										</UnstyledButton>
+									);
+								})}
+							</Stack>
+						</ScrollArea.Autosize>
+					)}
+				</Popover.Dropdown>
+			</Popover>
+			<Tooltip label="Start a new chat for this project">
+				<ActionIcon
+					variant="subtle"
+					color="gray"
+					size="md"
+					aria-label="New chat"
+					disabled={busy || !activeConversation}
+					onClick={onNewChat}
+				>
+					<IconPlus size={17} />
+				</ActionIcon>
+			</Tooltip>
+		</Group>
+	);
+}
+
+/** The assistant's plan, waiting for the person to agree or say what to change. */
+function PlanCard({
+	steps,
+	waiting,
+	onBuild,
+	onChange,
+}: {
+	steps: string[];
+	waiting: boolean;
+	onBuild: () => void;
+	onChange: () => void;
+}) {
+	return (
+		<Paper withBorder p="sm" radius="md">
+			<Text size="xs" fw={700} c="dimmed" tt="uppercase" mb={6}>
+				The plan
+			</Text>
+			<List type="ordered" size="sm" spacing={4}>
+				{steps.map((s, i) => (
+					<List.Item key={`${i}-${s}`}>{s}</List.Item>
+				))}
+			</List>
+			{waiting && (
+				<Group gap="xs" mt="sm">
+					<Button size="xs" onClick={onBuild}>
+						Build it
+					</Button>
+					<Button size="xs" variant="default" onClick={onChange}>
+						Change something
+					</Button>
+				</Group>
+			)}
+		</Paper>
+	);
+}
+
+interface ChangeItem {
+	id: string;
+	summary: string;
+	undone: boolean;
+	blocked?: string;
+}
+
+/** What this conversation changed, newest first: undo one at a time, or everything. */
+function ChangesPanel({
+	ws,
+	conversation,
+	busy,
+	onUndone,
+}: {
+	ws: string;
+	conversation: string;
+	busy: boolean;
+	onUndone: () => void;
+}) {
+	const qc = useQueryClient();
+	const [open, setOpen] = useState(false);
+	const [working, setWorking] = useState(false);
+	const [problem, setProblem] = useState<string>();
+	const key = ['assistant-changes', ws, conversation];
+	const q = useQuery({
+		queryKey: key,
+		queryFn: () =>
+			api.get<{ items: ChangeItem[] }>(`/api/admin/v1/w/${ws}/assistant/conversations/${conversation}/changes`),
+	});
+	const items = q.data?.items ?? [];
+	const live = items.filter((c) => !c.undone);
+	if (!items.length) return null;
+	const undo = async (ids: string[]) => {
+		setWorking(true);
+		setProblem(undefined);
+		try {
+			for (const id of ids) await api.post(`/api/admin/v1/w/${ws}/changes/${id}/undo`);
+		} catch (e) {
+			setProblem(e instanceof ApiError ? e.message : String(e));
+		} finally {
+			setWorking(false);
+			await qc.invalidateQueries({ queryKey: key });
+			onUndone();
+		}
+	};
+	return (
+		<Box px="md" py={6} style={{ borderTop: '1px solid var(--mantine-color-default-border)' }}>
+			<Group justify="space-between">
+				<UnstyledButton onClick={() => setOpen((o) => !o)}>
+					<Group gap={4}>
+						{open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
+						<Text size="xs" fw={600}>
+							{live.length ? `${live.length} change${live.length === 1 ? '' : 's'} in this chat` : 'All changes undone'}
+						</Text>
+					</Group>
+				</UnstyledButton>
+				{live.length > 0 && (
+					<Button
+						size="compact-xs"
+						variant="subtle"
+						color="red"
+						leftSection={<IconArrowBackUp size={12} />}
+						loading={working}
+						disabled={busy}
+						onClick={() => void undo(live.map((c) => c.id))}
+					>
+						Undo all
+					</Button>
+				)}
+			</Group>
+			{problem && (
+				<Text size="xs" c="red" mt={4}>
+					{problem}
+				</Text>
+			)}
+			<Collapse expanded={open}>
+				<ScrollArea.Autosize mah={220} mt={6}>
+					<Stack gap={4}>
+						{items.map((c) => (
+							<Group key={c.id} gap="xs" wrap="nowrap" justify="space-between">
+								<Text size="xs" c={c.undone ? 'dimmed' : undefined} td={c.undone ? 'line-through' : undefined} truncate>
+									{c.summary}
+								</Text>
+								{!c.undone && (
+									<Tooltip label={c.blocked ?? 'Put this back as it was'} multiline w={220}>
+										<span>
+											<Button
+												size="compact-xs"
+												variant="default"
+												disabled={Boolean(c.blocked) || busy || working}
+												onClick={() => void undo([c.id])}
+											>
+												Undo
+											</Button>
+										</span>
+									</Tooltip>
+								)}
+							</Group>
+						))}
+					</Stack>
+				</ScrollArea.Autosize>
+			</Collapse>
+		</Box>
+	);
+}

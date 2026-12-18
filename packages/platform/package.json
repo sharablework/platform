@@ -1,0 +1,14 @@
+{
+	"name": "@sharablework/platform",
+	"version": "0.0.0",
+	"private": true,
+	"license": "FSL-1.1-ALv2",
+	"type": "module",
+	"description": "Port interfaces only (spec §3.1)",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"dependencies": {
+		"@sharablework/connector-sdk": "workspace:*"
+	}
+}

@@ -1,0 +1,6 @@
+# Copy to terraform.tfvars (ignored by git).
+github_repository = "your-org/platform"
+
+# If GitHub's OIDC tokens name the repository by id (`repo:your-org@123/platform@456:…`, as newer repositories'
+# do), give both ids. `gh api repos/your-org/platform --jq '{owner: .owner.id, repository: .id}'` prints them.
+# github_ids = { owner = 123, repository = 456 }

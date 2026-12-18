@@ -1,0 +1,594 @@
+/*
+ * The Sharable UI kit's styles (§7.6). Tailwind's theme and utilities, no global reset: the kit's own reset applies
+ * only inside an app root ([data-sharable-app]), in a cascade layer, so it never reaches the Studio around a preview.
+ * Every colour, radius, size and font comes from the theme variables (--ui-*) that the AppRoot sets (§7.10).
+ */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@source "./";
+@source "../../runtime/src";
+@source "../../machine/src";
+
+@custom-variant dark (&:where([data-scheme="dark"], [data-scheme="dark"] *));
+
+@theme inline {
+	--color-bg: var(--ui-bg);
+	--color-surface: var(--ui-surface);
+	--color-subtle: var(--ui-subtle);
+	--color-hover: var(--ui-hover);
+	--color-fg: var(--ui-fg);
+	--color-muted: var(--ui-muted-fg);
+	--color-faint: var(--ui-faint-fg);
+	--color-line: var(--ui-border);
+	--color-line-strong: var(--ui-border-strong);
+	--color-input: var(--ui-input);
+	--color-ring: var(--ui-ring);
+	--color-primary: var(--ui-primary);
+	--color-primary-hover: var(--ui-primary-hover);
+	--color-on-primary: var(--ui-primary-fg);
+	--color-accent: var(--ui-accent-text);
+	--color-soft: var(--ui-soft);
+	--color-on-soft: var(--ui-soft-fg);
+	--color-selected: var(--ui-selected);
+	--color-danger: var(--ui-danger);
+	--color-on-danger: var(--ui-danger-fg);
+	--color-danger-soft: var(--ui-danger-soft);
+	--color-danger-text: var(--ui-danger-text);
+	--color-success: var(--ui-success);
+	--color-warning: var(--ui-warning);
+	--color-overlay: var(--ui-overlay);
+	--radius-ui: var(--ui-radius);
+	--radius-control: var(--ui-radius-control);
+	--font-ui: var(--ui-font);
+	--shadow-ui: var(--ui-shadow);
+	--shadow-ui-lg: var(--ui-shadow-lg);
+	--spacing-row: var(--ui-row);
+	--spacing-control: var(--ui-control);
+	--spacing-gap: var(--ui-gap);
+	--spacing-pad: var(--ui-pad);
+	--animate-shimmer: ui-shimmer 1.4s ease-in-out infinite;
+}
+
+@layer base {
+	/* The app's menu, in its personality's colours (§7.10): the kit's colours are re-set here, so all of it follows. */
+	[data-ui-nav] {
+		--ui-subtle: var(--ui-nav-bg);
+		--ui-fg: var(--ui-nav-fg);
+		--ui-muted-fg: var(--ui-nav-muted);
+		--ui-hover: var(--ui-nav-hover);
+		--ui-surface: var(--ui-nav-active);
+		--ui-border: var(--ui-nav-line);
+		--ui-accent-text: var(--ui-nav-accent);
+		color: var(--ui-nav-fg);
+		border-color: var(--ui-nav-edge);
+	}
+	/* Page titles: their weight, spacing and size are the personality's. */
+	.ui-title {
+		font-size: calc(var(--ui-title-base, 1.25rem) * var(--ui-title-scale, 1));
+		font-weight: var(--ui-title-weight, 600);
+		letter-spacing: var(--ui-title-tracking, -0.015em);
+		line-height: 1.2;
+	}
+	/* The reset leaves out a Studio panel inside an app root ([data-studio-panel]: design-mode editors in the machine's
+	   inspector), so it keeps the Studio's own styles. */
+	[data-sharable-app] {
+		font-family: var(--ui-font);
+		color: var(--ui-fg);
+		background: var(--ui-bg);
+		line-height: 1.5;
+		-webkit-font-smoothing: antialiased;
+		-moz-osx-font-smoothing: grayscale;
+		font-feature-settings: "cv11", "ss01";
+		text-rendering: optimizeLegibility;
+	}
+	:where([data-sharable-app]) :where(*, ::before, ::after):not(:where([data-studio-panel], [data-studio-panel] *)) {
+		box-sizing: border-box;
+		margin: 0;
+		padding: 0;
+		border: 0 solid var(--ui-border);
+	}
+	:where([data-sharable-app]) :where(h1, h2, h3, h4, h5, h6):not(:where([data-studio-panel], [data-studio-panel] *)) {
+		font-size: inherit;
+		font-weight: inherit;
+		text-wrap: balance;
+	}
+	:where([data-sharable-app]) :where(p):not(:where([data-studio-panel], [data-studio-panel] *)) {
+		text-wrap: pretty;
+	}
+	:where([data-sharable-app]) :where(ol, ul):not(:where([data-studio-panel], [data-studio-panel] *)) {
+		list-style: none;
+	}
+	:where([data-sharable-app]) :where(a):not(:where([data-studio-panel], [data-studio-panel] *)) {
+		color: inherit;
+		text-decoration: inherit;
+	}
+	:where([data-sharable-app])
+		:where(button, input, select, textarea):not(:where([data-studio-panel], [data-studio-panel] *)) {
+		font: inherit;
+		color: inherit;
+		background: transparent;
+		letter-spacing: inherit;
+	}
+	:where([data-sharable-app]) :where(button, [role="button"]):not(:where([data-studio-panel], [data-studio-panel] *)) {
+		cursor: pointer;
+	}
+	:where([data-sharable-app])
+		:where(button:disabled, [aria-disabled="true"]):not(:where([data-studio-panel], [data-studio-panel] *)) {
+		cursor: default;
+	}
+	:where([data-sharable-app])
+		:where(img, svg, video, canvas, iframe):not(:where([data-studio-panel], [data-studio-panel] *)) {
+		display: block;
+		max-width: 100%;
+	}
+	:where([data-sharable-app]) :where(table):not(:where([data-studio-panel], [data-studio-panel] *)) {
+		border-collapse: collapse;
+	}
+	:where([data-sharable-app]) :where(:focus-visible):not(:where([data-studio-panel], [data-studio-panel] *)) {
+		outline: 2px solid var(--ui-ring);
+		outline-offset: 2px;
+	}
+	:where([data-sharable-app]) :where(::placeholder):not(:where([data-studio-panel], [data-studio-panel] *)) {
+		color: var(--ui-muted-fg);
+		opacity: 1;
+	}
+	:where([data-sharable-app]) :where(.tabular):not(:where([data-studio-panel], [data-studio-panel] *)) {
+		font-variant-numeric: tabular-nums;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		:where([data-sharable-app]) :where(*):not(:where([data-studio-panel], [data-studio-panel] *)) {
+			scroll-behavior: auto;
+		}
+	}
+}
+
+/*
+ * Motion (§7.9.3). Every preset is here, as CSS: distances scale with the theme's level (--ui-motion), times with
+ * --ui-motion-time, and springs are `linear()` easings the theme sets (--ui-spring, --ui-spring-soft). `translate`
+ * and `scale` are used instead of `transform`, so a preset composes with whatever positions the element (a
+ * virtualized row, a centred dialog). Under reduced motion every preset becomes a fade, or nothing.
+ */
+@keyframes ui-fade {
+	from {
+		opacity: 0;
+	}
+}
+
+@keyframes ui-enter {
+	from {
+		opacity: 0;
+		translate: 0 calc(12px * var(--ui-motion, 1));
+		scale: 0.985;
+	}
+}
+
+@keyframes ui-exit {
+	to {
+		opacity: 0;
+		scale: 0.98;
+	}
+}
+
+@keyframes ui-pop {
+	from {
+		opacity: 0;
+		scale: 0.95;
+	}
+}
+
+@keyframes ui-dialog {
+	from {
+		opacity: 0;
+		translate: 0 calc(14px * var(--ui-motion, 1));
+		scale: 0.96;
+	}
+}
+
+@keyframes ui-slide-in {
+	from {
+		opacity: 0;
+		translate: calc(24px * var(--ui-motion, 1)) 0;
+	}
+}
+
+@keyframes ui-slide-in-left {
+	from {
+		opacity: 0;
+		translate: calc(-24px * var(--ui-motion, 1)) 0;
+	}
+}
+
+@keyframes ui-slide-up {
+	from {
+		opacity: 0;
+		translate: 0 calc(20px * var(--ui-motion, 1));
+	}
+}
+
+@keyframes ui-from-right {
+	from {
+		opacity: 0;
+		translate: calc(36px * var(--ui-motion, 1)) 0;
+	}
+}
+
+@keyframes ui-from-left {
+	from {
+		opacity: 0;
+		translate: calc(-36px * var(--ui-motion, 1)) 0;
+	}
+}
+
+@keyframes ui-flash {
+	from {
+		background-color: var(--ui-highlight, var(--ui-soft));
+	}
+	to {
+		background-color: transparent;
+	}
+}
+
+@keyframes ui-shake {
+	0%,
+	100% {
+		translate: 0 0;
+	}
+	20% {
+		translate: calc(-6px * var(--ui-motion, 1)) 0;
+	}
+	40% {
+		translate: calc(5px * var(--ui-motion, 1)) 0;
+	}
+	60% {
+		translate: calc(-3px * var(--ui-motion, 1)) 0;
+	}
+	80% {
+		translate: calc(2px * var(--ui-motion, 1)) 0;
+	}
+}
+
+@keyframes ui-confirm {
+	0% {
+		opacity: 0;
+		scale: 0.3;
+	}
+	18% {
+		opacity: 1;
+		scale: 1.15;
+	}
+	30% {
+		scale: 1;
+	}
+	75% {
+		opacity: 1;
+	}
+	100% {
+		opacity: 0;
+	}
+}
+
+@keyframes ui-draw {
+	to {
+		stroke-dashoffset: 0;
+	}
+}
+
+@keyframes ui-ring {
+	from {
+		opacity: 0.55;
+		scale: 1;
+	}
+	to {
+		opacity: 0;
+		scale: 1.6;
+	}
+}
+
+@keyframes ui-float {
+	0%,
+	100% {
+		translate: 0 0;
+	}
+	50% {
+		translate: 0 calc(-5px * var(--ui-motion, 1));
+	}
+}
+
+@keyframes ui-shimmer {
+	0%,
+	100% {
+		opacity: 0.55;
+	}
+	50% {
+		opacity: 1;
+	}
+}
+
+/* `enter`: rows, cards and blocks arriving. Stagger with animation-delay. */
+@utility animate-enter {
+	animation: ui-enter calc(260ms * var(--ui-motion-time, 1)) var(--ui-spring-soft, cubic-bezier(0.2, 0, 0, 1)) backwards;
+	@media (prefers-reduced-motion: reduce) {
+		animation-name: ui-fade;
+	}
+}
+
+/* `exit`: something leaving; the caller removes it when the animation ends. */
+@utility animate-exit {
+	animation: ui-exit calc(160ms * var(--ui-motion-time, 1)) cubic-bezier(0.4, 0, 1, 1) both;
+	@media (prefers-reduced-motion: reduce) {
+		animation-name: ui-fade;
+		animation-direction: reverse;
+	}
+}
+
+/* `panel`: side panels slide in from the right; -left from the left; `sheet`: from the bottom. */
+@utility animate-panel {
+	animation: ui-slide-in calc(300ms * var(--ui-motion-time, 1)) var(--ui-spring, cubic-bezier(0.2, 0, 0, 1)) backwards;
+	@media (prefers-reduced-motion: reduce) {
+		animation-name: ui-fade;
+	}
+}
+
+@utility animate-panel-left {
+	animation: ui-slide-in-left calc(300ms * var(--ui-motion-time, 1)) var(--ui-spring, cubic-bezier(0.2, 0, 0, 1))
+		backwards;
+	@media (prefers-reduced-motion: reduce) {
+		animation-name: ui-fade;
+	}
+}
+
+@utility animate-sheet {
+	animation: ui-slide-up calc(280ms * var(--ui-motion-time, 1)) var(--ui-spring, cubic-bezier(0.2, 0, 0, 1)) backwards;
+	@media (prefers-reduced-motion: reduce) {
+		animation-name: ui-fade;
+	}
+}
+
+/* `pop`: menus, popovers, pickers and tooltips, growing out of the control that opened them. */
+@utility animate-pop {
+	animation: ui-pop calc(170ms * var(--ui-motion-time, 1)) var(--ui-spring, cubic-bezier(0.2, 0, 0, 1)) backwards;
+	@media (prefers-reduced-motion: reduce) {
+		animation-name: ui-fade;
+	}
+}
+
+@utility animate-dialog {
+	animation: ui-dialog calc(260ms * var(--ui-motion-time, 1)) var(--ui-spring, cubic-bezier(0.2, 0, 0, 1)) backwards;
+	@media (prefers-reduced-motion: reduce) {
+		animation-name: ui-fade;
+	}
+}
+
+@utility animate-fade {
+	animation: ui-fade calc(160ms * var(--ui-motion-time, 1)) ease-out backwards;
+}
+
+/* Content arriving from the side it was asked from: the next record (J), the next step, the next month. */
+@utility animate-from-right {
+	animation: ui-from-right calc(260ms * var(--ui-motion-time, 1)) var(--ui-spring-soft, cubic-bezier(0.2, 0, 0, 1))
+		backwards;
+	@media (prefers-reduced-motion: reduce) {
+		animation-name: ui-fade;
+	}
+}
+
+@utility animate-from-left {
+	animation: ui-from-left calc(260ms * var(--ui-motion-time, 1)) var(--ui-spring-soft, cubic-bezier(0.2, 0, 0, 1))
+		backwards;
+	@media (prefers-reduced-motion: reduce) {
+		animation-name: ui-fade;
+	}
+}
+
+@keyframes ui-from-below {
+	from {
+		opacity: 0;
+		translate: 0 calc(28px * var(--ui-motion, 1));
+	}
+}
+
+@keyframes ui-from-above {
+	from {
+		opacity: 0;
+		translate: 0 calc(-28px * var(--ui-motion, 1));
+	}
+}
+
+@utility animate-from-below {
+	animation: ui-from-below calc(260ms * var(--ui-motion-time, 1)) var(--ui-spring-soft, cubic-bezier(0.2, 0, 0, 1))
+		backwards;
+	@media (prefers-reduced-motion: reduce) {
+		animation-name: ui-fade;
+	}
+}
+
+@utility animate-from-above {
+	animation: ui-from-above calc(260ms * var(--ui-motion-time, 1)) var(--ui-spring-soft, cubic-bezier(0.2, 0, 0, 1))
+		backwards;
+	@media (prefers-reduced-motion: reduce) {
+		animation-name: ui-fade;
+	}
+}
+
+/* `highlight`: just saved (the accent's tint); `animate-flash-other`: changed by someone else (amber). */
+@utility animate-flash {
+	animation: ui-flash calc(900ms * var(--ui-motion-time, 1)) ease-out both;
+}
+
+@utility animate-flash-other {
+	--ui-highlight: color-mix(in oklch, var(--ui-warning) 22%, transparent);
+	animation: ui-flash calc(1400ms * var(--ui-motion-time, 1)) ease-out both;
+}
+
+/* `refuse`: a short shake; under reduced motion the red tint that goes with it is enough. */
+@utility animate-shake {
+	animation: ui-shake calc(320ms * var(--ui-motion-time, 1)) ease-in-out;
+	@media (prefers-reduced-motion: reduce) {
+		animation: none;
+	}
+}
+
+/* `confirm`: a check that pops in and fades away. */
+@utility animate-confirm {
+	animation: ui-confirm 1300ms var(--ui-spring, ease-out) both;
+	@media (prefers-reduced-motion: reduce) {
+		animation-name: ui-fade;
+		animation-direction: reverse;
+		animation-delay: 900ms;
+	}
+}
+
+/* A check mark that draws itself: put it on the <path>. */
+@utility animate-draw {
+	stroke-dasharray: 24;
+	stroke-dashoffset: 24;
+	animation: ui-draw calc(280ms * var(--ui-motion-time, 1)) cubic-bezier(0.65, 0, 0.35, 1) 60ms forwards;
+	@media (prefers-reduced-motion: reduce) {
+		stroke-dashoffset: 0;
+		animation: none;
+	}
+}
+
+/* `attention`: a ring that pulses out three times, then stops. */
+@utility animate-attention {
+	position: relative;
+	&::after {
+		content: "";
+		position: absolute;
+		inset: -2px;
+		border-radius: inherit;
+		box-shadow: 0 0 0 2px var(--ui-primary);
+		animation: ui-ring 1.4s cubic-bezier(0.2, 0, 0, 1) 3;
+		opacity: 0;
+		pointer-events: none;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		&::after {
+			animation: none;
+		}
+	}
+}
+
+/* An empty state's illustration, floating gently twice. */
+@utility animate-float {
+	animation: ui-float 2.6s ease-in-out 2;
+	@media (prefers-reduced-motion: reduce) {
+		animation: none;
+	}
+}
+
+/* `settle`: content fading in over its loading skeleton. */
+@utility animate-settle {
+	animation: ui-fade calc(220ms * var(--ui-motion-time, 1)) ease-out backwards;
+}
+
+/* An Undo toast's time running out: a bar along its bottom edge that pauses while the pointer is on it. */
+@keyframes ui-countdown {
+	to {
+		scale: 0 1;
+	}
+}
+
+[data-sonner-toast].ui-countdown::after {
+	content: "";
+	position: absolute;
+	left: 12px;
+	right: 12px;
+	bottom: 0;
+	height: 2px;
+	border-radius: 2px;
+	background: var(--ui-primary);
+	opacity: 0.6;
+	transform-origin: left;
+	animation: ui-countdown 8s linear forwards;
+}
+
+[data-sonner-toaster]:hover [data-sonner-toast].ui-countdown::after {
+	animation-play-state: paused;
+}
+
+/* `lift`: cards and tiles rise under the pointer. */
+@utility lift {
+	transition:
+		translate calc(220ms * var(--ui-motion-time, 1)) var(--ui-spring, ease-out),
+		box-shadow 220ms ease-out,
+		border-color 150ms ease-out;
+	&:hover {
+		translate: 0 calc(-2px * var(--ui-motion, 1));
+		box-shadow: var(--ui-shadow-lg);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		&:hover {
+			translate: none;
+		}
+	}
+}
+
+/* `press`: controls sink while pressed and spring back. */
+@utility press {
+	transition: scale calc(180ms * var(--ui-motion-time, 1)) var(--ui-spring, ease-out);
+	&:active:not(:disabled) {
+		scale: 0.97;
+		transition-duration: 60ms;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		&:active:not(:disabled) {
+			scale: none;
+		}
+	}
+}
+
+/* `expand`: wrap content in `.expand > div`; `data-open` grows it to its height with the content fading in. */
+@utility expand {
+	display: grid;
+	grid-template-rows: 0fr;
+	opacity: 0;
+	transition:
+		grid-template-rows calc(240ms * var(--ui-motion-time, 1)) var(--ui-spring-soft, cubic-bezier(0.2, 0, 0, 1)),
+		opacity calc(200ms * var(--ui-motion-time, 1)) ease-out;
+	& > * {
+		min-height: 0;
+		overflow: hidden;
+	}
+	&[data-open="true"] {
+		grid-template-rows: 1fr;
+		opacity: 1;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		transition: opacity 150ms ease-out;
+	}
+}
+
+/* `morph` (View Transitions): a record's title (view-transition-name: ui-hero) flies to where it opens. */
+/* The rest of the page is live during a transition: its old picture goes at once, so what moves on its own (a
+   panel sliding in) shows as it moves. */
+::view-transition-old(root) {
+	animation: none;
+	opacity: 0;
+}
+
+::view-transition-new(root) {
+	animation: none;
+}
+
+::view-transition-group(ui-hero) {
+	animation-duration: calc(340ms * var(--ui-motion-time, 1));
+	animation-timing-function: var(--ui-spring, cubic-bezier(0.2, 0, 0, 1));
+}
+
+::view-transition-old(ui-hero),
+::view-transition-new(ui-hero) {
+	height: 100%;
+	object-fit: none;
+	object-position: left center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	::view-transition-group(*),
+	::view-transition-old(*),
+	::view-transition-new(*) {
+		animation-duration: 150ms;
+	}
+}

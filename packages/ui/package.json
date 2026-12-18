@@ -1,0 +1,41 @@
+{
+	"name": "@sharablework/ui",
+	"version": "0.0.0",
+	"private": true,
+	"license": "FSL-1.1-ALv2",
+	"type": "module",
+	"description": "The Sharable UI kit (\u00a77.6): the components, motion presets and theme engine the App Runtime, custom components and MCP widgets render with. Published to customer code as @sharablework/ui.",
+	"sideEffects": [
+		"**/*.css"
+	],
+	"exports": {
+		".": "./src/index.ts",
+		"./styles.css": "./src/styles.css",
+		"./theme": "./src/theme/index.ts",
+		"./fonts": "./src/theme/fonts.ts"
+	},
+	"dependencies": {
+		"@fontsource-variable/geist": "^5.3.1",
+		"@fontsource-variable/inter": "^5.3.1",
+		"@fontsource-variable/jetbrains-mono": "^5.3.1",
+		"@fontsource-variable/nunito": "^5.3.1",
+		"@fontsource-variable/source-serif-4": "^5.3.2",
+		"@tabler/icons-react": "catalog:",
+		"@sharablework/metadata": "workspace:*",
+		"class-variance-authority": "^0.7.1",
+		"clsx": "^2.1.1",
+		"cmdk": "^1.1.1",
+		"motion": "^15.0.2",
+		"radix-ui": "^1.8.4",
+		"react": "catalog:",
+		"react-day-picker": "^10.0.2",
+		"react-dom": "catalog:",
+		"sonner": "^2.0.8",
+		"tailwind-merge": "^3.7.3"
+	},
+	"devDependencies": {
+		"@types/react": "catalog:",
+		"@types/react-dom": "catalog:",
+		"tailwindcss": "^4.3.5"
+	}
+}

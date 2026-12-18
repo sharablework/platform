@@ -1,0 +1,2 @@
+/* The order of the cascade layers: the Studio's Mantine first, then the UI kit's (packages/ui/src/styles.css). */
+@layer mantine, theme, base, components, utilities;

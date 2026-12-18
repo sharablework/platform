@@ -1,0 +1,16 @@
+{
+	"name": "@sharablework/platform-local",
+	"version": "0.0.0",
+	"private": true,
+	"license": "FSL-1.1-ALv2",
+	"type": "module",
+	"description": "Local single-process host for the ports",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"dependencies": {
+		"@anthropic-ai/sdk": "~1.17.0",
+		"@sharablework/platform": "workspace:*",
+		"pg-boss": "12.41.0"
+	}
+}

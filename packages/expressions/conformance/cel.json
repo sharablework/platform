@@ -1,0 +1,74 @@
+{
+	"$comment": "CEL conformance cases (spec §5.5). Both the browser and the server build must pass. now = 2026-03-15T15:30:00Z unless a case sets it.",
+	"now": "2026-03-15T15:30:00Z",
+	"cases": [
+		{
+			"name": "formula with doubles",
+			"expr": "amount * (1.0 - discount / 100.0)",
+			"vars": { "amount": 200, "discount": 10 },
+			"expect": 180
+		},
+		{ "name": "integer literal with double", "expr": "amount * 2", "vars": { "amount": 2.5 }, "expect": 5 },
+		{ "name": "integer literal plus double", "expr": "1 + amount", "vars": { "amount": 0.5 }, "expect": 1.5 },
+		{ "name": "mixed comparison", "expr": "amount > 100", "vars": { "amount": 150 }, "expect": true },
+		{
+			"name": "validation passes when not closed",
+			"expr": "status != 'Closed' || (resolution != null && size(resolution) > 0)",
+			"vars": { "status": "New", "resolution": null },
+			"expect": true
+		},
+		{
+			"name": "validation fails without resolution",
+			"expr": "status != 'Closed' || (resolution != null && size(resolution) > 0)",
+			"vars": { "status": "Closed", "resolution": null },
+			"expect": false
+		},
+		{
+			"name": "validation passes with resolution",
+			"expr": "status != 'Closed' || (resolution != null && size(resolution) > 0)",
+			"vars": { "status": "Closed", "resolution": "Fixed" },
+			"expect": true
+		},
+		{ "name": "null arithmetic is an error", "expr": "amount * 2.0", "vars": { "amount": null }, "expectError": true },
+		{
+			"name": "size of null is an error",
+			"expr": "size(resolution) > 0",
+			"vars": { "resolution": null },
+			"expectError": true
+		},
+		{ "name": "today in UTC", "expr": "today()", "vars": {}, "expect": { "$date": "2026-03-15T00:00:00.000Z" } },
+		{
+			"name": "today in a later zone",
+			"expr": "today()",
+			"vars": {},
+			"timeZone": "Pacific/Auckland",
+			"expect": { "$date": "2026-03-15T11:00:00.000Z" }
+		},
+		{
+			"name": "today plus duration",
+			"expr": "today() + duration('720h')",
+			"vars": {},
+			"expect": { "$date": "2026-04-14T00:00:00.000Z" }
+		},
+		{
+			"name": "daysBetween",
+			"expr": "daysBetween(today(), close)",
+			"vars": { "close": { "$date": "2026-03-25T00:00:00.000Z" } },
+			"expect": 10
+		},
+		{ "name": "isEmpty null", "expr": "isEmpty(x)", "vars": { "x": null }, "expect": true },
+		{ "name": "isEmpty blank string", "expr": "isEmpty(x)", "vars": { "x": "  " }, "expect": true },
+		{ "name": "isEmpty list", "expr": "isEmpty(x)", "vars": { "x": ["a"] }, "expect": false },
+		{ "name": "round", "expr": "round(x, 2)", "vars": { "x": 3.14159 }, "expect": 3.14 },
+		{ "name": "multiSelect membership", "expr": "'vip' in tags", "vars": { "tags": ["vip", "new"] }, "expect": true },
+		{
+			"name": "reference display",
+			"expr": "account.display",
+			"vars": { "account": { "id": "rec_1", "display": "Acme" } },
+			"expect": "Acme"
+		},
+		{ "name": "strings extension", "expr": "name.lowerAscii().trim()", "vars": { "name": " ACME " }, "expect": "acme" },
+		{ "name": "ternary", "expr": "score >= 50.0 ? 'High' : 'Low'", "vars": { "score": 72 }, "expect": "High" },
+		{ "name": "macro exists", "expr": "tags.exists(t, t == 'vip')", "vars": { "tags": ["vip"] }, "expect": true }
+	]
+}

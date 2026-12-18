@@ -1,0 +1,223 @@
+# Sharable
+
+An AI app builder for lightweight, governed apps on enterprise data. The product spec is in
+[docs/SPEC.md](docs/SPEC.md). All ten phases of the spec (0–9) are built and released to the dev cell:
+
+- [docs/STATUS.md](docs/STATUS.md): what is built, what is switched off, known gaps and recommended next steps;
+- [docs/TESTING.md](docs/TESTING.md): how to try each part by hand;
+- [docs/AWS_DEPLOYMENT.md](docs/AWS_DEPLOYMENT.md): complete guide to deploying and operating Sharable on AWS;
+- [docs/PUBLISHING_AND_CONNECTORS.md](docs/PUBLISHING_AND_CONNECTORS.md): automated `@sharablework/*` npm publishing and extracting `connectors/*`;
+- [docs/PUBLIC_LAUNCH.md](docs/PUBLIC_LAUNCH.md): checklist for moving to the public GitHub organization with a clean git history;
+- [deploy/README.md](deploy/README.md): OpenTofu infrastructure modules and operational reference.
+
+## Run it
+
+Requires Node 24+, pnpm 12 and Docker.
+
+```sh
+pnpm install
+pnpm db:up        # Postgres 17 on localhost:54329
+pnpm migrate      # schema, row-level security, auth tables, job queue
+pnpm seed         # demo user + a CRM app with sample data
+pnpm dev          # API on http://localhost:4000
+pnpm dev:web      # web app on http://localhost:5173
+```
+
+Sign in as `demo@sharable.work` / `sharable-demo`, with an email link or 6-digit code, or create an account (every
+new person gets a workspace). Locally, emails (invitations, sign-in links and codes, access requests) go to the
+in-memory outbox at `http://localhost:5173/dev/outbox`.
+
+Outside systems have fakes for local use, switched on before `pnpm dev`: `SHARABLE_FAKE_SALESFORCE=1`,
+`SHARABLE_FAKE_GOOGLE_SHEETS=1`, `SHARABLE_FAKE_AIRTABLE=1`, `SHARABLE_FAKE_SNOWFLAKE=1` (account `acme-demo`, token
+`fake-snowflake-pat`) and `SHARABLE_FAKE_GITHUB=1`. They sign in at once.
+
+### Build with Claude
+
+Install the plugin (Builder MCP + app-builder skill + `/sharable:new`, `/sharable:upgrade`, `/sharable:explain`):
+
+```sh
+pnpm plugin:build                   # writes dist/marketplace (add --url https://… for a deployed server)
+claude plugin marketplace add ./dist/marketplace
+claude plugin install sharable@sharable
+```
+
+The first time Claude uses Sharable it asks you to sign in: run `/mcp`, choose `sharable`, and sign in and allow it
+in the browser (MCP OAuth 2.1 with dynamic client registration). Links Claude gives you carry one-time sign-in tokens,
+so they open signed in, for that app only. Without the plugin, `pnpm cli login` then `pnpm cli mcp` prints a
+`claude mcp add` command that uses a token instead. Each app also has an App MCP at `/mcp/w/<workspace>/apps/<app>`
+for using its data from Claude.
+
+### Build in the web app
+
+Type what you want to build on the home page (or on the sign-in page, before you have an account): the Studio
+assistant builds it with the same tools as Claude, with the preview beside the chat. "Ask AI" on an app's Studio page
+continues from there, and "Fix with AI" appears when publishing fails. "Start from a spreadsheet" attaches a CSV or
+Excel file: Sharable infers the columns, types and personal or financial data, and the assistant builds on it (MCP
+hosts can pass the file's contents to `preview_import` and `import_file`). The assistant needs a model: before
+`pnpm dev`, set `SHARABLE_MODEL=deepseek.v3.2` to use Amazon Bedrock with your AWS credentials and region, or set
+`ANTHROPIC_API_KEY` to use the Anthropic API.
+
+### Work with files
+
+```sh
+pnpm cli pull crm --dir crm         # the app package: sharable.yaml, tables/, record-types/, views/, shared/, lock
+pnpm cli push --dir crm             # send edits to the unpublished changes (recorded as CLI changes)
+pnpm cli publish crm --note "…"
+```
+
+### Check it
+
+```sh
+pnpm test                             # unit tests + API, MCP and CLI tests (starts throwaway Postgres containers)
+pnpm --filter @sharablework/web test:ui  # Playwright fixture checks (screenshots, axe, interactions, motion, speed)
+pnpm --filter @sharablework/web test:real # Playwright end-to-end checks against a throwaway Postgres + real API
+pnpm typecheck
+pnpm lint
+```
+
+## Deploy it
+
+Merging to `main` deploys the dev cell on AWS: OpenTofu applies the infrastructure, then the workflow ships the API image, runs migrations and publishes the web app. First you apply a one-time bootstrap stack and set six repository variables. [deploy/README.md](deploy/README.md) has the steps.
+
+| Workflow | Runs on | What it does |
+| --- | --- | --- |
+| `CI` | pull requests | lint, typecheck, tests, web build, budget, API bundle, npm package builds, image build, `tofu validate` |
+| `Infra plan` | pull requests that touch `deploy/` | plans the dev cell with a read-only role and posts the plan |
+| `Deploy dev` | merges to `main` | CI, then `tofu apply` (it refuses destructive plans), then the release |
+| `Publish npm packages` | tags `v*.*.*` or manual dispatch | lint, typecheck, tests, `pnpm build:packages`, and idempotent npmjs publish (`@sharablework/*`) with provenance |
+
+## What is here
+
+| Package | What it does |
+| --- | --- |
+| `expressions` | CEL (validations, formulas, visibility) and Liquid templates, with a shared conformance suite (`@sharablework/expressions`, Apache-2.0) |
+| `metadata` | Definition schemas, `resolve()`, `schemaFor()`, change classification, data rules, display formatting, scaffolding (`@sharablework/metadata`, Apache-2.0) |
+| `database` | Kysely schema and migrations (0001–0036); one partitioned `records` table; daily-partitioned record trails; row-level security for a non-superuser app role |
+| `platform` | Host ports: jobs, blobs, secrets, events, mail, models, connectors, functions, builds, domains, long runs |
+| `platform-local` | The local and test hosts: Postgres job queue, files, in-memory email outbox, child-process functions, local domains and long runs |
+| `platform-cloud` | The AWS host: Bedrock, S3, KMS, SES (when configured), Lambda, CodeBuild, CloudFront tenants, Fargate long runs (`SHARABLE_HOST=cloud`) |
+| `core` | Workspaces, definitions and the change log, the records data plane, record trails and the machine model, versions and shared assets, sharing with people (access list, invitations, record grants, access requests, notifications), connections and catalog, streams, pipelines, functions and hooks, governance, table shares, events, exports, privacy, identity (SSO, SCIM), organisations, site domains |
+| `api` | Hono: Better Auth (password, magic link, email OTP, SSO), Admin API, per-app Data API with OpenAPI, invitations, access requests, notifications, SCIM, Builder MCP and App MCP, problem+json errors |
+| `connector-sdk` | The connector contract, HTTP server & client (`connectorRoutes`, `httpConnector`), REST and code connector runtimes, and the contract test kit (`@sharablework/connector-sdk`, Apache-2.0) |
+| `extension-sdk` | What customer code imports: `defineFunction`, UI components and renderers, `defineConnector`, the test host (`@sharablework/extension-sdk`, Apache-2.0) |
+| `migrator` | In-place Supabase migration blueprint, scanner handoff verification, and PostgreSQL RLS lockdown SQL generator |
+| `slack` | Pluggable Slack extension (Work Objects, App Home, modals, Slackbot MCP bridge, OAuth & account linking) |
+| `renderer` | Headless client: data hooks, form state (same schema and CEL rules as the server) |
+| `ui` | The Sharable UI kit (`@sharablework/ui`): Radix and Tailwind components, motion presets, the theme engine |
+| `runtime` | The App Runtime: every app rendered from its definitions with the kit, to the experience standard (§7.9) |
+| `machine` | The Studio's machine view: CSS 3D layers, blocks, wires, replay and the app shelf (its own bundle) |
+| `web` | The Studio and sign-in (Mantine), design mode, the shared-app entry (runtime only), the component sandbox, and Playwright checks (`e2e/`, `e2e-real/`) |
+| `cli` | `sharable login`, `apps`, `pull`, `push`, `publish`, `token`, `mcp` (`@sharablework/cli`, Apache-2.0) |
+| `test` | API, MCP, security, and CLI tests against real Postgres, plus an architecture test |
+| `connectors/*` | Salesforce, Google Sheets, Airtable, Snowflake, and Supabase connectors, each with a fake (`@sharablework/connector-*`, Apache-2.0) |
+
+### APIs
+
+- `GET /api/me`: the signed-in person and their workspaces.
+- `GET /api/link?t=…`: redeems a one-time conversation sign-in token into a 12-hour app-scoped link session.
+- `/api/admin/v1/w/:ws/{tables,record-types,views,queries,pages,functions,pipelines,components,connectors,apps}/:name`:
+  GET, PUT (send only what changes; `If-Match` for optimistic concurrency), DELETE, `/history`. Also `/members`,
+  `/member-invites`, `/environments`, `/_runtime`, `/machines`, `/apps/:app/{machine,trails,activity}`, `/trails/:id`,
+  and `/records/:dataType` for builders.
+- `/api/w/:ws/apps/:app/v1/:dataType`: list (`filter` JSON, `sort=-amount,title`, `q`, `limit`, `cursor`), create,
+  get, PATCH (`If-Match`), DELETE (soft), `/:id/restore`, `/:id/history`. Plus `openapi.json`, `_runtime`, `_share`,
+  `_proposals/:id`, `_forms/:page/:form`, and `GET /api/w/:ws/shared-with-me`.
+- Versions and sharing: `POST …/apps/:app/publish`, `/validate`, `GET /versions`, `POST /rollback`,
+  `GET|POST /package` (files), `POST /uses`, `/apps/:app/people`, `/apps/:app/record-grants/:id`,
+  `/apps/:app/access-requests`; `GET /assets`, `/assets/:asset` (`recordType:deal`), `POST …/share`,
+  `GET …/preview` (impact), `POST …/publish`; `GET /upgrades`, `/upgrades/:id/plan`, `POST …/apply`, `…/dismiss`.
+- Invitations, access requests and notifications: `POST /api/invites/{info,accept,resend}`,
+  `GET|POST /api/access-requests/:ws/:app`, `GET /api/notifications/:ws`, `POST /api/notifications/:ws/read`
+  (and `GET /api/dev/outbox` locally).
+- `/api/w/:ws/apps/:app/preview/v1/…`: the same Data API over the app's unpublished changes, for its builders.
+- Also on an app's Data API: `GET _queries/:query`, `POST _actions/:name`, `fn/:name` (web endpoints), `_exports`; data
+  API keys (`Authorization: Bearer swk_…`) and `Sharable-Contract: <major>` for the previous contract.
+- `/api/scim/v2/Users` (SCIM 2.0, with a workspace's SCIM token) and `/api/sites/resolve` (site domains).
+- More of the Admin API: connections and catalog, table shares, organisations, webhooks, API keys, domains, privacy, data
+  rules, secrets, SSO and SCIM tokens, GitHub.
+
+Authenticate with the session cookie (web) or `Authorization: Bearer <token>` (the `set-auth-token` header of
+`POST /api/auth/sign-in/email`).
+
+## Decisions made while building
+
+- **Permissions key.** An app role's permission entry names its data type with `recordType` (the spec says `role`;
+  the enclosing role already has that name).
+- **People as a reference target.** `@member` is the reference target for "people in this workspace" (owner fields).
+- **Names in definitions, ids in storage.** Definitions refer to each other and to fields by name; storage keeps field
+  ids, so renames never touch data. Renaming a field rewrites formulas and rules that use it.
+- **Unique names.** Definition names are unique per workspace and kind. Apps are addressed by their slug.
+- **Calculated fields.** Formulas that don't depend on the date are stored on write, so they can be filtered and
+  sorted. Formulas that use `today()`/`now()` are computed on read and can't be filtered on.
+- **Numbers in CEL.** Mixed whole/decimal arithmetic (`int * double`) is allowed. The standard library refuses it,
+  which would surprise makers.
+- **Paging.** Page cursors are offset-based in Phase 1.
+- **Background jobs.** A Postgres queue (pg-boss, in the `pgboss` schema) that every API task works. `pnpm migrate`
+  installs it as the owner; the API uses it as the app role. A job with a key runs one at a time, and a second
+  dispatch while one waits folds into it. Failed jobs retry with backoff, then move to `<job>.failed`. Tests, and
+  `SHARABLE_JOBS=memory`, keep jobs in the process.
+- **Automatic updates.** Publishing reports which apps update and checks them at once; the update itself is a job
+  that runs a minute later and applies the newest accepted versions, so assets published together give one app
+  version. The draft is changed only where its range excludes the new version (an exact pin, which moves to it), so
+  the next publish can't go back and a maker's edit in progress isn't made stale. Auth rate limits are kept in
+  Postgres, so they hold across API tasks.
+- **Shared assets you don't own.** Only the owner, editors and workspace admins change a shared asset. Others fork it
+  (a copy they own, shared at 1.0.0, recording `forkedFrom`; a table's copy has no rows) or send a change request: a
+  JSON Patch against the latest version, with `test` operations for what it changes. Accepting applies it to the
+  current draft and refuses, rather than overwrites, where the draft has changed the same values. Deleting a shared
+  asset deprecates it: hidden from the Library for new apps, pins keep working, and each app using it gets a
+  `deprecated` notice that resolves once the app stops using it. Re-basing a fork applies the original's change since
+  `forkedFrom.version` the same way, leaving the copy's labels alone, and applies nothing if any of it conflicts.
+- **One origin per cell.** CloudFront serves the web app and routes `/api`, `/mcp` and `/.well-known` to the API, so
+  cookies, OAuth and MCP discovery need no CORS. The split into `app.` and `api.` domains waits until there is a domain.
+- **API container.** esbuild bundles the platform's own TypeScript; third-party packages are installed flat beside it.
+- **Unique text.** Unique checks on text ignore case ("ACME" and "acme" count as the same value).
+- **Asset names.** Shared building blocks are named `kind:name` (`recordType:deal`, `table:deal`), because a table and
+  its data type usually share a name. A bare name in an app's `assets` means a data type.
+- **What an app owns.** Definitions first published inside an app become that app's own. Sharing a data type also
+  shares the tables it depends on (its table and the tables its links point to); an app's own views of a shared
+  data type stay that app's.
+- **Serving.** The runtime, Data API and App MCP serve the live version; an app that was never published is served
+  from its unpublished changes. Builders preview unpublished changes at `/w/:ws/p/:app` and `/preview/v1`.
+- **`uses`.** Publishing lists every shared building block an app reaches in `uses`, with a range on its current
+  major version, so the lock is always explained by the app's own ranges.
+- **Upgrade plans.** `plan_upgrade` is deterministic: it moves the range and removes the app's own references to
+  fields the new version no longer shows (columns, sorts, quick filters, board and calendar fields, form and detail
+  cells). Anything it can't fix is listed as remaining.
+- **Classification.** It follows the spec's table; anything not listed is a breaking update. Field classification
+  changes count as a fix, because classification is a workspace setting that applies live.
+- **AI in apps.** The App MCP only shows data types with `ai.expose`. A write a data type asks people to confirm
+  (`ai.confirmWrites`) becomes a Proposal: it runs and is rolled back, so the person only sees changes that can be
+  saved, then waits up to a day for them. They confirm it in the review widget, which holds a one-time token from the
+  result's `_meta` (hosts give `_meta` to widgets, not to the model), or on the app's confirm page, signed in.
+  `confirm_proposal` and `dismiss_proposal` are marked for widgets only, and need that token anyway, for hosts that
+  show every tool to the model. Widgets are self-contained HTML with a lightweight JSON-RPC bridge, content-hashed `ui://`
+  URIs and a template for older hashes; `get_record` sends its labels in `_meta` so the model's result is unchanged.
+  `mcp.toolStyle: 'perRecordType'` adds `list_deal`, `create_deal` and so on beside the generic tools.
+- **Design mode.** Builders customise an app on its preview, with a panel beside it (as in Airtable Interfaces, Softr
+  and Glide). Each change saves to the draft and the preview refreshes; publishing makes it live. Conditions are
+  rows ([field] [is / is not / …] [value]) everywhere; where a definition needs CEL, the rows write it and only CEL
+  they wrote is read back as rows. Calculated fields come from templates (arithmetic, days between dates, a value by
+  conditions, joined text) or from a description that AI turns into a checked formula. Adding or changing a stored
+  calculation recalculates the table's existing records. A top-level `null` in a definition update, or a field
+  setting set to `null`, clears that setting.
+- **Untrusted-content guard (D24).** When an App MCP read returns a non-empty field labelled `untrusted`, that
+  conversation's writes become Proposals for an hour, with the reason shown. The transport is stateless, so the
+  endpoint issues the MCP session id itself on `initialize` and reads it back; a client that doesn't send it back is
+  guarded per person and app instead (stricter). Imported text columns are labelled `untrusted`.
+
+## Known gaps
+
+See [docs/STATUS.md](docs/STATUS.md#known-gaps) and [docs/AWS_DEPLOYMENT.md](docs/AWS_DEPLOYMENT.md).
+In short: SES email sending is built in code (`MailPort`) for sharing, invites, access requests and sign-in, but not yet
+wired in `deploy/` Terraform (and admin setup, upgrade and webhook notices aren't emailed yet); Google and Microsoft
+sign-in aren't built yet; single sign-on isn't enforced; some parts have only met fakes (Snowflake, SAML, SCIM tenants,
+CloudFront, Fargate, CodeBuild); and the infrastructure is one dev cell, without staging, prod or the separate AWS
+accounts of §15.
+
+## License
+
+- **Core platform** (`packages/api`, `core`, `database`, `machine`, `migrator`, `platform*`, `renderer`, `runtime`, `slack`, `test`, `ui`, `web`, `deploy/`, `scripts/`): **Functional Source License, Version 1.1, ALv2 Future License (`FSL-1.1-ALv2`)** — see [`LICENSE`](LICENSE). You may inspect, modify, and self-host Sharable for internal business use; competing commercial use is prohibited, and each release converts to Apache 2.0 after two years.
+- **SDKs, schemas, expressions, CLI, connectors, plugin & skills** (`packages/extension-sdk`, `packages/connector-sdk`, `packages/metadata`, `packages/expressions`, `packages/cli`, `connectors/*`, `plugin/`, `skills/`): **Apache License 2.0** — see each directory's `LICENSE`.
+- **Trademarks & brand assets:** Governed by [`TRADEMARKS.md`](TRADEMARKS.md).
+- **Contributions:** Pull requests require agreeing to the Sharable Contributor License Agreement ([`CLA.md`](CLA.md); see [`CONTRIBUTING.md`](CONTRIBUTING.md)).

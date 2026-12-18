@@ -1,0 +1,87 @@
+/**
+ * The Sharable UI kit (§7.6). The App Runtime renders with it, and customer code imports it as `@sharablework/ui`.
+ */
+export { cn } from './cn.ts';
+export { Button, type ButtonProps, buttonVariants } from './components/button.tsx';
+export { Combobox, type ComboOption } from './components/combobox.tsx';
+export { type CommandGroup, CommandMenu } from './components/command.tsx';
+export { DateInput, formatDateValue } from './components/date-input.tsx';
+export {
+	Avatar,
+	Card,
+	Chip,
+	EmptyState,
+	Heading,
+	Kbd,
+	Progress,
+	Separator,
+	Skeleton,
+	Spinner,
+	Text,
+	Timeline,
+} from './components/display.tsx';
+export {
+	Checkbox,
+	Field,
+	Input,
+	inputClass,
+	NumberInput,
+	SearchInput,
+	Switch,
+	Textarea,
+} from './components/inputs.tsx';
+export {
+	Dialog,
+	DialogClose,
+	DialogContent,
+	DialogFooter,
+	DialogTrigger,
+	Menu,
+	MenuCheckboxItem,
+	MenuContent,
+	MenuGroup,
+	MenuItem,
+	MenuLabel,
+	MenuSeparator,
+	MenuTrigger,
+	Popover,
+	PopoverAnchor,
+	PopoverClose,
+	PopoverContent,
+	PopoverTrigger,
+	SegmentedControl,
+	TabBar,
+	Tabs,
+	TabsContent,
+	TabsList,
+	TabsTrigger,
+	Tooltip,
+} from './components/overlay.tsx';
+export { type NotifyOptions, notify, notifyUndo } from './components/toast.tsx';
+export { type ParsedDate, parseDate, relativeDay, ymd } from './dates.ts';
+export {
+	AnimatePresence,
+	Appear,
+	Confirm,
+	CountUp,
+	celebrate,
+	Expand,
+	enterMotion,
+	glide,
+	LayoutGroup,
+	layoutTransition,
+	type MotionSettings,
+	motion,
+	PRESETS,
+	panelMotion,
+	Reveal,
+	shake,
+	sparkle,
+	useFlip,
+	useMotionSettings,
+	useReducedMotion,
+	useReveal,
+	viewTransition,
+} from './motion.tsx';
+export { AppRoot, usePortalContainer, useSystemScheme, useTheme } from './root.tsx';
+export { chipColors, paletteOf, ROW_HEIGHT, seriesColors, themeVars } from './theme/tokens.ts';

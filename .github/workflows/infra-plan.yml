@@ -1,0 +1,76 @@
+# Plan the dev cell on pull requests that touch infrastructure, with the read-only plan role, and post the plan.
+# Skipped until the bootstrap stack exists and the repository variables are set (see deploy/README.md).
+name: Infra plan
+
+on:
+  pull_request:
+    paths:
+      - deploy/**
+      - .github/workflows/infra-plan.yml
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write
+
+concurrency:
+  group: infra-plan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Plan dev cell
+    if: vars.AWS_PLAN_ROLE != '' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      STACK: deploy/cells/dev
+    steps:
+      - uses: actions/checkout@v5
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.11.x
+          tofu_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - run: tofu -chdir="$STACK" init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+      # A plan takes the state lock like an apply would; -lock=false keeps PR plans from blocking deploys.
+      - name: Plan
+        run: |
+          set -o pipefail
+          VAR_FLAG=""
+          if [ -f "$STACK/dev.tfvars" ]; then VAR_FLAG="-var-file=dev.tfvars"; fi
+          tofu -chdir="$STACK" plan -input=false -lock=false -no-color $VAR_FLAG -out=plan.tfplan | tee plan.txt
+          tofu -chdir="$STACK" show -json plan.tfplan > plan.json
+      - name: Summarise
+        id: summary
+        run: |
+          creates=$(jq '[.resource_changes[]? | select(.change.actions == ["create"])] | length' plan.json)
+          updates=$(jq '[.resource_changes[]? | select(.change.actions == ["update"])] | length' plan.json)
+          deletes=$(jq '[.resource_changes[]? | select(.change.actions | index("delete"))] | length' plan.json)
+          {
+            echo "### Dev cell plan"
+            echo
+            echo "**$creates** to create, **$updates** to update, **$deletes** to delete or replace."
+            if [ "$deletes" != "0" ]; then
+              echo
+              echo "> [!WARNING]"
+              echo "> This plan deletes or replaces resources. The deploy workflow refuses destructive changes: a person applies them (deploy/README.md)."
+              echo
+              jq -r '.resource_changes[]? | select(.change.actions | index("delete")) | "- `\(.address)` (\(.change.actions | join(" then ")))"' plan.json
+            fi
+            echo
+            echo "<details><summary>Full plan</summary>"
+            echo
+            echo '```'
+            sed -n '/^OpenTofu will perform/,$p' plan.txt | head -c 60000
+            echo '```'
+            echo "</details>"
+          } > comment.md
+          cat comment.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Comment on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr comment "${{ github.event.pull_request.number }}" --body-file comment.md --edit-last --create-if-none

@@ -1,0 +1,16 @@
+{
+	"name": "@sharablework/migrator",
+	"version": "0.0.0",
+	"private": true,
+	"license": "FSL-1.1-ALv2",
+	"type": "module",
+	"description": "Port vibe-coded Lovable/Bolt/v0/Supabase apps into Sharable while keeping Supabase data in place",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"dependencies": {
+		"@sharablework/core": "workspace:*",
+		"@sharablework/metadata": "workspace:*",
+		"zod": "catalog:"
+	}
+}

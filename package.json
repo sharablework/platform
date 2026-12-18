@@ -1,0 +1,42 @@
+{
+	"name": "platform",
+	"private": true,
+	"license": "FSL-1.1-ALv2",
+	"type": "module",
+	"description": "Sharable: an AI app builder for lightweight, governed apps on enterprise data",
+	"engines": {
+		"node": ">=24"
+	},
+	"scripts": {
+		"dev": "tsx watch --env-file-if-exists=.env packages/api/src/dev.ts",
+		"dev:web": "pnpm --filter @sharablework/web dev",
+		"db:up": "docker compose up -d postgres",
+		"db:down": "docker compose down",
+		"migrate": "tsx --env-file-if-exists=.env packages/api/src/migrate-cli.ts",
+		"seed": "tsx --env-file-if-exists=.env packages/api/src/seed-cli.ts",
+		"schemas": "tsx packages/metadata/src/scripts/export-json-schemas.ts",
+		"typecheck": "tsc --noEmit -p tsconfig.json",
+		"lint": "biome check packages",
+		"lint:fix": "biome check --write packages",
+		"test": "vitest run",
+		"test:watch": "vitest",
+		"skill:generate": "tsx scripts/skill.ts",
+		"sdk:embed": "tsx scripts/sdk-embed.ts",
+		"skill:zip": "tsx scripts/skill.ts --zip",
+		"cli": "node packages/cli/src/bin.ts",
+		"plugin:build": "tsx scripts/plugin.ts",
+		"build:packages": "tsx scripts/build-packages.ts",
+		"publish:packages": "tsx scripts/publish-packages.ts",
+		"bundle:api": "tsx scripts/bundle-api.ts",
+		"start": "node --enable-source-maps dist/api/main.mjs"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.10",
+		"@types/node": "^24.13.3",
+		"esbuild": "0.28.2",
+		"tsx": "^4.23.15",
+		"typescript": "^7.0.2",
+		"vitest": "4.1.12"
+	},
+	"packageManager": "pnpm@12.14.0"
+}

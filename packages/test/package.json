@@ -1,0 +1,34 @@
+{
+	"name": "@sharablework/test",
+	"version": "0.0.0",
+	"private": true,
+	"license": "FSL-1.1-ALv2",
+	"type": "module",
+	"description": "Test hosts, fixtures and API test helpers",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"dependencies": {
+		"@hono/node-server": "^1.19.19",
+		"@modelcontextprotocol/sdk": "^1.32.2",
+		"@testcontainers/postgresql": "^11.0.0",
+		"@sharablework/api": "workspace:*",
+		"@sharablework/cli": "workspace:*",
+		"@sharablework/connector-airtable": "workspace:*",
+		"@sharablework/connector-google-sheets": "workspace:*",
+		"@sharablework/connector-salesforce": "workspace:*",
+		"@sharablework/core": "workspace:*",
+		"@sharablework/database": "workspace:*",
+		"@sharablework/metadata": "workspace:*",
+		"@sharablework/migrator": "workspace:*",
+		"@sharablework/platform": "workspace:*",
+		"@sharablework/platform-local": "workspace:*",
+		"@sharablework/slack": "workspace:*",
+		"exceljs": "4.4.0",
+		"pg": "^8.16.0"
+	},
+	"devDependencies": {
+		"@types/pg": "^8.15.0",
+		"hyparquet": "1.35.1"
+	}
+}

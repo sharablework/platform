@@ -1,0 +1,26 @@
+node_modules
+dist
+coverage
+*.tsbuildinfo
+.env
+.env.local
+.data
+.DS_Store
+.claude
+.openchamber
+.sharable
+.terraform
+*.tfplan
+deploy/**/backend.hcl
+deploy/**/terraform.tfvars
+deploy/cells/*/*.tfvars
+deploy/**/backend_override.tf
+deploy/**/*.tfstate
+deploy/**/*.tfstate.backup
+packages/web/public/component-runtime/
+
+# UI checks (Playwright)
+packages/web/test-results/
+packages/web/playwright-report/
+packages/web/dist-fixtures/
+packages/web/dist-e2e/

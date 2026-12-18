@@ -1,0 +1,21 @@
+# Example cell settings. Copy to dev.tfvars (gitignored) and customize for your AWS account.
+# Never store secrets here: secrets are generated into or read from AWS Secrets Manager.
+cell   = "dev"
+region = "us-east-2"
+
+# Optional custom domain (omit both to serve on https://<id>.cloudfront.net):
+# domain_name    = "example.com"
+# hosted_zone_id = "Z0123456789ABCDEFGH"
+
+db_min_capacity                 = 0.5 # pg-boss polls every 2s, so 0.5 ACU avoids pause/resume churn
+db_max_capacity                 = 4
+enable_waf                      = true
+public_rate_limit_per_5_minutes = 300
+enable_functions                = true
+
+# Optional OAuth connectors (create corresponding client secrets in AWS Secrets Manager first):
+# salesforce_client_id = ""
+# google_client_id     = ""
+# airtable_client_id   = ""
+# github_app_id        = ""
+# github_app_slug      = ""

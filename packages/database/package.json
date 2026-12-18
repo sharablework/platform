@@ -1,0 +1,19 @@
+{
+	"name": "@sharablework/database",
+	"version": "0.0.0",
+	"private": true,
+	"license": "FSL-1.1-ALv2",
+	"type": "module",
+	"description": "Kysely, numbered migrations, row-level security and scoped repositories",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"dependencies": {
+		"@sharablework/metadata": "workspace:*",
+		"kysely": "catalog:",
+		"pg": "^8.16.0"
+	},
+	"devDependencies": {
+		"@types/pg": "^8.15.0"
+	}
+}

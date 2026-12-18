@@ -1,0 +1,40 @@
+{
+	"$comment": "Liquid conformance cases (spec §5.5): HTML-escaped output, fixed filter allow-list.",
+	"cases": [
+		{
+			"name": "plain",
+			"template": "{{ case_number }} · {{ subject }}",
+			"vars": { "case_number": "00042", "subject": "Export fails" },
+			"expect": "00042 · Export fails"
+		},
+		{
+			"name": "escapes html",
+			"template": "{{ subject }}",
+			"vars": { "subject": "<b>hi</b>" },
+			"expect": "&lt;b&gt;hi&lt;/b&gt;"
+		},
+		{ "name": "default", "template": "{{ name | default: 'Unnamed' }}", "vars": { "name": null }, "expect": "Unnamed" },
+		{ "name": "upcase", "template": "{{ name | upcase }}", "vars": { "name": "acme" }, "expect": "ACME" },
+		{
+			"name": "truncate",
+			"template": "{{ name | truncate: 8 }}",
+			"vars": { "name": "Acme Corporation" },
+			"expect": "Acme ..."
+		},
+		{ "name": "number", "template": "{{ n | number: 1 }}", "vars": { "n": 1234.56 }, "expect": "1,234.6" },
+		{ "name": "currency", "template": "{{ n | currency: 'USD' }}", "vars": { "n": 1234.5 }, "expect": "$1,234.50" },
+		{
+			"name": "date only",
+			"template": "{{ d | date: 'medium' }}",
+			"vars": { "d": "2026-03-15" },
+			"expect": "Mar 15, 2026"
+		},
+		{
+			"name": "disallowed filter renders empty",
+			"template": "{{ name | append: 'x' }}",
+			"vars": { "name": "a" },
+			"expect": ""
+		},
+		{ "name": "include is not allowed", "template": "{% include 'secrets' %}", "vars": {}, "expect": "" }
+	]
+}

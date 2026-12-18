@@ -1,0 +1,39 @@
+{
+	"name": "@sharablework/connector-supabase",
+	"version": "0.1.0",
+	"license": "Apache-2.0",
+	"type": "module",
+	"description": "The Supabase connector: connect existing Supabase Postgres tables in place (catalog, filtered CRUD, aggregate summaries, and lockdown SQL generator)",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/sharablework/platform.git",
+		"directory": "connectors/supabase"
+	},
+	"files": ["dist", "LICENSE", "README.md"],
+	"exports": {
+		".": "./src/index.ts",
+		"./fake": "./src/fake.ts",
+		"./lockdown": "./src/lockdown.ts"
+	},
+	"publishConfig": {
+		"access": "public",
+		"exports": {
+			".": {
+				"types": "./dist/index.d.ts",
+				"import": "./dist/index.js"
+			},
+			"./fake": {
+				"types": "./dist/fake.d.ts",
+				"import": "./dist/fake.js"
+			},
+			"./lockdown": {
+				"types": "./dist/lockdown.d.ts",
+				"import": "./dist/lockdown.js"
+			}
+		}
+	},
+	"dependencies": {
+		"@sharablework/connector-sdk": "workspace:*",
+		"@sharablework/metadata": "workspace:*"
+	}
+}

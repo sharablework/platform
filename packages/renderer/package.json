@@ -1,0 +1,21 @@
+{
+	"name": "@sharablework/renderer",
+	"version": "0.0.0",
+	"private": true,
+	"license": "FSL-1.1-ALv2",
+	"type": "module",
+	"description": "Headless rendering: API client, data hooks, form state over resolved models (no UI kit)",
+	"sideEffects": false,
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"dependencies": {
+		"@tanstack/react-query": "^5.90.0",
+		"@sharablework/expressions": "workspace:*",
+		"@sharablework/metadata": "workspace:*",
+		"react": "catalog:"
+	},
+	"devDependencies": {
+		"@types/react": "catalog:"
+	}
+}

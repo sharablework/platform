@@ -1,0 +1,2113 @@
+// biome-ignore-all lint/a11y/noStaticElementInteractions: 3D CAD canvas; HUD and keyboard Esc provide accessible navigation
+// biome-ignore-all lint/a11y/useKeyWithClickEvents: as above
+/**
+ * Unified 3D Spatial Inspect World: one continuous 3D camera space linking the live end-user app and its 3-floor
+ * architecture (`Screens & Summaries → Engine Room → Data Vaults & External Docks`).
+ *
+ * - Turning Inspect ON (or clicking "Back to 3D" / "Play in 3D") smoothly leans the live screen back in 3D space
+ *   and lands it onto Floor 1 while neighbouring screens and Floors 2 & 3 emerge beneath it.
+ * - Clicking the live screen on Floor 1 (or turning Inspect OFF) smoothly flies that screen forward off the stack
+ *   until it fills the viewport 1:1, then hands off seamlessly to native sharp rendering.
+ * - Clicking any floor zooms face-forward onto that floor (while gently spreading the other floors so all 3 remain
+ *   visible and directly clickable); clicking empty canvas or pressing Esc zooms back out to the 3-floor overview.
+ * - Only real captured data flows (write transactions) appear as curved flow lines; clicking any flow line or dot
+ *   plays that transaction step-by-step.
+ */
+
+import type {
+	Machine,
+	MachineActivity,
+	MachineBlock,
+	TrailDetail,
+	TrailSummary,
+	TrailWindow,
+} from '@sharablework/metadata';
+import { Button, Chip, cn, Text, useReducedMotion, useTheme } from '@sharablework/ui';
+import {
+	IconAlertTriangle,
+	IconArrowDownRight,
+	IconArrowUpRight,
+	IconMinus,
+	IconPlus,
+	IconSettings,
+	IconX,
+} from '@tabler/icons-react';
+import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query';
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+	type ArchFloorId,
+	type ArchNode,
+	buildArchitecture,
+	isWriteTrail,
+	resolveArchNode,
+	type TransactionHop,
+	transactionPath,
+} from './architecture.ts';
+import { InspectHud } from './InspectHud.tsx';
+import { BlockIcon } from './icons.tsx';
+import { KIND_WORDS } from './kinds.ts';
+import { findBlock, neighboursOf, operationWords } from './layout.ts';
+
+export interface MachineApi {
+	machine(): Promise<Machine>;
+	activity(window: TrailWindow): Promise<MachineActivity>;
+	trails(f: {
+		window: TrailWindow;
+		outcome?: 'stopped';
+		block?: string;
+		q?: string;
+	}): Promise<{ items: TrailSummary[] }>;
+	trail(id: string): Promise<TrailDetail>;
+}
+
+export type InspectViewMode = 'in-room' | 'building' | 'screens' | 'engine' | 'vaults';
+type FocusMode = 'building' | 'screens' | 'engine' | 'vaults';
+type FlightPhase = 'flat' | 'to-3d' | 'in-3d' | 'to-flat';
+
+/** Interactive data-flow button/action/component inside the live app screen on Floor 1. */
+export interface ScreenHotspot {
+	id: string;
+	blockRef: string;
+	label: string;
+	role: string;
+	focus?: 'submit-button' | 'action' | 'component' | 'view';
+	/** Normalized 0..1 rectangle inside the live viewport. */
+	rect: { x: number; y: number; w: number; h: number };
+}
+
+export interface InspectEditorOptions {
+	node?: ArchNode;
+	focus?: ScreenHotspot['focus'];
+	focusLabel?: string;
+	onOpenBlock?: (ref: string) => void;
+}
+
+export interface ActiveScreenInfo {
+	ref?: string;
+	label?: string;
+	/** Normalized (0..1) center points of `[data-inspect-ref]` elements inside the live app iframe. */
+	anchors?: Record<string, { x: number; y: number }>;
+	/** Normalized rectangles of interactive buttons/actions/components inside the live screen. */
+	hotspots?: ScreenHotspot[];
+}
+
+export interface LiveTrailPulse {
+	id: string;
+	ok: boolean;
+	message?: string;
+	at: number;
+}
+
+export interface InspectJumpRequest {
+	ref?: string;
+	label?: string;
+	trailId?: string;
+	seq: number;
+}
+
+interface Cam {
+	rx: number;
+	rz: number;
+	scale: number;
+	tx: number;
+	ty: number;
+	tz: number;
+}
+
+interface CapturedSegment {
+	from: string;
+	to: string;
+	trail: TrailSummary;
+	failed: boolean;
+}
+
+interface ConfigViewState {
+	blockRef: string;
+	nodeId?: string;
+	focus?: ScreenHotspot['focus'];
+	focusLabel?: string;
+}
+
+const MIN_SCALE = 0.45;
+const MAX_SCALE = 2.4;
+const HUD_DEFAULT_W = 320;
+const HUD_MIN_W = 260;
+const HUD_MAX_W = 640;
+
+const FLOOR_LABEL: Record<ArchFloorId, string> = {
+	screens: 'Floor 1 · Screens & Summaries',
+	engine: 'Floor 2 · Engine Room',
+	vaults: 'Floor 3 · Data Vaults & Docks',
+};
+
+/** Physical geometry of the 3-floor building (fixed so the structure stays rigid during camera flights). */
+const BOARD_W = 580;
+const BOARD_PAD = 12;
+const SLOT_W = 342;
+const FL0_DX = -14;
+const FL0_DY = -20;
+const FL1_DY = 4;
+const FL2_DX = 14;
+const FL2_DY = 28;
+const Z_FLOOR_1 = 220;
+const Z_FLOOR_2 = 0;
+const Z_FLOOR_3 = -150;
+/** Center of the live screen slot in `scene` coordinates (for pixel-exact flat ↔ 3D camera flights). */
+const SLOT_CX = BOARD_PAD + SLOT_W / 2 - BOARD_W / 2 + FL0_DX; // -121
+const SLOT_CY = FL0_DY; // -20
+
+const FLIGHT_OUT_MS = 700;
+const FLIGHT_IN_MS = 620;
+const ZOOM_PAD = 32;
+const EASE = 'cubic-bezier(.22,.82,.22,1)';
+
+const PRESETS: Record<FocusMode, Cam> = {
+	building: { rx: 42, rz: -14, scale: 1.06, tx: 0, ty: 34, tz: 0 },
+	screens: { rx: 15, rz: -5, scale: 1.08, tx: 14, ty: -36, tz: -Z_FLOOR_1 },
+	engine: { rx: 15, rz: -5, scale: 1.12, tx: 0, ty: 12, tz: -Z_FLOOR_2 },
+	vaults: { rx: 15, rz: -5, scale: 1.12, tx: -14, ty: 75, tz: -Z_FLOOR_3 },
+};
+
+/** Exact camera that puts Floor 1's live screen slot 1:1 on the viewport (or inside the `ZOOM_PAD` buffer) at 0° tilt. */
+function flatCameraFor(vp: { w: number; h: number }, inset = 0): Cam {
+	const targetW = Math.max(320, vp.w - inset * 2);
+	const scale = Math.max(0.5, targetW / SLOT_W);
+	return {
+		rx: 0,
+		rz: 0,
+		scale,
+		tx: -SLOT_CX * scale,
+		ty: -SLOT_CY * scale,
+		tz: -Z_FLOOR_1,
+	};
+}
+
+const FLOOR_COLORS = {
+	screens: {
+		light: {
+			face: 'oklch(0.97 0.018 318)',
+			edge: 'oklch(0.84 0.06 318)',
+			ink: 'oklch(0.42 0.11 318)',
+			stripe: 'oklch(0.56 0.14 318)',
+		},
+		dark: {
+			face: 'oklch(0.25 0.035 318)',
+			edge: 'oklch(0.39 0.06 318)',
+			ink: 'oklch(0.82 0.1 318)',
+			stripe: 'oklch(0.68 0.14 318)',
+		},
+	},
+	engine: {
+		light: {
+			face: 'oklch(0.97 0.022 72)',
+			edge: 'oklch(0.85 0.07 72)',
+			ink: 'oklch(0.44 0.11 72)',
+			stripe: 'oklch(0.62 0.14 72)',
+		},
+		dark: {
+			face: 'oklch(0.25 0.035 72)',
+			edge: 'oklch(0.39 0.06 72)',
+			ink: 'oklch(0.84 0.1 72)',
+			stripe: 'oklch(0.7 0.14 72)',
+		},
+	},
+	vaults: {
+		light: {
+			face: 'oklch(0.97 0.02 157)',
+			edge: 'oklch(0.84 0.06 157)',
+			ink: 'oklch(0.38 0.09 157)',
+			stripe: 'oklch(0.56 0.13 157)',
+		},
+		dark: {
+			face: 'oklch(0.24 0.032 157)',
+			edge: 'oklch(0.38 0.055 157)',
+			ink: 'oklch(0.82 0.09 157)',
+			stripe: 'oklch(0.66 0.13 157)',
+		},
+	},
+} as const;
+
+function nodeIconKind(n: ArchNode) {
+	if (n.kind === 'rule' || n.kind === 'formula') return 'dataType' as const;
+	return n.kind;
+}
+
+function escapeXml(s: string): string {
+	return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function trailShortLabel(t: TrailSummary): string {
+	const what = t.recordTitle ? `“${t.recordTitle}”` : 'record';
+	return `${operationWords(t.operation)} ${what}`;
+}
+
+export function InspectWorld({
+	api,
+	queryKey,
+	inspecting,
+	activeScreen,
+	latestTrail,
+	jumpRequest,
+	renderEditor,
+	onNavigateScreen,
+	children,
+}: {
+	api: MachineApi;
+	queryKey: readonly unknown[];
+	inspecting: boolean;
+	activeScreen?: ActiveScreenInfo;
+	latestTrail?: LiveTrailPulse;
+	jumpRequest?: InspectJumpRequest;
+	renderEditor?: (block: MachineBlock, opts?: InspectEditorOptions) => ReactNode;
+	/** Called when the user clicks a Screen tile on Floor 1 to switch the live app to that screen. */
+	onNavigateScreen?: (ref: string) => void;
+	/** The live preview iframe — kept at a fixed DOM position so it never remounts. */
+	children: ReactNode;
+}) {
+	const { scheme } = useTheme();
+	const reduced = useReducedMotion();
+	const [phase, setPhase] = useState<FlightPhase>(inspecting ? 'in-3d' : 'flat');
+	const [viewMode, setViewMode] = useState<InspectViewMode>(inspecting ? 'building' : 'in-room');
+	const [cam, setCam] = useState<Cam>(PRESETS.building);
+	const [smooth, setSmooth] = useState(true);
+	const [selectedId, setSelectedId] = useState<string | undefined>();
+	const [hudOpen, setHudOpen] = useState(true);
+	const [hudW, setHudW] = useState(HUD_DEFAULT_W);
+	const [resizingHud, setResizingHud] = useState(false);
+	const [vpSize, setVpSize] = useState({ w: 960, h: 680 });
+	const [hoveredHotspot, setHoveredHotspot] = useState<ScreenHotspot | undefined>();
+	// Full-screen Studio configuration state (2nd click on a 3D block, or clicking a live-view button/action hotspot)
+	const [configView, setConfigView] = useState<ConfigViewState | undefined>();
+	const [configShown, setConfigShown] = useState(false);
+	const configTimerRef = useRef<{ raf1?: number; raf2?: number; close?: ReturnType<typeof setTimeout> }>({});
+	// Zoomed Live View modal state (FLIP animation directly out of Floor 1's live slot and back into it,
+	// keeping the 3D stack completely stationary behind the modal with zero blank flash!)
+	const [liveModalPhase, setLiveModalPhase] = useState<'closed' | 'entering' | 'open' | 'closing'>('closed');
+	const [liveFlipFrom, setLiveFlipFrom] = useState<string>(
+		'perspective(1700px) translate(0px, 0px) scale(0.5) rotateX(20deg) rotateZ(-8deg)',
+	);
+	const liveModalOpen = liveModalPhase !== 'closed';
+	const liveModalShown = liveModalPhase === 'open';
+	const liveModalTimerRef = useRef<{ raf1?: number; raf2?: number; close?: ReturnType<typeof setTimeout> }>({});
+	const hudWRef = useRef(hudW);
+	hudWRef.current = hudW;
+	const hudOpenRef = useRef(hudOpen);
+	hudOpenRef.current = hudOpen;
+
+	// Transaction isolation & step-by-step playback state
+	const [isolatedTrailId, setIsolatedTrailId] = useState<string | undefined>();
+	const [hopIndex, setHopIndex] = useState(0);
+	const [playing, setPlaying] = useState(false);
+	const [cameraFollow, setCameraFollow] = useState(true);
+	const hopStartedRef = useRef(performance.now());
+
+	const viewportRef = useRef<HTMLDivElement>(null);
+	const fl0Ref = useRef<HTMLDivElement>(null);
+	const fl1Ref = useRef<HTMLDivElement>(null);
+	const fl2Ref = useRef<HTMLDivElement>(null);
+	const liveSlotRef = useRef<HTMLDivElement>(null);
+	const scrollListRef = useRef<HTMLDivElement>(null);
+	const pipesRef = useRef<SVGSVGElement>(null);
+	const dragRef = useRef<{ x: number; y: number; rx: number; rz: number; moved: boolean } | null>(null);
+	const trailClickRef = useRef<{ id: string; x: number; y: number } | null>(null);
+	const [dragging, setDragging] = useState(false);
+	const [boardHeights, setBoardHeights] = useState({ h1: 260, h2: 120, h3: 110 });
+	const flightTimers = useRef<{ raf1?: number; raf2?: number; settle?: ReturnType<typeof setTimeout> }>({});
+	const phaseRef = useRef(phase);
+	phaseRef.current = phase;
+	const vpSizeRef = useRef(vpSize);
+	vpSizeRef.current = vpSize;
+	const heightsRef = useRef(boardHeights);
+	heightsRef.current = boardHeights;
+	const last3DCamRef = useRef<Cam>(PRESETS.building);
+	if (phase === 'in-3d') last3DCamRef.current = cam;
+
+	const clearFlight = useCallback(() => {
+		if (flightTimers.current.raf1) cancelAnimationFrame(flightTimers.current.raf1);
+		if (flightTimers.current.raf2) cancelAnimationFrame(flightTimers.current.raf2);
+		if (flightTimers.current.settle) clearTimeout(flightTimers.current.settle);
+		flightTimers.current = {};
+	}, []);
+
+	const clearConfigTimers = useCallback(() => {
+		if (configTimerRef.current.raf1) cancelAnimationFrame(configTimerRef.current.raf1);
+		if (configTimerRef.current.raf2) cancelAnimationFrame(configTimerRef.current.raf2);
+		if (configTimerRef.current.close) clearTimeout(configTimerRef.current.close);
+		configTimerRef.current = {};
+	}, []);
+
+	const clearLiveModalTimers = useCallback(() => {
+		if (liveModalTimerRef.current.raf1) cancelAnimationFrame(liveModalTimerRef.current.raf1);
+		if (liveModalTimerRef.current.raf2) cancelAnimationFrame(liveModalTimerRef.current.raf2);
+		if (liveModalTimerRef.current.close) clearTimeout(liveModalTimerRef.current.close);
+		liveModalTimerRef.current = {};
+	}, []);
+
+	useEffect(() => () => clearFlight(), [clearFlight]);
+	useEffect(() => () => clearConfigTimers(), [clearConfigTimers]);
+	useEffect(() => () => clearLiveModalTimers(), [clearLiveModalTimers]);
+
+	const openLiveModal = useCallback(() => {
+		clearLiveModalTimers();
+		setPlaying(false);
+		setHoveredHotspot(undefined);
+
+		// Measure Floor 1's live slot right now so the modal lifts directly out of its exact 3D spot (FLIP).
+		const vpRect = viewportRef.current?.getBoundingClientRect();
+		const slotRect = liveSlotRef.current?.getBoundingClientRect();
+		let fromTransform = 'perspective(1700px) translate(0px, 0px) rotateX(18deg) rotateZ(-6deg) scale(0.5, 0.5)';
+		if (vpRect && slotRect && vpRect.width > 0 && vpRect.height > 0) {
+			const targetW = Math.max(320, vpRect.width - ZOOM_PAD * 2);
+			const targetH = Math.max(240, vpRect.height - ZOOM_PAD * 2);
+			const dx = slotRect.left - vpRect.left + slotRect.width / 2 - vpRect.width / 2;
+			const dy = slotRect.top - vpRect.top + slotRect.height / 2 - vpRect.height / 2;
+			const c = last3DCamRef.current;
+			const curSlotH = Math.max(180, Math.min(276, Math.round((SLOT_W * vpRect.height) / Math.max(1, vpRect.width))));
+			const perspectiveBoost = 1700 / Math.max(400, 1700 - (Z_FLOOR_1 + c.tz));
+			const sx = Math.max(0.2, Math.min(0.95, (SLOT_W * c.scale * perspectiveBoost) / targetW));
+			const sy = Math.max(0.2, Math.min(0.95, (curSlotH * c.scale * perspectiveBoost) / targetH));
+			// Apply scale BEFORE rotateX/rotateZ (right-to-left in CSS) so Z is never stretched relative to X/Y!
+			fromTransform = `perspective(1700px) translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) rotateX(${c.rx.toFixed(1)}deg) rotateZ(${c.rz.toFixed(1)}deg) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+		}
+		setLiveFlipFrom(fromTransform);
+
+		if (reduced) {
+			setLiveModalPhase('open');
+			return;
+		}
+		// Frame 0: mount modal + header at exact Floor 1 slot coordinates with transition='none' (zero jump/shunt).
+		setLiveModalPhase('entering');
+		liveModalTimerRef.current.raf1 = requestAnimationFrame(() => {
+			liveModalTimerRef.current.raf2 = requestAnimationFrame(() => {
+				setLiveModalPhase('open');
+			});
+		});
+	}, [clearLiveModalTimers, reduced]);
+
+	const closeLiveModal = useCallback(() => {
+		clearLiveModalTimers();
+		if (reduced) {
+			setSmooth(false);
+			setLiveModalPhase('closed');
+			return;
+		}
+		// Glide back directly into Floor 1's slot at full opacity so no blank box is ever exposed.
+		setLiveModalPhase('closing');
+		liveModalTimerRef.current.close = setTimeout(() => {
+			setSmooth(false);
+			setLiveModalPhase('closed');
+		}, 370);
+	}, [clearLiveModalTimers, reduced]);
+
+	const openConfig = useCallback(
+		(next: ConfigViewState) => {
+			clearConfigTimers();
+			setPlaying(false);
+			setHoveredHotspot(undefined);
+			setConfigView(next);
+			if (reduced) {
+				setConfigShown(true);
+				return;
+			}
+			setConfigShown(false);
+			configTimerRef.current.raf1 = requestAnimationFrame(() => {
+				configTimerRef.current.raf2 = requestAnimationFrame(() => {
+					setConfigShown(true);
+				});
+			});
+		},
+		[clearConfigTimers, reduced],
+	);
+
+	const closeConfig = useCallback(() => {
+		clearConfigTimers();
+		if (reduced) {
+			setConfigShown(false);
+			setConfigView(undefined);
+			return;
+		}
+		setConfigShown(false);
+		configTimerRef.current.close = setTimeout(() => {
+			setConfigView(undefined);
+		}, 340);
+	}, [clearConfigTimers, reduced]);
+
+	// Measure the constant-width viewport so flat ↔ 3D camera flights align pixel-for-pixel.
+	useEffect(() => {
+		const el = viewportRef.current;
+		if (!el) return;
+		const measure = () => {
+			const w = el.clientWidth;
+			const h = el.clientHeight;
+			if (w > 0 && h > 0) setVpSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+		};
+		measure();
+		const ro = new ResizeObserver(measure);
+		ro.observe(el);
+		return () => ro.disconnect();
+	}, []);
+
+	const presetFor = useCallback((mode: FocusMode, withHud: boolean, customHudW?: number): Cam => {
+		const base = PRESETS[mode];
+		const { w, h } = vpSizeRef.current;
+		const { h1, h2, h3 } = heightsRef.current;
+		const panelW = customHudW ?? hudWRef.current;
+		const hudTakesSpace = withHud && w > 640;
+		const openW = hudTakesSpace ? Math.max(320, w - panelW) : w;
+		const shiftX = hudTakesSpace ? -Math.round(panelW / 2) : 0;
+
+		if (mode === 'building') {
+			// Fit all 3 floors generously inside the open canvas without clipping even when Floor 2 has multiple rows.
+			const estH = Math.max(520, (h1 + h2 + h3) * 0.85 + 88);
+			const fit = Math.min((openW * 0.86) / 660, (h * 0.86) / estH);
+			const scale = Math.max(0.72, Math.min(1.24, fit));
+			return { ...base, scale, tx: shiftX, ty: Math.round(base.ty * (scale / base.scale)) };
+		}
+
+		// Face-forward single-layer focus: zoom cleanly onto that floor with comfortable horizontal margin so Floor 1 never clips.
+		const fit = Math.min((openW * 0.82) / 620, (h * (mode === 'screens' ? 0.58 : 0.52)) / 280);
+		const scale = Math.max(0.76, Math.min(1.14, fit));
+		return {
+			...base,
+			scale,
+			tx: Math.round(shiftX + base.tx * scale),
+			ty: Math.round(base.ty * scale),
+		};
+	}, []);
+
+	const handleHudResizeStart = useCallback((e: React.PointerEvent<HTMLElement>) => {
+		e.preventDefault();
+		e.stopPropagation();
+		const startX = e.clientX;
+		const startW = hudWRef.current;
+		setResizingHud(true);
+		setSmooth(false);
+		const onMove = (ev: PointerEvent) => {
+			const maxW = Math.min(HUD_MAX_W, Math.max(HUD_MIN_W, vpSizeRef.current.w - 320));
+			const next = Math.max(HUD_MIN_W, Math.min(maxW, Math.round(startW + (startX - ev.clientX))));
+			if (next === hudWRef.current) return;
+			const delta = next - hudWRef.current;
+			hudWRef.current = next;
+			setHudW(next);
+			setCam((c) => ({ ...c, tx: Math.round(c.tx - delta / 2) }));
+		};
+		const onUp = () => {
+			setResizingHud(false);
+			window.removeEventListener('pointermove', onMove);
+			window.removeEventListener('pointerup', onUp);
+			window.removeEventListener('pointercancel', onUp);
+		};
+		window.addEventListener('pointermove', onMove);
+		window.addEventListener('pointerup', onUp);
+		window.addEventListener('pointercancel', onUp);
+	}, []);
+
+	const resetHudWidth = useCallback(() => {
+		const delta = HUD_DEFAULT_W - hudWRef.current;
+		hudWRef.current = HUD_DEFAULT_W;
+		setHudW(HUD_DEFAULT_W);
+		setSmooth(true);
+		setCam((c) => ({ ...c, tx: Math.round(c.tx - delta / 2) }));
+	}, []);
+
+	/** Smooth 3D flight from the flat live screen → tilting back and landing onto the 3D stack! */
+	const flyTo3D = useCallback(
+		(target: FocusMode, openHud?: boolean, startInset = 0) => {
+			clearFlight();
+			const withHud = openHud ?? hudOpenRef.current;
+			if (openHud !== undefined) {
+				hudOpenRef.current = openHud;
+				setHudOpen(openHud);
+			}
+			setViewMode(target);
+			if (phaseRef.current === 'in-3d' || reduced) {
+				setSmooth(!reduced);
+				setPhase('in-3d');
+				setCam(presetFor(target, withHud));
+				return;
+			}
+			// Frame 0: enter 3D scene at the EXACT flat fullscreen (or buffered) camera (zero visual jump).
+			setSmooth(false);
+			setPhase('to-3d');
+			setCam(flatCameraFor(vpSizeRef.current, startInset));
+			// Frame 2: animate smoothly into the 3D building pose!
+			flightTimers.current.raf1 = requestAnimationFrame(() => {
+				flightTimers.current.raf2 = requestAnimationFrame(() => {
+					setSmooth(true);
+					setPhase('in-3d');
+					setCam(presetFor(target, withHud));
+				});
+			});
+		},
+		[clearFlight, presetFor, reduced],
+	);
+
+	/** Smooth 3D flight from the 3D stack → lifting off and expanding forward to the live view (with optional buffer)! */
+	const flyToFlat = useCallback(
+		(inset = 0) => {
+			clearFlight();
+			setViewMode('in-room');
+			if (phaseRef.current === 'flat' || reduced) {
+				setSmooth(false);
+				setPhase('flat');
+				return;
+			}
+			setSmooth(true);
+			setPhase('to-flat');
+			setCam(flatCameraFor(vpSizeRef.current, inset));
+			flightTimers.current.settle = setTimeout(() => {
+				setSmooth(false);
+				setPhase('flat');
+			}, FLIGHT_IN_MS + 30);
+		},
+		[clearFlight, reduced],
+	);
+
+	// Flipping Inspect ON smoothly leans the live app back onto the 3D stack; flipping OFF smoothly glides it forward!
+	const prevInspecting = useRef(inspecting);
+	useEffect(() => {
+		if (inspecting === prevInspecting.current) return;
+		prevInspecting.current = inspecting;
+		if (inspecting) {
+			flyTo3D('building', true, 0);
+		} else {
+			setIsolatedTrailId(undefined);
+			setPlaying(false);
+			setConfigShown(false);
+			setConfigView(undefined);
+			clearLiveModalTimers();
+			setLiveModalPhase('closed');
+			flyToFlat(0);
+		}
+	}, [inspecting, flyTo3D, flyToFlat, clearLiveModalTimers]);
+
+	// Keep queries active while inspecting or mid-flight back to flat.
+	const active3DData = inspecting || phase !== 'flat';
+	const machineQuery = useQuery({
+		queryKey: [...queryKey, 'machine', latestTrail?.id ?? ''],
+		queryFn: () => api.machine(),
+		enabled: active3DData,
+		placeholderData: keepPreviousData,
+	});
+	const activityQuery = useQuery({
+		queryKey: [...queryKey, 'activity', 'day', latestTrail?.id ?? ''],
+		queryFn: () => api.activity('day'),
+		enabled: active3DData,
+		refetchInterval: inspecting ? 15_000 : false,
+		placeholderData: keepPreviousData,
+	});
+	const trailsQuery = useQuery({
+		queryKey: [...queryKey, 'trails', 'day', latestTrail?.id ?? ''],
+		queryFn: () => api.trails({ window: 'day' }),
+		enabled: active3DData,
+		refetchInterval: inspecting ? 15_000 : false,
+		placeholderData: keepPreviousData,
+	});
+
+	// Only write/change transactions (no list/get reads for now).
+	const writeTrails = useMemo(() => (trailsQuery.data?.items ?? []).filter(isWriteTrail), [trailsQuery.data?.items]);
+	const recentWrites = useMemo(() => writeTrails.slice(0, 12), [writeTrails]);
+
+	const model = useMemo(
+		() =>
+			machineQuery.data
+				? buildArchitecture(machineQuery.data, activityQuery.data, writeTrails, activeScreen?.ref)
+				: undefined,
+		[machineQuery.data, activityQuery.data, writeTrails, activeScreen?.ref],
+	);
+
+	// Fetch exact step-by-step details for recent write flows so "All" mode ONLY shows real captured data flows
+	// (and clicking any flow line plays it immediately from cache with zero latency).
+	const recentDetailQueries = useQueries({
+		queries: recentWrites.map((t) => ({
+			queryKey: [...queryKey, 'inspect-trail', t.id],
+			queryFn: () => api.trail(t.id),
+			enabled: active3DData,
+			staleTime: 60_000,
+		})),
+	});
+
+	const recentDetails = useMemo(
+		() => recentDetailQueries.map((q) => q.data).filter((d): d is TrailDetail => Boolean(d)),
+		[recentDetailQueries],
+	);
+
+	const capturedSegments = useMemo<CapturedSegment[]>(() => {
+		if (!model || !recentDetails.length) return [];
+		const seen = new Set<string>();
+		const out: CapturedSegment[] = [];
+		for (const detail of recentDetails) {
+			const trailHops = transactionPath(model, detail);
+			for (const h of trailHops) {
+				if (!h.fromNodeId) continue;
+				const key = `${h.fromNodeId}>${h.nodeId}`;
+				if (seen.has(key)) continue;
+				seen.add(key);
+				out.push({
+					from: h.fromNodeId,
+					to: h.nodeId,
+					trail: detail,
+					failed: h.step.outcome === 'stopped' || detail.outcome !== 'ok',
+				});
+			}
+		}
+		return out;
+	}, [model, recentDetails]);
+
+	// Fetch the full step-by-step detail of the isolated transaction (shares cache with `recentDetailQueries`).
+	const isolatedTrailQuery = useQuery({
+		queryKey: [...queryKey, 'inspect-trail', isolatedTrailId],
+		queryFn: () => api.trail(isolatedTrailId ?? ''),
+		enabled: active3DData && Boolean(isolatedTrailId),
+		staleTime: 60_000,
+	});
+
+	const hops: TransactionHop[] = useMemo(
+		() => (model && isolatedTrailQuery.data ? transactionPath(model, isolatedTrailQuery.data) : []),
+		[model, isolatedTrailQuery.data],
+	);
+
+	const isolatedNodeIds = useMemo(() => new Set(hops.map((h) => h.nodeId)), [hops]);
+
+	/** Isolate one transaction in 3D and start playing from Step 1 automatically! */
+	const startTransaction = useCallback(
+		(trailId: string) => {
+			clearLiveModalTimers();
+			setLiveModalPhase('closed');
+			setIsolatedTrailId(trailId);
+			setHopIndex(0);
+			hopStartedRef.current = performance.now();
+			setPlaying(true);
+			setCameraFollow(true);
+			hudOpenRef.current = true;
+			setHudOpen(true);
+			if (phaseRef.current !== 'in-3d') flyTo3D('building', true, 0);
+			else {
+				setSmooth(!reduced);
+				setCam(presetFor(viewMode === 'in-room' ? 'building' : viewMode, true));
+			}
+		},
+		[clearLiveModalTimers, flyTo3D, presetFor, reduced, viewMode],
+	);
+
+	const exitIsolation = useCallback(() => {
+		setIsolatedTrailId(undefined);
+		setPlaying(false);
+		setHopIndex(0);
+		flyTo3D('building');
+	}, [flyTo3D]);
+
+	/**
+	 * Focus a floor layer face-forward. When following a data flow, also select the matching entry on that floor
+	 * in the right-hand transaction log so exploring floors in 3D and stepping the log stay in lockstep.
+	 */
+	const focusFloor = useCallback(
+		(floor: ArchFloorId) => {
+			setPlaying(false);
+			setCameraFollow(false);
+			flyTo3D(floor);
+			if (isolatedTrailId && hops.length > 0) {
+				const current = hops[Math.min(hopIndex, hops.length - 1)];
+				if (current?.floor === floor) {
+					setSelectedId(current.nodeId);
+					return;
+				}
+				const idx = hops.findIndex((h) => h.floor === floor);
+				if (idx >= 0) {
+					setHopIndex(idx);
+					setSelectedId(hops[idx].nodeId);
+				}
+			}
+		},
+		[flyTo3D, isolatedTrailId, hops, hopIndex],
+	);
+
+	/**
+	 * Select a block in 3D space (1st click focuses its floor and shows Data & Flow in the right pane; clicking an
+	 * already-selected block on that floor zooms smoothly into full-screen Studio Configuration!).
+	 */
+	const jumpToNode = useCallback(
+		(nodeId: string, autoCamera = true, allowConfigure = false) => {
+			if (!model) return;
+			const target = model.nodesById[nodeId];
+			if (!target) return;
+			setPlaying(false);
+			setCameraFollow(false);
+			// 2nd click on an already-selected block (when already viewing its floor or overview) zooms into full-screen Configuration!
+			const alreadySelected = selectedId === target.id && (viewMode === target.floor || viewMode === 'building');
+			if (allowConfigure && alreadySelected && renderEditor) {
+				openConfig({ blockRef: target.blockRef, nodeId: target.id });
+				return;
+			}
+			hudOpenRef.current = true;
+			setHudOpen(true);
+			setSelectedId(target.id);
+			if (isolatedTrailId && hops.length > 0) {
+				const current = hops[Math.min(hopIndex, hops.length - 1)];
+				if (current?.nodeId !== target.id) {
+					const idx = hops.findIndex((h) => h.nodeId === target.id);
+					if (idx >= 0) setHopIndex(idx);
+				}
+			}
+			if (autoCamera) flyTo3D(target.floor, true);
+		},
+		[model, selectedId, viewMode, renderEditor, openConfig, flyTo3D, isolatedTrailId, hops, hopIndex],
+	);
+
+	// When an isolated transaction starts, switch Floor 1's live screen to the screen that actually initiated it.
+	const syncedTrailRef = useRef<string | undefined>(undefined);
+	useEffect(() => {
+		if (!isolatedTrailId || !hops.length || !model) {
+			syncedTrailRef.current = undefined;
+			return;
+		}
+		if (syncedTrailRef.current === isolatedTrailId) return;
+		const first = hops[0];
+		const firstNode = first ? model.nodesById[first.nodeId] : undefined;
+		syncedTrailRef.current = isolatedTrailId;
+		if (firstNode?.floor === 'screens' && firstNode.id !== model.originId && firstNode.kind !== 'query') {
+			onNavigateScreen?.(firstNode.blockRef);
+		}
+	}, [isolatedTrailId, hops, model, onNavigateScreen]);
+
+	// Synchronize selected node + camera floor whenever `hopIndex` advances during playback or log clicks.
+	// Note: intentionally NOT dependent on `viewMode` so manually clicking another floor never fights the user!
+	useEffect(() => {
+		if (!isolatedTrailId || !hops.length) return;
+		const hop = hops[Math.min(hopIndex, hops.length - 1)];
+		if (!hop) return;
+		hopStartedRef.current = performance.now();
+		setSelectedId(hop.nodeId);
+		if (cameraFollow && phaseRef.current === 'in-3d') {
+			flyTo3D(hop.floor);
+		}
+	}, [isolatedTrailId, hops, hopIndex, cameraFollow, flyTo3D]);
+
+	// Auto-advance playback steps at a comfortable reading interval (1.8s per step).
+	const stepDurationMs = 1800;
+	useEffect(() => {
+		if (!playing || !isolatedTrailId || !hops.length) return;
+		if (hopIndex >= hops.length - 1) {
+			setPlaying(false);
+			return;
+		}
+		const timer = setTimeout(() => {
+			setHopIndex((i) => Math.min(hops.length - 1, i + 1));
+		}, stepDurationMs);
+		return () => clearTimeout(timer);
+	}, [playing, isolatedTrailId, hops.length, hopIndex, stepDurationMs]);
+
+	// Handle "Inspect" or "See why" clicks originating inside the live preview iframe.
+	const lastSeq = useRef(0);
+	useEffect(() => {
+		if (!jumpRequest || jumpRequest.seq === lastSeq.current || !inspecting) return;
+		lastSeq.current = jumpRequest.seq;
+		if (jumpRequest.trailId) {
+			startTransaction(jumpRequest.trailId);
+			return;
+		}
+		if (!model) {
+			flyTo3D('building');
+			return;
+		}
+		const resolved = resolveArchNode(model, jumpRequest.ref ?? model.originId);
+		if (resolved) {
+			setSelectedId(resolved);
+			hudOpenRef.current = true;
+			setHudOpen(true);
+			const floor = model.nodesById[resolved]?.floor ?? 'screens';
+			flyTo3D(floor, true);
+		} else {
+			flyTo3D('building', true);
+		}
+	}, [jumpRequest, inspecting, model, flyTo3D, startTransaction]);
+
+	// Esc steps back cleanly: full-screen config → zoomed live view → exit isolated transaction → zoomed floor back to whole building.
+	useEffect(() => {
+		if (!inspecting) return;
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key !== 'Escape' || e.defaultPrevented) return;
+			const t = e.target as HTMLElement | null;
+			if (t?.closest('input, textarea, select, [contenteditable="true"]')) return;
+			if (configView) closeConfig();
+			else if (liveModalOpen) closeLiveModal();
+			else if (isolatedTrailId) exitIsolation();
+			else if (viewMode !== 'building') flyTo3D('building');
+		};
+		document.addEventListener('keydown', onKey);
+		return () => document.removeEventListener('keydown', onKey);
+	}, [
+		inspecting,
+		configView,
+		closeConfig,
+		liveModalOpen,
+		closeLiveModal,
+		viewMode,
+		isolatedTrailId,
+		exitIsolation,
+		flyTo3D,
+	]);
+
+	const inScene3D = phase !== 'flat';
+	const show3DWorld = phase === 'in-3d';
+
+	// Native NON-PASSIVE wheel + Safari gesture listeners:
+	// - Pinch (ctrlKey / metaKey) zooms smoothly like Google Maps without zooming the browser page.
+	// - Two-finger scroll pans freely around the 3D building.
+	useEffect(() => {
+		const el = viewportRef.current;
+		if (!el || !show3DWorld || configView || liveModalOpen) return;
+		const onWheel = (e: WheelEvent) => {
+			if (
+				!e.ctrlKey &&
+				!e.metaKey &&
+				(e.target as HTMLElement | null)?.closest('[data-scroll-list], [data-hud], [data-config-view]')
+			)
+				return;
+			e.preventDefault();
+			setSmooth(false);
+			setCameraFollow(false);
+			if (e.ctrlKey || e.metaKey || e.deltaMode !== 0) {
+				const factor = Math.exp(-e.deltaY * (e.ctrlKey || e.metaKey ? 0.01 : 0.0025));
+				setCam((c) => ({ ...c, scale: Math.max(MIN_SCALE, Math.min(MAX_SCALE, c.scale * factor)) }));
+			} else {
+				setCam((c) => ({
+					...c,
+					tx: Math.max(-520, Math.min(520, c.tx - e.deltaX * 0.85)),
+					ty: Math.max(-420, Math.min(420, c.ty - e.deltaY * 0.85)),
+				}));
+			}
+		};
+		const onGesture = (e: Event) => {
+			e.preventDefault();
+		};
+		el.addEventListener('wheel', onWheel, { passive: false });
+		el.addEventListener('gesturestart', onGesture, { passive: false });
+		el.addEventListener('gesturechange', onGesture, { passive: false });
+		return () => {
+			el.removeEventListener('wheel', onWheel);
+			el.removeEventListener('gesturestart', onGesture);
+			el.removeEventListener('gesturechange', onGesture);
+		};
+	}, [show3DWorld, configView, liveModalOpen]);
+
+	const activeId = selectedId && model?.nodesById[selectedId] ? selectedId : model?.originId;
+	const activeNode = activeId && model ? model.nodesById[activeId] : undefined;
+	const configBlock = configView && machineQuery.data ? findBlock(machineQuery.data, configView.blockRef) : undefined;
+	const configNode =
+		configView && model
+			? ((configView.nodeId ? model.nodesById[configView.nodeId] : undefined) ??
+				(() => {
+					const resolved = resolveArchNode(model, configView.blockRef);
+					return resolved ? model.nodesById[resolved] : undefined;
+				})())
+			: undefined;
+	const configWired =
+		configBlock && machineQuery.data ? neighboursOf(machineQuery.data, configBlock.ref) : { uses: [], usedBy: [] };
+
+	// Keep ALL navigable screens on Floor 1 in a fixed, stable order so clicking a view never reorders the list!
+	const f1Screens = useMemo(
+		() => (model?.floors[0].nodes ?? []).filter((n) => n.kind === 'page' || n.kind === 'list' || n.kind === 'formView'),
+		[model],
+	);
+	const f2Nodes = model?.floors[1].nodes ?? [];
+	const f3Nodes = model?.floors[2].nodes ?? [];
+	const f3Docks = model?.floors[2].sides ?? [];
+
+	const stateRef = useRef({
+		model,
+		activeId,
+		isolatedTrailId,
+		hops,
+		hopIndex,
+		stepDurationMs,
+		capturedSegments,
+	});
+	stateRef.current = {
+		model,
+		activeId,
+		isolatedTrailId,
+		hops,
+		hopIndex,
+		stepDurationMs,
+		capturedSegments,
+	};
+
+	// Project SVG data flow lines only when settled/flying in `in-3d` (hidden while Live View modal is open).
+	useEffect(() => {
+		if (!show3DWorld || liveModalOpen) {
+			if (pipesRef.current) pipesRef.current.innerHTML = '';
+			return;
+		}
+		let raf = 0;
+		let anim = 0;
+		const draw = (now: number) => {
+			const svg = pipesRef.current;
+			const vp = viewportRef.current;
+			const st = stateRef.current;
+			const m = st.model;
+			if (svg && vp && m) {
+				const vr = vp.getBoundingClientRect();
+				const scrollBox = scrollListRef.current?.getBoundingClientRect();
+				const pts: Record<string, { x: number; y: number }> = {};
+
+				// Always anchor the live screen cleanly at its center so "Show all" and isolated playback align identically.
+				const liveRect = liveSlotRef.current?.getBoundingClientRect();
+				if (liveRect && m.originId) {
+					pts[m.originId] = {
+						x: liveRect.left + liveRect.width / 2 - vr.left,
+						y: liveRect.top + liveRect.height * 0.58 - vr.top,
+					};
+				}
+
+				for (const el of vp.querySelectorAll<HTMLElement>('[data-arch-node]')) {
+					const id = el.dataset.archNode ?? '';
+					if (!id || pts[id]) continue;
+					const r = el.getBoundingClientRect();
+					if (r.width === 0 || r.height === 0) continue;
+					if (scrollBox && scrollListRef.current?.contains(el)) {
+						if (r.top < scrollBox.top - 2 || r.bottom > scrollBox.bottom + 2) continue;
+					}
+					pts[id] = {
+						x: r.left + r.width / 2 - vr.left,
+						y: r.top + r.height / 2 - vr.top,
+					};
+				}
+
+				const pieces: string[] = [];
+
+				if (st.isolatedTrailId && st.hops.length > 0) {
+					const curIdx = Math.min(st.hopIndex, st.hops.length - 1);
+					const segProgress = reduced
+						? 1
+						: Math.min(1, Math.max(0, (now - hopStartedRef.current) / Math.min(st.stepDurationMs * 0.65, 950)));
+
+					for (let i = 0; i < st.hops.length; i++) {
+						const h = st.hops[i];
+						if (!h.fromNodeId) continue;
+						const a = pts[h.fromNodeId];
+						const b = pts[h.nodeId];
+						if (!a || !b) continue;
+						const failed = h.step.outcome === 'stopped';
+						const isPast = i < curIdx;
+						const isCurr = i === curIdx;
+						const midY = (a.y + b.y) / 2;
+						const d = `M${a.x.toFixed(1)},${a.y.toFixed(1)} C${a.x.toFixed(1)},${midY.toFixed(1)} ${b.x.toFixed(1)},${midY.toFixed(1)} ${b.x.toFixed(1)},${b.y.toFixed(1)}`;
+						const stroke = failed ? 'var(--ui-danger)' : 'var(--ui-ring)';
+						const opacity = isCurr ? 0.98 : isPast ? 0.85 : 0.28;
+						const width = isCurr ? 3 : isPast ? 2.4 : 1.5;
+						pieces.push(
+							`<path d="${d}" fill="none" stroke="${stroke}" stroke-width="${width}" opacity="${opacity}"${!isPast && !isCurr ? ' stroke-dasharray="4 5"' : ''} stroke-linecap="round" />`,
+						);
+
+						if (isCurr) {
+							const tt = failed ? Math.min(segProgress, 0.88) : segProgress;
+							const o = 1 - tt;
+							const px = o * o * o * a.x + 3 * o * o * tt * a.x + 3 * o * tt * tt * b.x + tt * tt * tt * b.x;
+							const py = o * o * o * a.y + 3 * o * o * tt * midY + 3 * o * tt * tt * midY + tt * tt * tt * b.y;
+							pieces.push(
+								`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="10" fill="${stroke}" opacity="0.22" />` +
+									`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="5" fill="${failed ? 'var(--ui-danger)' : '#ffffff'}" stroke="${stroke}" stroke-width="2.4" />`,
+							);
+						}
+					}
+
+					const curHop = st.hops[curIdx];
+					if (curHop && !curHop.fromNodeId && pts[curHop.nodeId]) {
+						const pt = pts[curHop.nodeId];
+						const failed = curHop.step.outcome === 'stopped';
+						const stroke = failed ? 'var(--ui-danger)' : 'var(--ui-ring)';
+						pieces.push(
+							`<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="10" fill="${stroke}" opacity="0.22" />` +
+								`<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="5" fill="${failed ? 'var(--ui-danger)' : '#ffffff'}" stroke="${stroke}" stroke-width="2.4" />`,
+						);
+					}
+				} else {
+					// "Show all" mode: render ONLY real captured write data flows — clickable anywhere along the curve to Play!
+					if (!reduced) anim = (anim + 0.006) % 1;
+					st.capturedSegments.forEach((seg, idx) => {
+						const a = pts[seg.from];
+						const b = pts[seg.to];
+						if (!a || !b) return;
+						const midY = (a.y + b.y) / 2;
+						const d = `M${a.x.toFixed(1)},${a.y.toFixed(1)} C${a.x.toFixed(1)},${midY.toFixed(1)} ${b.x.toFixed(1)},${midY.toFixed(1)} ${b.x.toFixed(1)},${b.y.toFixed(1)}`;
+						const stroke = seg.failed ? 'var(--ui-danger)' : 'var(--ui-ring)';
+						const tip = escapeXml(`${trailShortLabel(seg.trail)} — click to play`);
+						// Build a trimmed middle-section hit path (t = 0.2..0.8) so clicking the flow line between floors plays it,
+						// without ever intercepting clicks on the block cards at either endpoint!
+						const hitPts = [0.2, 0.35, 0.5, 0.65, 0.8].map((t) => {
+							const o = 1 - t;
+							const x = o * o * o * a.x + 3 * o * o * t * a.x + 3 * o * t * t * b.x + t * t * t * b.x;
+							const y = o * o * o * a.y + 3 * o * o * t * midY + 3 * o * t * t * midY + t * t * t * b.y;
+							return `${x.toFixed(1)},${y.toFixed(1)}`;
+						});
+						const hitD = `M${hitPts[0]} L${hitPts.slice(1).join(' L')}`;
+						let dot = '';
+						if (!reduced) {
+							const u = (anim + idx * 0.19) % 1;
+							const tt = seg.failed ? Math.min(u * 1.25, 0.84) : u;
+							const o = 1 - tt;
+							const px = o * o * o * a.x + 3 * o * o * tt * a.x + 3 * o * tt * tt * b.x + tt * tt * tt * b.x;
+							const py = o * o * o * a.y + 3 * o * o * tt * midY + 3 * o * tt * tt * midY + tt * tt * tt * b.y;
+							const dotHit = tt > 0.16 && tt < 0.84 ? 'pointer-events:auto;cursor:pointer' : 'pointer-events:none';
+							dot = `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="4.2" fill="${seg.failed ? 'var(--ui-danger)' : '#ffffff'}" stroke="${stroke}" stroke-width="2.2" opacity="0.98" style="${dotHit}" />`;
+						}
+						pieces.push(
+							`<g data-trail-flow="${escapeXml(seg.trail.id)}" style="pointer-events:none">` +
+								`<path d="${d}" fill="none" stroke="${stroke}" stroke-width="2.2" opacity="0.82"${seg.failed ? ' stroke-dasharray="4 4"' : ''} stroke-linecap="round" style="pointer-events:none" />` +
+								`<path d="${hitD}" fill="none" stroke="transparent" stroke-width="18" stroke-linecap="round" style="pointer-events:stroke;cursor:pointer"><title>${tip}</title></path>` +
+								dot +
+								`</g>`,
+						);
+					});
+				}
+				svg.innerHTML = pieces.join('');
+			}
+			raf = requestAnimationFrame(draw);
+		};
+		raf = requestAnimationFrame(draw);
+		return () => cancelAnimationFrame(raf);
+	}, [show3DWorld, liveModalOpen, reduced]);
+
+	// Measure actual rendered heights of the 3 floors so non-overlapping vertical spacing adapts to any app size.
+	const inBoard3D = inScene3D && !liveModalOpen;
+	useEffect(() => {
+		if (!inBoard3D) return;
+		const measure = () => {
+			const h1 = fl0Ref.current?.offsetHeight || 260;
+			const h2 = fl1Ref.current?.offsetHeight || 120;
+			const h3 = fl2Ref.current?.offsetHeight || 110;
+			setBoardHeights((prev) => (prev.h1 === h1 && prev.h2 === h2 && prev.h3 === h3 ? prev : { h1, h2, h3 }));
+		};
+		measure();
+		const ro = new ResizeObserver(measure);
+		if (fl0Ref.current) ro.observe(fl0Ref.current);
+		if (fl1Ref.current) ro.observe(fl1Ref.current);
+		if (fl2Ref.current) ro.observe(fl2Ref.current);
+		return () => ro.disconnect();
+	}, [inBoard3D, f2Nodes.length, f3Nodes.length]);
+
+	// Match Floor 1's live slot aspect ratio to the viewport so flat ↔ 3D scaling is 1:1 with zero stretch or jump.
+	const slotH = Math.max(180, Math.min(276, Math.round((SLOT_W * vpSize.h) / Math.max(1, vpSize.w))));
+	const iframeScale = SLOT_W / Math.max(1, vpSize.w);
+	const flightMs = phase === 'to-flat' ? FLIGHT_IN_MS : FLIGHT_OUT_MS;
+
+	const zoomedLive = liveModalOpen;
+	const showLiveBg3D = liveModalOpen && Boolean(model);
+	const sceneStyle: CSSProperties = inBoard3D
+		? {
+				position: 'absolute',
+				top: '50%',
+				left: '50%',
+				zIndex: 20,
+				transformStyle: 'preserve-3d',
+				transform: `translate(${cam.tx}px, ${cam.ty}px) scale(${cam.scale}) rotateX(${cam.rx}deg) rotateZ(${cam.rz}deg) translateZ(${cam.tz}px)`,
+				transition: smooth && !reduced ? `transform ${flightMs}ms ${EASE}` : 'none',
+			}
+		: {
+				position: 'absolute',
+				inset: 0,
+				zIndex: zoomedLive ? 20 : undefined,
+				pointerEvents: zoomedLive ? 'none' : undefined,
+				transform: 'none',
+			};
+
+	const bgCam = last3DCamRef.current;
+	const bgSceneStyle: CSSProperties = {
+		position: 'absolute',
+		top: '50%',
+		left: '50%',
+		zIndex: 5,
+		pointerEvents: 'none',
+		transformStyle: 'preserve-3d',
+		transform: `translate(${bgCam.tx}px, ${bgCam.ty}px) scale(${bgCam.scale}) rotateX(${bgCam.rx}deg) rotateZ(${bgCam.rz}deg) translateZ(${bgCam.tz}px)`,
+	};
+
+	const f1Colors = FLOOR_COLORS.screens[scheme];
+	const f2Colors = FLOOR_COLORS.engine[scheme];
+	const f3Colors = FLOOR_COLORS.vaults[scheme];
+
+	// Compute exact non-overlapping vertical offsets from measured floor heights so floors NEVER cover each other's
+	// labels or cards (whether Floor 2 has 1 row or 4 rows) and all 3 layers remain directly clickable.
+	const { fl0ExtraY, fl1ExtraY, fl2ExtraY } = useMemo(() => {
+		if (!show3DWorld || viewMode === 'in-room') return { fl0ExtraY: 0, fl1ExtraY: 0, fl2ExtraY: 0 };
+		const rxRad = (PRESETS[viewMode].rx * Math.PI) / 180;
+		const sinX = Math.sin(rxRad);
+		const cosX = Math.cos(rxRad);
+		const gap = viewMode === 'building' ? 40 : 54;
+		const y0Nat = -Z_FLOOR_1 * sinX + FL0_DY * cosX;
+		const y1Nat = -Z_FLOOR_2 * sinX + FL1_DY * cosX;
+		const y2Nat = -Z_FLOOR_3 * sinX + FL2_DY * cosX;
+		const d01 = ((boardHeights.h1 + boardHeights.h2) / 2) * cosX + gap;
+		const d12 = ((boardHeights.h2 + boardHeights.h3) / 2) * cosX + gap;
+
+		if (viewMode === 'screens') {
+			const y1 = Math.max(y1Nat, y0Nat + d01);
+			const y2 = Math.max(y2Nat, y1 + d12);
+			return {
+				fl0ExtraY: 0,
+				fl1ExtraY: Math.round((y1 - y1Nat) / cosX),
+				fl2ExtraY: Math.round((y2 - y2Nat) / cosX),
+			};
+		}
+		if (viewMode === 'vaults') {
+			const y1 = Math.min(y1Nat, y2Nat - d12);
+			const y0 = Math.min(y0Nat, y1 - d01);
+			return {
+				fl0ExtraY: Math.round((y0 - y0Nat) / cosX),
+				fl1ExtraY: Math.round((y1 - y1Nat) / cosX),
+				fl2ExtraY: 0,
+			};
+		}
+		// 'building' or 'engine': keep Floor 2 anchored at 0 and ensure Floor 1 above & Floor 3 below never overlap it.
+		const y0 = Math.min(y0Nat, y1Nat - d01);
+		const y2 = Math.max(y2Nat, y1Nat + d12);
+		return {
+			fl0ExtraY: Math.round((y0 - y0Nat) / cosX),
+			fl1ExtraY: 0,
+			fl2ExtraY: Math.round((y2 - y2Nat) / cosX),
+		};
+	}, [show3DWorld, viewMode, boardHeights]);
+	const canAnimateFloor = smooth && !reduced;
+
+	const fl0Style: CSSProperties = inBoard3D
+		? {
+				position: 'absolute',
+				top: 0,
+				left: 0,
+				width: BOARD_W,
+				padding: BOARD_PAD,
+				borderRadius: 10,
+				background: show3DWorld ? f1Colors.face : 'transparent',
+				boxShadow: show3DWorld
+					? viewMode === 'screens'
+						? `inset 0 0 0 1.5px ${f1Colors.stripe}`
+						: `inset 0 0 0 1px ${f1Colors.edge}`
+					: 'none',
+				transform: `translate(calc(-50% + ${FL0_DX}px), calc(-50% + ${FL0_DY + fl0ExtraY}px)) translateZ(${Z_FLOOR_1}px)`,
+				opacity: !show3DWorld ? 1 : viewMode === 'engine' ? 0.45 : viewMode === 'vaults' ? 0.35 : 1,
+				pointerEvents: show3DWorld ? 'auto' : 'none',
+				cursor: show3DWorld && viewMode !== 'screens' ? 'pointer' : 'default',
+				transition: canAnimateFloor
+					? `transform ${flightMs}ms ${EASE}, opacity 380ms ease, background 360ms ease, box-shadow 360ms ease`
+					: 'none',
+			}
+		: zoomedLive
+			? {
+					position: 'absolute',
+					inset: ZOOM_PAD,
+					pointerEvents: liveModalPhase === 'open' ? 'auto' : 'none',
+					display: 'flex',
+					flexDirection: 'column',
+					overflow: 'hidden',
+					opacity: 1,
+					transform:
+						liveModalPhase === 'open'
+							? 'perspective(1700px) translate(0px, 0px) rotateX(0deg) rotateZ(0deg) scale(1, 1)'
+							: liveFlipFrom,
+					transition:
+						reduced || liveModalPhase === 'entering'
+							? 'none'
+							: `transform ${liveModalPhase === 'closing' ? 360 : 400}ms ${EASE}`,
+				}
+			: {
+					position: 'absolute',
+					inset: 0,
+				};
+
+	const fl1Style: CSSProperties = {
+		position: 'absolute',
+		top: 0,
+		left: 0,
+		width: BOARD_W,
+		padding: BOARD_PAD,
+		borderRadius: 10,
+		background: f2Colors.face,
+		boxShadow: viewMode === 'engine' ? `inset 0 0 0 1.5px ${f2Colors.stripe}` : `inset 0 0 0 1px ${f2Colors.edge}`,
+		transform: `translate(-50%, calc(-50% + ${FL1_DY + fl1ExtraY}px)) translateZ(${Z_FLOOR_2}px)`,
+		opacity: !show3DWorld ? 0 : viewMode === 'screens' || viewMode === 'vaults' ? 0.45 : 1,
+		pointerEvents: show3DWorld ? 'auto' : 'none',
+		cursor: viewMode !== 'engine' ? 'pointer' : 'default',
+		transition: canAnimateFloor ? `transform ${flightMs}ms ${EASE}, opacity 420ms ease, box-shadow 300ms ease` : 'none',
+	};
+
+	const fl2Style: CSSProperties = {
+		position: 'absolute',
+		top: 0,
+		left: 0,
+		width: BOARD_W,
+		padding: BOARD_PAD,
+		borderRadius: 10,
+		background: f3Colors.face,
+		boxShadow: viewMode === 'vaults' ? `inset 0 0 0 1.5px ${f3Colors.stripe}` : `inset 0 0 0 1px ${f3Colors.edge}`,
+		transform: `translate(calc(-50% + ${FL2_DX}px), calc(-50% + ${FL2_DY + fl2ExtraY}px)) translateZ(${Z_FLOOR_3}px)`,
+		opacity: !show3DWorld ? 0 : viewMode === 'screens' ? 0.35 : viewMode === 'engine' ? 0.5 : 1,
+		pointerEvents: show3DWorld ? 'auto' : 'none',
+		cursor: viewMode !== 'vaults' ? 'pointer' : 'default',
+		transition: canAnimateFloor ? `transform ${flightMs}ms ${EASE}, opacity 420ms ease, box-shadow 300ms ease` : 'none',
+	};
+
+	const originLabel =
+		activeScreen?.label ?? (model?.originId ? model.nodesById[model.originId]?.label : undefined) ?? 'Live screen';
+
+	// Pulse bar shown only when the user stepped into the live room while Inspect is on.
+	const recentSummary = useMemo(() => {
+		if (latestTrail) {
+			return latestTrail.ok
+				? { ok: true, text: 'Latest change flowed cleanly through the stack.', id: latestTrail.id }
+				: { ok: false, text: `Stopped: ${latestTrail.message ?? 'Refused by a rule'}`, id: latestTrail.id };
+		}
+		const first = writeTrails[0];
+		if (first) {
+			return first.outcome === 'ok'
+				? { ok: true, text: `Last change: ${trailShortLabel(first)} (${first.durationMs} ms)`, id: first.id }
+				: { ok: false, text: `Stopped: ${first.summary}`, id: first.id };
+		}
+		return { ok: true, text: 'Add or edit a record to trace it through the 3D building.', id: undefined };
+	}, [latestTrail, writeTrails]);
+
+	const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+		if (!show3DWorld || configView || liveModalOpen) return;
+		if (
+			(e.target as HTMLElement).closest(
+				'button, input, [data-arch-node], [data-live-room], [data-ui-chrome], [data-trail-flow], [data-hud], [data-config-view]',
+			)
+		)
+			return;
+		dragRef.current = { x: e.clientX, y: e.clientY, rx: cam.rx, rz: cam.rz, moved: false };
+	};
+	const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+		if (!dragRef.current) return;
+		const dx = e.clientX - dragRef.current.x;
+		const dy = e.clientY - dragRef.current.y;
+		if (!dragRef.current.moved) {
+			if (Math.hypot(dx, dy) < 4) return;
+			dragRef.current.moved = true;
+			setSmooth(false);
+			setCameraFollow(false);
+			setDragging(true);
+			e.currentTarget.setPointerCapture(e.pointerId);
+		}
+		setCam((c) => ({
+			...c,
+			rz: Math.max(-72, Math.min(44, (dragRef.current?.rz ?? c.rz) + dx * 0.35)),
+			rx: Math.max(10, Math.min(82, (dragRef.current?.rx ?? c.rx) - dy * 0.35)),
+		}));
+	};
+	const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+		if (trailClickRef.current) {
+			const { id, x, y } = trailClickRef.current;
+			trailClickRef.current = null;
+			if (Math.hypot(e.clientX - x, e.clientY - y) < 8) {
+				startTransaction(id);
+				return;
+			}
+		}
+		const wasClick = dragRef.current && !dragRef.current.moved;
+		dragRef.current = null;
+		setDragging(false);
+		if (wasClick && !(e.target as HTMLElement).closest('[data-floor], [data-hud], [data-trail-flow]')) {
+			flyTo3D('building');
+		}
+	};
+
+	const renderNode = (node: ArchNode, stripe: string, line: string) => {
+		const isSelected = activeId === node.id;
+		const isStuck = node.stopped > 0;
+		const dimmed = Boolean(isolatedTrailId && hops.length > 0 && !isolatedNodeIds.has(node.id));
+		return (
+			<button
+				key={node.id}
+				type="button"
+				data-arch-node={node.id}
+				onClick={(e) => {
+					e.stopPropagation();
+					jumpToNode(node.id, true, true);
+				}}
+				className="relative flex min-w-[118px] flex-col gap-0.5 rounded-[6px] bg-surface px-2.5 py-1.5 text-left text-fg transition-[opacity,box-shadow]"
+				style={{
+					opacity: dimmed ? 0.22 : 1,
+					boxShadow: isStuck
+						? `inset 3.5px 0 0 var(--ui-danger), 0 0 0 1.8px var(--ui-danger)`
+						: isSelected
+							? `inset 3.5px 0 0 var(--ui-ring), 0 0 0 2px var(--ui-ring)`
+							: `inset 3px 0 0 ${stripe}, inset 0 0 0 1px ${line}`,
+				}}
+			>
+				<div className="flex items-center gap-1.5">
+					<BlockIcon kind={nodeIconKind(node)} size={13} className="shrink-0 opacity-75" />
+					<span className="line-clamp-1 text-[11px] leading-tight font-semibold">{node.label}</span>
+				</div>
+				<span className="line-clamp-1 text-[9.5px] text-muted">{node.sub}</span>
+				{isStuck ? (
+					<span className="mt-0.5 inline-flex w-fit items-center gap-1 rounded-full bg-danger px-1.5 py-0.5 text-[9px] font-bold text-white">
+						✕ {node.stopped} stuck
+					</span>
+				) : node.recordCount !== undefined ? (
+					<span className="mt-0.5 inline-flex w-fit items-center rounded-full bg-subtle px-1.5 py-0.5 text-[9px] font-semibold text-muted tabular-nums">
+						{node.recordCount.toLocaleString()} {node.recordCount === 1 ? 'row' : 'rows'}
+					</span>
+				) : node.passed > 0 ? (
+					<span className="mt-0.5 inline-flex w-fit items-center rounded-full bg-success/15 px-1.5 py-0.5 text-[9px] font-semibold text-success">
+						✓ {node.passed}
+					</span>
+				) : null}
+			</button>
+		);
+	};
+
+	const hudVisible = show3DWorld && !configView && !liveModalOpen && hudOpen && Boolean(model && activeNode);
+	const scaledIframeW = vpSize.w * iframeScale;
+	const scaledIframeH = vpSize.h * iframeScale;
+
+	return (
+		<div
+			ref={viewportRef}
+			onPointerDown={handlePointerDown}
+			onPointerMove={handlePointerMove}
+			onPointerUp={handlePointerUp}
+			onPointerCancel={handlePointerUp}
+			className={cn(
+				'relative h-full w-full overflow-hidden',
+				show3DWorld && (dragging ? 'cursor-grabbing select-none' : 'cursor-grab select-none'),
+			)}
+			style={
+				inScene3D || zoomedLive
+					? {
+							perspective: '1700px',
+							perspectiveOrigin: '50% 48%',
+							touchAction: show3DWorld ? 'none' : undefined,
+							background:
+								'radial-gradient(circle at 1px 1px, color-mix(in oklch, var(--ui-primary) 10%, transparent) 1px, transparent 1.2px) 0 0 / 22px 22px, radial-gradient(ellipse at 48% 45%, var(--ui-surface) 0%, var(--ui-subtle) 82%)',
+						}
+					: undefined
+			}
+		>
+			{/* Stationary faded 3D architecture kept completely still behind the zoomed live view modal */}
+			{showLiveBg3D && (
+				<div aria-hidden="true" style={bgSceneStyle}>
+					<div
+						style={{
+							position: 'absolute',
+							top: 0,
+							left: 0,
+							width: BOARD_W,
+							padding: BOARD_PAD,
+							borderRadius: 10,
+							background: f1Colors.face,
+							boxShadow:
+								viewMode === 'screens' ? `inset 0 0 0 1.5px ${f1Colors.stripe}` : `inset 0 0 0 1px ${f1Colors.edge}`,
+							transform: `translate(calc(-50% + ${FL0_DX}px), calc(-50% + ${FL0_DY + fl0ExtraY}px)) translateZ(${Z_FLOOR_1}px)`,
+							opacity: viewMode === 'engine' ? 0.45 : viewMode === 'vaults' ? 0.35 : 1,
+						}}
+					>
+						<div
+							className="absolute -top-5 left-1 font-mono text-[9.5px] font-bold tracking-[0.09em] uppercase"
+							style={{ color: f1Colors.ink }}
+						>
+							Floor 1 · Screens &amp; Summaries
+						</div>
+						<div className="grid grid-cols-[342px_minmax(0,1fr)] gap-2.5">
+							<div
+								className="rounded-[8px] border border-dashed border-primary/35 bg-subtle/50"
+								style={{ width: SLOT_W, height: slotH }}
+							/>
+							<div className="flex flex-col gap-1.5 overflow-hidden" style={{ maxHeight: slotH }}>
+								{f1Screens.map((n) => (
+									<div
+										key={n.id}
+										className="flex shrink-0 flex-col rounded-[6px] border border-line bg-surface/95 px-2 py-1.5"
+										style={{ borderLeftWidth: 3, borderLeftColor: f1Colors.stripe }}
+									>
+										<span className="truncate text-[10.5px] font-semibold text-fg">{n.label}</span>
+										<span className="truncate text-[9px] text-muted">{n.sub}</span>
+									</div>
+								))}
+							</div>
+						</div>
+					</div>
+					<div
+						style={{
+							position: 'absolute',
+							top: 0,
+							left: 0,
+							width: BOARD_W,
+							padding: BOARD_PAD,
+							borderRadius: 10,
+							background: f2Colors.face,
+							boxShadow:
+								viewMode === 'engine' ? `inset 0 0 0 1.5px ${f2Colors.stripe}` : `inset 0 0 0 1px ${f2Colors.edge}`,
+							transform: `translate(-50%, calc(-50% + ${FL1_DY + fl1ExtraY}px)) translateZ(${Z_FLOOR_2}px)`,
+							opacity: viewMode === 'screens' || viewMode === 'vaults' ? 0.45 : 1,
+						}}
+					>
+						<div
+							className="absolute -top-5 left-1 font-mono text-[9.5px] font-bold tracking-[0.09em] uppercase"
+							style={{ color: f2Colors.ink }}
+						>
+							Floor 2 · Engine Room — rules, formulas &amp; automations
+						</div>
+						<div className="flex flex-wrap gap-2" style={{ minHeight: 72 }}>
+							{f2Nodes.map((n) => renderNode(n, f2Colors.stripe, f2Colors.edge))}
+						</div>
+					</div>
+					<div
+						style={{
+							position: 'absolute',
+							top: 0,
+							left: 0,
+							width: BOARD_W,
+							padding: BOARD_PAD,
+							borderRadius: 10,
+							background: f3Colors.face,
+							boxShadow:
+								viewMode === 'vaults' ? `inset 0 0 0 1.5px ${f3Colors.stripe}` : `inset 0 0 0 1px ${f3Colors.edge}`,
+							transform: `translate(calc(-50% + ${FL2_DX}px), calc(-50% + ${FL2_DY + fl2ExtraY}px)) translateZ(${Z_FLOOR_3}px)`,
+							opacity: viewMode === 'screens' ? 0.35 : viewMode === 'engine' ? 0.5 : 1,
+						}}
+					>
+						<div
+							className="absolute -top-5 left-1 font-mono text-[9.5px] font-bold tracking-[0.09em] uppercase"
+							style={{ color: f3Colors.ink }}
+						>
+							Floor 3 · Data Vaults &amp; External Docks
+						</div>
+						<div className="flex flex-wrap gap-2" style={{ minHeight: 68 }}>
+							{f3Nodes.map((n) => renderNode(n, f3Colors.stripe, f3Colors.edge))}
+						</div>
+					</div>
+				</div>
+			)}
+
+			{/* Medium-width clickable 3D buffer around the zoomed live view — identical backdrop to Studio Configuration modals */}
+			{showLiveBg3D && (
+				<div
+					data-zoom-backdrop
+					onClick={closeLiveModal}
+					className="absolute inset-0 z-15 cursor-pointer bg-subtle/45 backdrop-blur-[2px]"
+					style={{
+						opacity: liveModalShown ? 1 : 0,
+						transition: reduced ? 'none' : 'opacity 260ms ease',
+					}}
+				/>
+			)}
+			{/* ONE CONTINUOUS 3D SCENE: Floor 1 holds the ACTUAL live iframe at all times! */}
+			<div style={sceneStyle}>
+				{/* FLOOR 1: SCREENS & SUMMARIES (LIVE APP IS THE HERO ROOM) */}
+				<div
+					ref={fl0Ref}
+					data-floor="screens"
+					className={cn(zoomedLive && 'rounded-[14px] border border-line bg-surface text-fg shadow-2xl')}
+					style={fl0Style}
+					onClick={
+						show3DWorld && !liveModalOpen
+							? (e) => {
+									e.stopPropagation();
+									focusFloor('screens');
+								}
+							: undefined
+					}
+				>
+					{inBoard3D && (
+						<button
+							type="button"
+							onClick={(e) => {
+								e.stopPropagation();
+								focusFloor('screens');
+							}}
+							className="pointer-events-auto absolute -top-5 left-1 cursor-pointer rounded px-1 font-mono text-[9.5px] font-bold tracking-[0.09em] uppercase hover:underline"
+							style={{
+								color: f1Colors.ink,
+								opacity: show3DWorld ? 1 : 0,
+								pointerEvents: show3DWorld ? 'auto' : 'none',
+								transition: reduced ? 'none' : 'opacity 320ms ease',
+							}}
+						>
+							Floor 1 · Screens &amp; Summaries
+						</button>
+					)}
+					{zoomedLive && (
+						<header
+							data-zoom-header
+							className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-3 py-2 text-fg"
+						>
+							<div className="flex min-w-0 items-center gap-2">
+								<span className="font-mono text-[10px] font-semibold tracking-[0.08em] text-accent uppercase">
+									Floor 1 · Live View
+								</span>
+								<span className="truncate text-sm font-semibold">{originLabel}</span>
+							</div>
+							<div className="flex items-center gap-2">
+								{recentSummary.id && (
+									<button
+										type="button"
+										onClick={() => startTransaction(recentSummary.id ?? '')}
+										className="shrink-0 text-xs font-semibold text-accent hover:underline"
+									>
+										Play latest in 3D ↘
+									</button>
+								)}
+								<Button
+									size="icon-sm"
+									variant="ghost"
+									aria-label="Close and return to 3D view"
+									onClick={closeLiveModal}
+								>
+									<IconX size={16} />
+								</Button>
+							</div>
+						</header>
+					)}
+					<div
+						className={cn(
+							inBoard3D
+								? 'grid grid-cols-[342px_minmax(0,1fr)] gap-2.5'
+								: zoomedLive
+									? 'min-h-0 flex-1 w-full'
+									: 'h-full w-full',
+						)}
+					>
+						{/* Live iframe slot — ALWAYS mounted here so flights between flat and 3D NEVER reload the app */}
+						<div
+							ref={liveSlotRef}
+							data-live-room
+							onClick={
+								show3DWorld && !liveModalOpen
+									? (e) => {
+											e.stopPropagation();
+											// Clicking Floor 1 from a lower focused floor moves to Floor 1 first; clicking when already on
+											// Floor 1 (or overview) zooms just this view into a framed modal while the 3D stack stays still.
+											if (viewMode === 'engine' || viewMode === 'vaults') focusFloor('screens');
+											else openLiveModal();
+										}
+									: undefined
+							}
+							className={cn(
+								'relative overflow-hidden bg-surface',
+								inBoard3D
+									? show3DWorld
+										? 'cursor-pointer rounded-[8px] ring-2 ring-primary shadow-md'
+										: 'rounded-none ring-0 shadow-none'
+									: 'h-full w-full',
+							)}
+							style={
+								inBoard3D
+									? {
+											width: SLOT_W,
+											height: slotH,
+											transition: reduced ? 'none' : 'border-radius 400ms ease, box-shadow 400ms ease',
+										}
+									: undefined
+							}
+						>
+							{inBoard3D && (
+								<div
+									className={cn(
+										'pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between px-2 py-1 text-[10px] font-semibold transition-colors',
+										hoveredHotspot ? 'bg-accent text-white' : 'bg-primary/95 text-on-primary',
+									)}
+									style={{
+										opacity: show3DWorld ? 1 : 0,
+										transition: reduced ? 'none' : 'opacity 300ms ease, background-color 150ms ease',
+									}}
+								>
+									<span className="truncate">
+										{hoveredHotspot ? `${hoveredHotspot.role}: “${hoveredHotspot.label}”` : originLabel}
+									</span>
+									<span className="shrink-0 opacity-95">
+										{hoveredHotspot ? 'Click to configure' : 'Click to interact'}
+									</span>
+								</div>
+							)}
+							<div
+								style={
+									inBoard3D
+										? {
+												pointerEvents: 'none',
+												width: vpSize.w,
+												height: vpSize.h,
+												transform: `scale(${iframeScale})`,
+												transformOrigin: 'top left',
+											}
+										: { width: '100%', height: '100%' }
+								}
+							>
+								{children}
+							</div>
+							{/* Interactive data-flow button/action/component hotspots inside the live view on Floor 1 */}
+							{show3DWorld &&
+								!liveModalOpen &&
+								(viewMode === 'building' || viewMode === 'screens') &&
+								(activeScreen?.hotspots ?? []).map((h) => {
+									const isHovered = hoveredHotspot?.id === h.id;
+									return (
+										<button
+											key={h.id}
+											type="button"
+											data-live-hotspot={h.blockRef}
+											aria-label={`Configure ${h.label} ${h.role.toLowerCase()}`}
+											onPointerEnter={() => setHoveredHotspot(h)}
+											onPointerLeave={() => setHoveredHotspot((cur) => (cur?.id === h.id ? undefined : cur))}
+											onClick={(e) => {
+												e.stopPropagation();
+												if (renderEditor) {
+													openConfig({
+														blockRef: h.blockRef,
+														focus: h.focus,
+														focusLabel: h.label,
+													});
+												}
+											}}
+											className={cn(
+												'group absolute z-15 cursor-pointer rounded-[5px] transition-all',
+												isHovered
+													? 'bg-accent/18 ring-2 ring-accent shadow-sm'
+													: 'ring-1 ring-accent/45 hover:bg-accent/15 hover:ring-2 hover:ring-accent',
+											)}
+											style={{
+												left: h.rect.x * scaledIframeW,
+												top: h.rect.y * scaledIframeH,
+												width: h.rect.w * scaledIframeW,
+												height: h.rect.h * scaledIframeH,
+											}}
+										>
+											{isHovered && (
+												<span className="pointer-events-none absolute -top-6 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[9px] font-semibold whitespace-nowrap text-white shadow-md">
+													<IconSettings size={10} />
+													Configure “{h.label}”
+												</span>
+											)}
+										</button>
+									);
+								})}
+						</div>
+
+						{/* All navigable screens on Floor 1 in a fixed, stable order (active screen stays highlighted in place) */}
+						{inBoard3D && (
+							<div
+								ref={scrollListRef}
+								data-scroll-list
+								className="flex flex-col gap-1.5 overflow-y-auto pr-0.5"
+								style={{
+									maxHeight: slotH,
+									opacity: show3DWorld ? 1 : 0,
+									pointerEvents: show3DWorld ? 'auto' : 'none',
+									transition: reduced ? 'none' : 'opacity 320ms ease',
+								}}
+							>
+								{f1Screens.map((n) => {
+									const isCurrent = n.id === model?.originId;
+									const readyToConfig = isCurrent && selectedId === n.id && Boolean(renderEditor);
+									const dimmed = Boolean(isolatedTrailId && hops.length > 0 && !isolatedNodeIds.has(n.id));
+									return (
+										<button
+											key={n.id}
+											type="button"
+											data-arch-node={isCurrent ? undefined : n.id}
+											aria-current={isCurrent ? 'page' : undefined}
+											onClick={(e) => {
+												e.stopPropagation();
+												if (readyToConfig) {
+													openConfig({ blockRef: n.blockRef, nodeId: n.id });
+													return;
+												}
+												setSelectedId(n.id);
+												hudOpenRef.current = true;
+												setHudOpen(true);
+												if (isolatedTrailId && hops.length > 0) {
+													setPlaying(false);
+													setCameraFollow(false);
+													const idx = hops.findIndex((h) => h.nodeId === n.id);
+													if (idx >= 0) setHopIndex(idx);
+												}
+												if (!isCurrent) onNavigateScreen?.(n.blockRef);
+												if (viewMode === 'engine' || viewMode === 'vaults') flyTo3D('screens', true);
+												else {
+													setSmooth(!reduced);
+													setCam(presetFor(viewMode === 'in-room' ? 'building' : viewMode, true));
+												}
+											}}
+											className={cn(
+												'flex shrink-0 flex-col rounded-[6px] border px-2 py-1.5 text-left transition-colors hover:border-ring',
+												isCurrent
+													? 'border-primary bg-primary/10 ring-1 ring-primary/40'
+													: activeId === n.id
+														? 'border-ring bg-surface ring-2 ring-ring/40'
+														: 'border-line bg-surface/95 hover:bg-surface',
+											)}
+											style={{
+												opacity: dimmed ? 0.22 : 1,
+												borderLeftWidth: 3,
+												borderLeftColor: isCurrent ? 'var(--ui-primary)' : f1Colors.stripe,
+											}}
+										>
+											<span className="flex items-center gap-1.5 truncate text-[10.5px] font-semibold text-fg">
+												{isCurrent && <span className="size-1.5 shrink-0 rounded-full bg-primary" />}
+												<span className="truncate">{n.label}</span>
+											</span>
+											<span className="truncate text-[9px] text-muted">{n.sub}</span>
+										</button>
+									);
+								})}
+							</div>
+						)}
+					</div>
+				</div>
+
+				{/* FLOOR 2: ENGINE ROOM */}
+				{inBoard3D && model && (
+					<div
+						ref={fl1Ref}
+						data-floor="engine"
+						style={fl1Style}
+						onClick={(e) => {
+							e.stopPropagation();
+							focusFloor('engine');
+						}}
+					>
+						<button
+							type="button"
+							onClick={(e) => {
+								e.stopPropagation();
+								focusFloor('engine');
+							}}
+							className="pointer-events-auto absolute -top-5 left-1 cursor-pointer rounded px-1 font-mono text-[9.5px] font-bold tracking-[0.09em] uppercase hover:underline"
+							style={{ color: f2Colors.ink }}
+						>
+							Floor 2 · Engine Room — rules, formulas &amp; automations
+						</button>
+						<div className="flex flex-wrap gap-2" style={{ minHeight: 72 }}>
+							{f2Nodes.map((n) => renderNode(n, f2Colors.stripe, f2Colors.edge))}
+						</div>
+					</div>
+				)}
+
+				{/* FLOOR 3: DATA VAULTS & EXTERNAL DOCKS */}
+				{inBoard3D && model && (
+					<div
+						ref={fl2Ref}
+						data-floor="vaults"
+						style={fl2Style}
+						onClick={(e) => {
+							e.stopPropagation();
+							focusFloor('vaults');
+						}}
+					>
+						<button
+							type="button"
+							onClick={(e) => {
+								e.stopPropagation();
+								focusFloor('vaults');
+							}}
+							className="pointer-events-auto absolute -top-5 left-1 cursor-pointer rounded px-1 font-mono text-[9.5px] font-bold tracking-[0.09em] uppercase hover:underline"
+							style={{ color: f3Colors.ink }}
+						>
+							Floor 3 · Data Vaults &amp; External Docks
+						</button>
+						<div className="flex flex-wrap gap-2" style={{ minHeight: 68 }}>
+							{f3Nodes.map((n) => renderNode(n, f3Colors.stripe, f3Colors.edge))}
+						</div>
+						{f3Docks.length > 0 && (
+							<div className="absolute top-3 -right-[94px] flex w-[84px] flex-col gap-1.5">
+								{f3Docks.map((d) => (
+									<button
+										key={d.id}
+										type="button"
+										data-arch-node={d.id}
+										onClick={(e) => {
+											e.stopPropagation();
+											jumpToNode(d.id, true, true);
+										}}
+										className={cn(
+											'rounded-[6px] border border-dashed border-success bg-surface px-2 py-1.5 text-center text-[9.5px] font-semibold text-success shadow-xs',
+											activeId === d.id && 'ring-2 ring-ring/40',
+										)}
+									>
+										{d.label} ⇄
+									</button>
+								))}
+							</div>
+						)}
+					</div>
+				)}
+			</div>
+
+			{/* Real-time 3D-projected SVG data flows — clickable anywhere along a line or dot to Play! */}
+			{inBoard3D && (
+				<svg
+					ref={pipesRef}
+					onPointerDown={(e) => {
+						const flow = (e.target as Element).closest?.('[data-trail-flow]');
+						const id = flow?.getAttribute('data-trail-flow');
+						if (id) {
+							e.stopPropagation();
+							trailClickRef.current = { id, x: e.clientX, y: e.clientY };
+						}
+					}}
+					onClick={(e) => {
+						const flow = (e.target as Element).closest?.('[data-trail-flow]');
+						const id = flow?.getAttribute('data-trail-flow');
+						if (id) {
+							e.stopPropagation();
+							trailClickRef.current = null;
+							startTransaction(id);
+						}
+					}}
+					className="pointer-events-none absolute inset-0 z-10 h-full w-full"
+					style={{ opacity: show3DWorld ? 1 : 0, transition: reduced ? 'none' : 'opacity 260ms ease' }}
+					role="presentation"
+				/>
+			)}
+
+			{/* Minimal Zoom controls in bottom-right of 3D canvas */}
+			{show3DWorld && !configView && !liveModalOpen && (
+				<div
+					data-ui-chrome
+					className="absolute bottom-3 z-30 flex items-center gap-1.5"
+					style={{
+						right: hudVisible ? hudW + 12 : 12,
+						transition: reduced || resizingHud ? 'none' : `right 360ms ${EASE}`,
+					}}
+				>
+					<Button
+						size="icon-sm"
+						variant="secondary"
+						aria-label="Zoom out"
+						onClick={() => {
+							setSmooth(true);
+							setCam((c) => ({ ...c, scale: Math.max(MIN_SCALE, c.scale * 0.84) }));
+						}}
+					>
+						<IconMinus size={14} />
+					</Button>
+					<Button
+						size="icon-sm"
+						variant="secondary"
+						aria-label="Zoom in"
+						onClick={() => {
+							setSmooth(true);
+							setCam((c) => ({ ...c, scale: Math.min(MAX_SCALE, c.scale * 1.18) }));
+						}}
+					>
+						<IconPlus size={14} />
+					</Button>
+					{!hudOpen && activeNode && (
+						<Button
+							size="sm"
+							variant="secondary"
+							onClick={() => {
+								hudOpenRef.current = true;
+								setHudOpen(true);
+								if (viewMode !== 'in-room') {
+									setSmooth(true);
+									setCam(presetFor(viewMode, true));
+								}
+							}}
+						>
+							Data &amp; Flow
+						</Button>
+					)}
+				</div>
+			)}
+
+			{/* Docked right-edge resizable Data & Flow HUD overlay (slides smoothly without resizing the 3D viewport!) */}
+			{model && activeNode && (
+				<div
+					data-hud
+					className="absolute top-0 right-0 bottom-0 z-35"
+					style={{
+						width: hudW,
+						transform: hudVisible ? 'translateX(0)' : `translateX(${hudW + 16}px)`,
+						opacity: hudVisible ? 1 : 0,
+						pointerEvents: hudVisible ? 'auto' : 'none',
+						transition: reduced || resizingHud ? 'none' : `transform 420ms ${EASE}, opacity 280ms ease`,
+					}}
+				>
+					<InspectHud
+						model={model}
+						node={activeNode}
+						width={hudW}
+						resizing={resizingHud}
+						transactions={writeTrails}
+						isolatedTrailId={isolatedTrailId}
+						isolatedTrail={isolatedTrailQuery.data}
+						isolatedLoading={isolatedTrailQuery.isPending}
+						hops={hops}
+						hopIndex={hopIndex}
+						playing={playing}
+						onSelectTransaction={startTransaction}
+						onExitIsolation={exitIsolation}
+						onTogglePlay={() => {
+							if (hopIndex >= hops.length - 1) {
+								setHopIndex(0);
+								hopStartedRef.current = performance.now();
+								setCameraFollow(true);
+								setPlaying(true);
+							} else {
+								setPlaying((p) => !p);
+							}
+						}}
+						onStep={(idx) => {
+							setPlaying(false);
+							setCameraFollow(true);
+							setHopIndex(idx);
+						}}
+						onResizeStart={handleHudResizeStart}
+						onResetWidth={resetHudWidth}
+						onClose={() => {
+							hudOpenRef.current = false;
+							setHudOpen(false);
+							if (viewMode !== 'in-room') {
+								setSmooth(true);
+								setCam(presetFor(viewMode, false));
+							}
+						}}
+					/>
+				</div>
+			)}
+
+			{/* Framed Studio Configuration view inside a medium 3D buffer — clicking the outer buffer or Close (×) returns to 3D */}
+			{configView && configBlock && renderEditor && (
+				<div
+					data-config-backdrop
+					onClick={(e) => {
+						if (e.target === e.currentTarget) closeConfig();
+					}}
+					className="absolute inset-0 z-45 cursor-pointer bg-subtle/45 backdrop-blur-[2px]"
+					style={{
+						padding: ZOOM_PAD,
+						opacity: configShown ? 1 : 0,
+						transition: reduced ? 'none' : 'opacity 260ms ease',
+					}}
+				>
+					<section
+						data-config-view
+						aria-label={`Configure ${configBlock.label}`}
+						className="flex h-full w-full cursor-default flex-col overflow-hidden rounded-[14px] border border-line bg-surface text-fg shadow-2xl"
+						style={{
+							transform: configShown
+								? 'perspective(1700px) scale(1) rotateX(0deg)'
+								: 'perspective(1700px) scale(0.86) rotateX(10deg)',
+							transition: reduced ? 'none' : `transform 360ms ${EASE}`,
+						}}
+					>
+						<header className="flex items-center gap-3 border-b border-line bg-surface px-4 py-2.5">
+							<div className="grid size-8 shrink-0 place-items-center rounded-control bg-subtle text-fg">
+								<BlockIcon kind={configBlock.kind} size={17} />
+							</div>
+							<div className="min-w-0 flex-1">
+								<div className="flex items-center gap-2">
+									<span className="font-mono text-[10px] font-semibold tracking-[0.08em] text-accent uppercase">
+										{configNode ? FLOOR_LABEL[configNode.floor] : KIND_WORDS[configBlock.kind].one}
+									</span>
+									{configView.focusLabel && (
+										<Chip color="indigo">
+											{configView.focus === 'submit-button'
+												? `Button: “${configView.focusLabel}”`
+												: configView.focusLabel}
+										</Chip>
+									)}
+								</div>
+								<h2 className="truncate text-sm leading-tight font-semibold">{configBlock.label}</h2>
+								{configBlock.sub && (
+									<Text size="xs" muted className="truncate">
+										{configBlock.sub}
+									</Text>
+								)}
+							</div>
+							{configBlock.shared && <Chip color="indigo">Shared building block</Chip>}
+							<Button size="icon-sm" variant="ghost" aria-label="Close and return to 3D view" onClick={closeConfig}>
+								<IconX size={16} />
+							</Button>
+						</header>
+
+						<div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(0,1fr)_260px]">
+							<div data-bay-editor className="min-h-0 overflow-auto p-5">
+								{renderEditor(configBlock, {
+									node: configNode,
+									focus: configView.focus,
+									focusLabel: configView.focusLabel,
+									onOpenBlock: (ref) => openConfig({ blockRef: ref }),
+								})}
+							</div>
+							<aside
+								aria-label="About this block"
+								className="flex min-h-0 flex-col gap-4 overflow-auto border-line p-4 text-xs max-md:border-t md:border-l md:bg-subtle/40"
+							>
+								<Text size="xs" muted>
+									{KIND_WORDS[configBlock.kind].what}
+								</Text>
+								{configBlock.shared && configBlock.usedBy?.length ? (
+									<Text size="xs" muted>
+										Also in {configBlock.usedBy.join(', ')}. A change here changes it there too.
+									</Text>
+								) : null}
+								{configBlock.warnings?.map((w) => (
+									<div
+										key={w}
+										className="flex gap-2 rounded-control border border-warning/40 bg-warning/10 px-2.5 py-2"
+									>
+										<IconAlertTriangle size={15} className="mt-0.5 shrink-0 text-warning" />
+										<span>{w}</span>
+									</div>
+								))}
+								{configBlock.summary.length > 0 && (
+									<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
+										{configBlock.summary.map((s) => (
+											<div key={s.label} className="contents">
+												<dt className="text-muted">{s.label}</dt>
+												<dd className="min-w-0 break-words font-medium">{s.value}</dd>
+											</div>
+										))}
+									</dl>
+								)}
+								{configWired.uses.length > 0 && (
+									<div>
+										<div className="mb-1 flex items-center gap-1 text-[10px] font-semibold tracking-wider text-muted uppercase">
+											<IconArrowDownRight size={12} />
+											Uses
+										</div>
+										<div className="flex flex-col gap-1">
+											{configWired.uses.map((b) => (
+												<button
+													key={b.ref}
+													type="button"
+													onClick={() => openConfig({ blockRef: b.ref })}
+													className="flex items-center gap-2 rounded-[6px] border border-line bg-surface px-2 py-1.5 text-left transition-colors hover:border-ring hover:bg-hover"
+												>
+													<BlockIcon kind={b.kind} size={14} className="shrink-0 opacity-75" />
+													<span className="min-w-0 flex-1 truncate font-semibold">{b.label}</span>
+												</button>
+											))}
+										</div>
+									</div>
+								)}
+								{configWired.usedBy.length > 0 && (
+									<div>
+										<div className="mb-1 flex items-center gap-1 text-[10px] font-semibold tracking-wider text-muted uppercase">
+											<IconArrowUpRight size={12} />
+											Used by
+										</div>
+										<div className="flex flex-col gap-1">
+											{configWired.usedBy.map((b) => (
+												<button
+													key={b.ref}
+													type="button"
+													onClick={() => openConfig({ blockRef: b.ref })}
+													className="flex items-center gap-2 rounded-[6px] border border-line bg-surface px-2 py-1.5 text-left transition-colors hover:border-ring hover:bg-hover"
+												>
+													<BlockIcon kind={b.kind} size={14} className="shrink-0 opacity-75" />
+													<span className="min-w-0 flex-1 truncate font-semibold">{b.label}</span>
+												</button>
+											))}
+										</div>
+									</div>
+								)}
+							</aside>
+						</div>
+					</section>
+				</div>
+			)}
+		</div>
+	);
+}

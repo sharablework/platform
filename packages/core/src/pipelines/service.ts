@@ -1,0 +1,539 @@
+/**
+ * Pipelines (§13.3): read tables, transform the rows in declared steps, and keep a native output table that people
+ * read but can't change. A pipeline runs when someone runs it, on its schedule, and shortly after one of its sources
+ * changes (a sync, or a change to a source table). Runs of one pipeline never overlap, and runs asked for while one
+ * waits fold into it. Each run is in the run history with what it changed.
+ *
+ * Sources are read on the `pipeline` channel: the workspace's data rules apply (§12.3), so a field excluded from
+ * pipelines arrives empty and a masked one arrives masked. The output table inherits the most sensitive
+ * classification of the columns it came from (§12.1).
+ */
+import type { Db } from '@sharablework/database';
+import {
+	canBuild,
+	cronMatches,
+	cronWords,
+	dateInZone,
+	matchesFilter,
+	newId,
+	type PipelineDef,
+	type Principal,
+	ProblemError,
+	parseCron,
+	planPipeline,
+	principalVars,
+	shapeFields,
+	type TableDef,
+} from '@sharablework/metadata';
+import type { Host } from '@sharablework/platform';
+import { audit } from '../audit.ts';
+import type { DefinitionsService, WriteOptions } from '../definitions.ts';
+import { ownsFunction } from '../functions/actions.ts';
+import type { FunctionsService } from '../functions/service.ts';
+import { reconcileOutput, sourceRecords } from '../records/pipeline-io.ts';
+import { Snapshot } from '../snapshot.ts';
+import { maskWith, outputId, type PipelineRow, runSteps } from './transform.ts';
+
+export const PIPELINES_TICK_JOB = 'pipelines.tick';
+export const PIPELINE_RUN_JOB = 'pipelines.run';
+export const PIPELINE_SOURCE_JOB = 'pipelines.source-changed';
+
+/** Seconds a run waits after a source changes, so a burst of changes makes one run. */
+const SETTLE_SECONDS = 10;
+
+export interface PipelineRunSummary {
+	id: string;
+	status: 'running' | 'completed' | 'failed';
+	trigger: string;
+	startedAt: string;
+	finishedAt: string | null;
+	counts: { read: number; made: number; created: number; updated: number; unchanged: number; deleted: number };
+	error?: string;
+}
+
+export interface PipelineSummary {
+	name: string;
+	label: string;
+	description?: string;
+	output: string;
+	sources: string[];
+	steps: string[];
+	refresh: string;
+	lastRun?: PipelineRunSummary;
+}
+
+/** Who runs pipelines: the workspace's automation, as an admin, reading on the pipeline channel. */
+function pipelinePrincipal(workspaceId: string, environment: string): Principal {
+	return {
+		workspaceId,
+		environment,
+		workspaceRole: 'admin',
+		appRoles: [],
+		actor: 'automation',
+		displayName: 'Pipeline',
+	};
+}
+
+const STEP_WORDS: Record<PipelineDef['steps'][number]['step'], string> = {
+	normalise: 'Tidy values',
+	filter: 'Keep matching rows',
+	dedupe: 'Remove duplicates',
+	combine: 'Merge matching rows from the sources',
+	aggregate: 'Group and summarise',
+	mask: 'Hide sensitive values',
+	function: 'Run code on the rows',
+};
+
+export class PipelinesService {
+	/** Runs `function` steps (set by core). */
+	functions?: FunctionsService;
+
+	constructor(
+		private readonly db: Db,
+		private readonly host: Host,
+		private readonly definitions: DefinitionsService,
+	) {
+		host.jobs.handle(PIPELINES_TICK_JOB, async () => {
+			await this.tick(new Date());
+		});
+		host.jobs.handle(PIPELINE_RUN_JOB, async (payload) => {
+			const p = payload as { workspaceId: string; environment: string; name: string; trigger: string; by: string };
+			await this.run(p.workspaceId, p.environment, p.name, { trigger: p.trigger, startedBy: p.by });
+		});
+		host.jobs.handle(PIPELINE_SOURCE_JOB, async (payload) => {
+			const p = payload as { workspaceId: string; environment: string; table: string };
+			await this.dispatchFor(p.workspaceId, p.environment, p.table);
+		});
+	}
+
+	async start(): Promise<void> {
+		await this.host.jobs.schedule(PIPELINES_TICK_JOB, '* * * * *');
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// Defining
+	// ---------------------------------------------------------------------------------------------
+
+	/**
+	 * Save a pipeline and keep its output table in step: a native table, read-only to people, whose fields are the
+	 * pipeline's columns, with types and classification carried from the sources. Then run it once.
+	 */
+	async save(
+		p: Principal,
+		name: string,
+		input: Record<string, unknown>,
+		opts: WriteOptions = {},
+	): Promise<{ pipeline: string; output: string; columns: string[] }> {
+		if (!canBuild(p)) throw new ProblemError('forbidden', 'Only builders can change data flows.');
+		const refresh = (input.refresh ?? {}) as Record<string, unknown>;
+		await this.definitions.put(
+			p,
+			'pipeline',
+			name,
+			{ ...input, steps: input.steps ?? [], refresh: { ...refresh, afterSources: refresh.afterSources ?? true } },
+			opts,
+		);
+		this.sources.delete(p.workspaceId);
+		const snap = await this.definitions.snapshot(p);
+		const def = snap.pipelines.get(name) as PipelineDef;
+		const { columns } = planPipeline(def, (n) => snap.table(n), snap.functions);
+		const existing = snap.table(def.output);
+		const fields = columns.map((c) => {
+			const prev = existing?.fields.find((f) => f.name === c.name);
+			return {
+				...(prev ? { id: prev.id } : {}),
+				name: c.name,
+				label: prev?.label ?? c.label,
+				type: c.type,
+				required: false,
+				createable: false,
+				updateable: false,
+				classification: c.classification,
+				...(c.from?.options ? { options: c.from.options } : {}),
+				...(c.from?.reference ? { reference: c.from.reference } : {}),
+				...(c.from?.constraints ? { constraints: c.from.constraints } : {}),
+			};
+		});
+		await this.definitions.put(
+			p,
+			'table',
+			def.output,
+			{
+				label: existing?.label ?? def.label,
+				pluralLabel: existing?.pluralLabel ?? def.label,
+				description: `Kept by the data flow "${def.label}": its rows come from ${def.sources.map((s) => snap.table(s.table)?.pluralLabel ?? s.table).join(' and ')}.`,
+				storage: 'native',
+				pipeline: def.name,
+				capabilities: { create: false, update: false, delete: false, query: true, aggregate: true },
+				fields,
+			},
+			{ ...opts, summary: `${existing ? 'Updated' : 'Made'} ${def.label}'s output table` },
+		);
+		await this.dispatch(p.workspaceId, p.environment, name, 'manual', p.displayName ?? 'Someone');
+		return { pipeline: name, output: def.output, columns: columns.map((c) => c.name) };
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// For people
+	// ---------------------------------------------------------------------------------------------
+
+	async list(p: Principal): Promise<PipelineSummary[]> {
+		const snap = await this.definitions.snapshot(p);
+		const last = await this.lastRuns(p);
+		return [...snap.pipelines.values()].map((d) => this.summary(d, snap, last.get(d.id)));
+	}
+
+	async status(p: Principal, name: string, limit = 10): Promise<PipelineSummary & { runs: PipelineRunSummary[] }> {
+		const snap = await this.definitions.snapshot(p);
+		const def = snap.pipelines.get(name);
+		if (!def) throw new ProblemError('notFound', `There is no data flow '${name}'.`);
+		const runs = await this.db
+			.asMember(p)
+			.run((tx) =>
+				tx
+					.selectFrom('runs')
+					.selectAll()
+					.where('kind', '=', 'pipeline')
+					.where('target', '=', def.id)
+					.orderBy('started_at', 'desc')
+					.limit(limit)
+					.execute(),
+			);
+		const out = runs.map(runSummary);
+		return { ...this.summary(def, snap, out[0]), runs: out };
+	}
+
+	/** Run now (builders). Returns once the run is queued. */
+	async runNow(p: Principal, name: string): Promise<{ queued: boolean }> {
+		if (!canBuild(p)) throw new ProblemError('forbidden', 'Only builders can run data flows.');
+		const snap = await this.definitions.snapshot(p);
+		if (!snap.pipelines.has(name)) throw new ProblemError('notFound', `There is no data flow '${name}'.`);
+		await this.dispatch(p.workspaceId, p.environment, name, 'manual', p.displayName ?? 'Someone');
+		return { queued: true };
+	}
+
+	private summary(d: PipelineDef, snap: Snapshot, lastRun?: PipelineRunSummary): PipelineSummary {
+		const refresh = [
+			(d.refresh?.afterSources ?? true) ? 'shortly after its sources change' : '',
+			d.refresh?.schedule ? cronWords(d.refresh.schedule.cron).toLowerCase() : '',
+			'when someone runs it',
+		].filter(Boolean);
+		return {
+			name: d.name,
+			label: d.label,
+			...(d.description ? { description: d.description } : {}),
+			output: d.output,
+			sources: d.sources.map((s) => snap.table(s.table)?.pluralLabel ?? s.table),
+			steps: (d.steps ?? []).map((s) => STEP_WORDS[s.step]),
+			refresh: `Runs ${refresh.join(', ')}`.replace(/, ([^,]*)$/, ' and $1'),
+			...(lastRun ? { lastRun } : {}),
+		};
+	}
+
+	private async lastRuns(p: Principal): Promise<Map<string, PipelineRunSummary>> {
+		const rows = await this.db
+			.asMember(p)
+			.run((tx) =>
+				tx
+					.selectFrom('runs')
+					.selectAll()
+					.where('kind', '=', 'pipeline')
+					.orderBy('started_at', 'desc')
+					.limit(500)
+					.execute(),
+			);
+		const out = new Map<string, PipelineRunSummary>();
+		for (const r of rows) if (!out.has(r.target)) out.set(r.target, runSummary(r));
+		return out;
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// Triggers
+	// ---------------------------------------------------------------------------------------------
+
+	private dispatch(workspaceId: string, environment: string, name: string, trigger: string, by: string, delay = 0) {
+		return this.host.jobs.dispatch(
+			PIPELINE_RUN_JOB,
+			{ workspaceId, environment, name, trigger, by },
+			{
+				singletonKey: `pipeline:${workspaceId}:${environment}:${name}`,
+				...(delay ? { startAfterSeconds: delay } : {}),
+			},
+		);
+	}
+
+	/** Per workspace: the tables pipelines read, kept for a short while so writes don't each look them up. */
+	private sources = new Map<string, { at: number; tables: Set<string> }>();
+
+	private async sourceTables(workspaceId: string): Promise<Set<string>> {
+		const hit = this.sources.get(workspaceId);
+		if (hit && Date.now() - hit.at < 30_000) return hit.tables;
+		const rows = await this.db
+			.systemRead('pipeline-sources')
+			.run((tx) =>
+				tx
+					.selectFrom('definitions')
+					.select('body')
+					.where('workspace_id', '=', workspaceId)
+					.where('kind', '=', 'pipeline')
+					.where('archived_at', 'is', null)
+					.execute(),
+			);
+		const tables = new Set(rows.flatMap((r) => (r.body as unknown as PipelineDef).sources.map((s) => s.table)));
+		this.sources.set(workspaceId, { at: Date.now(), tables });
+		return tables;
+	}
+
+	/** A source table changed (a write, a sync, another pipeline's run): its pipelines run shortly. */
+	async sourceChanged(workspaceId: string, environment: string, table: string): Promise<void> {
+		if (!(await this.sourceTables(workspaceId)).has(table)) return;
+		await this.host.jobs.dispatch(
+			PIPELINE_SOURCE_JOB,
+			{ workspaceId, environment, table },
+			{ singletonKey: `pipeline-source:${workspaceId}:${environment}:${table}`, startAfterSeconds: SETTLE_SECONDS },
+		);
+	}
+
+	private async dispatchFor(workspaceId: string, environment: string, table: string): Promise<void> {
+		const snap = await this.definitions.snapshot(pipelinePrincipal(workspaceId, environment));
+		for (const d of snap.pipelines.values())
+			if ((d.refresh?.afterSources ?? true) && d.sources.some((s) => s.table === table))
+				await this.dispatch(workspaceId, environment, d.name, 'upstream', 'A source changed');
+	}
+
+	/** Every minute: pipelines whose schedule is due run in production. */
+	async tick(now: Date): Promise<number> {
+		const rows = await this.db
+			.systemRead('pipelines-tick')
+			.run((tx) =>
+				tx
+					.selectFrom('definitions')
+					.innerJoin('workspaces', 'workspaces.id', 'definitions.workspace_id')
+					.select(['definitions.workspace_id as ws', 'definitions.body as body', 'workspaces.time_zone as tz'])
+					.where('definitions.kind', '=', 'pipeline')
+					.where('definitions.archived_at', 'is', null)
+					.execute(),
+			);
+		let n = 0;
+		for (const r of rows) {
+			const d = r.body as unknown as PipelineDef;
+			const cron = d.refresh?.schedule?.cron;
+			if (!cron) continue;
+			try {
+				if (!cronMatches(parseCron(cron), now, r.tz)) continue;
+			} catch {
+				continue;
+			}
+			await this.dispatch(r.ws, 'production', d.name, 'scheduled', 'Schedule');
+			n++;
+		}
+		return n;
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// Running
+	// ---------------------------------------------------------------------------------------------
+
+	/**
+	 * The steps, in order: declarative ones in memory, `function` steps through the code (batches of 500, as the
+	 * app). A code step that keeps every row of a batch keeps their keys, so the output records stay the same.
+	 */
+	private async transform(
+		snap: Snapshot,
+		def: PipelineDef,
+		start: PipelineRow[],
+		ctx: { now: Date; today: string },
+		p: Principal & { timeZone: string },
+	): Promise<PipelineRow[]> {
+		let rows = start;
+		let pending: PipelineDef['steps'] = [];
+		const flush = () => {
+			if (pending.length) rows = runSteps({ ...def, steps: pending }, rows, ctx);
+			pending = [];
+		};
+		for (const [i, step] of (def.steps ?? []).entries()) {
+			if (step.step !== 'function') {
+				pending.push(step);
+				continue;
+			}
+			flush();
+			const fn = snap.functions.get(step.function);
+			const app = fn ? [...snap.apps.values()].find((a) => ownsFunction(snap, a, fn.name)) : undefined;
+			if (!fn || !app || !this.functions)
+				throw new Error(`The step '${step.function}' can't run: its code isn't in an app.`);
+			const out: PipelineRow[] = [];
+			for (let b = 0; b < rows.length; b += 500) {
+				const batch = rows.slice(b, b + 500);
+				const kept = await this.functions.runStep(
+					p,
+					app,
+					fn,
+					batch.map((r) => r.values),
+				);
+				const same = kept.length === batch.length;
+				for (const [j, values] of kept.entries())
+					out.push({
+						key: same ? batch[j].key : `f${i}:${JSON.stringify(values)}`,
+						source: same ? batch[j].source : 'function',
+						values,
+					});
+			}
+			rows = out;
+		}
+		flush();
+		return rows;
+	}
+
+	/** One run: read the sources, run the steps, and make the output table hold what came out. */
+	async run(
+		workspaceId: string,
+		environment: string,
+		name: string,
+		opts: { trigger: string; startedBy: string },
+	): Promise<PipelineRunSummary | null> {
+		const p = pipelinePrincipal(workspaceId, environment);
+		const runId = newId('run');
+		const startedAt = new Date();
+		const setup = await this.db.writeAs(p).run(async (tx) => {
+			const snap = await (await Snapshot.load(tx)).withPolicies(tx, workspaceId);
+			const def = snap.pipelines.get(name);
+			const output = def ? snap.table(def.output) : undefined;
+			if (!def || output?.pipeline !== name) return null;
+			const ws = await tx.selectFrom('workspaces').select('time_zone').where('id', '=', workspaceId).executeTakeFirst();
+			await tx
+				.insertInto('runs')
+				.values({
+					workspace_id: workspaceId,
+					environment,
+					id: runId,
+					kind: 'pipeline',
+					target: def.id,
+					trigger: opts.trigger,
+					status: 'running',
+					cursor_start: null,
+					cursor_end: null,
+					started_at: startedAt,
+					counts: '{}' as never,
+					failures: '[]' as never,
+					error: null,
+					started_by: opts.startedBy,
+				})
+				.execute();
+			return { snap, def, output, timeZone: ws?.time_zone ?? 'UTC' };
+		});
+		if (!setup) return null;
+		const { snap, def, output, timeZone } = setup;
+		let counts: PipelineRunSummary['counts'] = { read: 0, made: 0, created: 0, updated: 0, unchanged: 0, deleted: 0 };
+		let error: string | undefined;
+		try {
+			const now = new Date();
+			const ctx = { now, today: dateInZone(now, timeZone) };
+			// Read the sources; then the steps (code steps run outside any transaction); then write the output.
+			const start = await this.db.writeAs(p).run(async (tx) => {
+				const start: PipelineRow[] = [];
+				for (const src of def.sources) {
+					const table = snap.table(src.table) as TableDef;
+					// The workspace's data rules for pipelines: excluded fields arrive empty, masked ones masked.
+					const shaping = shapeFields(snap.policies, table.fields, {
+						channel: 'pipeline',
+						principal: principalVars(p),
+						operation: 'read',
+					});
+					for (const r of await sourceRecords(tx, { workspaceId, environment, table })) {
+						const byName: Record<string, unknown> = {};
+						for (const f of table.fields) {
+							let v: unknown = r.values[f.id] ?? null;
+							if (shaping.excluded.includes(f.name)) v = null;
+							else if (shaping.masks[f.name]) v = maskWith(v, shaping.masks[f.name]);
+							byName[f.name] = v;
+						}
+						if (src.filter && !matchesFilter(byName, src.filter, ctx)) continue;
+						const values: Record<string, unknown> = {};
+						for (const c of src.columns) values[c.to] = byName[c.from] ?? null;
+						start.push({ key: `${table.name}:${r.id}`, source: table.name, values });
+					}
+				}
+				return start;
+			});
+			const rows = await this.transform(snap, def, start, ctx, { ...p, timeZone });
+			counts = await this.db.writeAs(p).run(async (tx) => {
+				const ids = new Map(output.fields.map((f) => [f.name, f.id]));
+				const made = rows.map((r) => {
+					const values: Record<string, unknown> = {};
+					for (const [k, v] of Object.entries(r.values)) {
+						const id = ids.get(k);
+						if (id && v !== null && v !== undefined) values[id] = v;
+					}
+					return { id: outputId(def.id, r.key), values };
+				});
+				// Two rows for one output record (no step made them unique): the last one wins.
+				const unique = [...new Map(made.map((m) => [m.id, m])).values()];
+				const c = await reconcileOutput(tx, {
+					workspaceId,
+					environment,
+					table: output,
+					rows: unique,
+					who: `pipeline:${name}`,
+				});
+				await audit(tx, p, {
+					action: 'pipeline.run',
+					targetKind: 'pipeline',
+					targetId: def.id,
+					channel: 'pipeline',
+					detail: { trigger: opts.trigger, ...c },
+				});
+				return { read: start.length, made: unique.length, ...c };
+			});
+		} catch (e) {
+			error = (e as Error).message;
+		}
+		const finishedAt = new Date();
+		await this.db.writeAs(p).run((tx) =>
+			tx
+				.updateTable('runs')
+				.set({
+					status: error ? 'failed' : 'completed',
+					finished_at: finishedAt,
+					counts: JSON.stringify(counts) as never,
+					...(error
+						? { error: JSON.stringify({ code: 'PIPELINE_FAILED', message: error, retryable: true }) as never }
+						: {}),
+				})
+				.where('id', '=', runId)
+				.execute(),
+		);
+		// What it changed may feed other pipelines.
+		if (!error && counts.created + counts.updated + counts.deleted > 0)
+			await this.sourceChanged(workspaceId, environment, def.output);
+		return {
+			id: runId,
+			status: error ? 'failed' : 'completed',
+			trigger: opts.trigger,
+			startedAt: startedAt.toISOString(),
+			finishedAt: finishedAt.toISOString(),
+			counts,
+			...(error ? { error } : {}),
+		};
+	}
+}
+
+function runSummary(r: {
+	id: string;
+	status: string;
+	trigger: string;
+	started_at: Date | string;
+	finished_at: Date | string | null;
+	counts: unknown;
+	error: unknown;
+}): PipelineRunSummary {
+	const e = r.error as { message?: string } | null;
+	return {
+		id: r.id,
+		status: r.status as PipelineRunSummary['status'],
+		trigger: r.trigger,
+		startedAt: new Date(r.started_at).toISOString(),
+		finishedAt: r.finished_at ? new Date(r.finished_at).toISOString() : null,
+		counts: { read: 0, made: 0, created: 0, updated: 0, unchanged: 0, deleted: 0, ...(r.counts as object) },
+		...(e?.message ? { error: e.message } : {}),
+	};
+}

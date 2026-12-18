@@ -1,0 +1,529 @@
+/**
+ * The 3-floor architectural projection of a Sharable app's machine:
+ *
+ * - Floor 1 (Screens & Summaries): pages, lists, forms, record pages and summaries. (Data API and AI assistants are
+ *   surfaced as transaction channel badges rather than sideways wires across the building.)
+ * - Floor 2 (Engine Room): validation rules as physical gates, formulas as calculators, workspace data rules as
+ *   privacy shields, and automations/buttons right beside the data they govern.
+ * - Floor 3 (Data Vaults & External Docks): native tables in Sharable storage and connected tables wired to
+ *   external system docks (Salesforce, Snowflake, Google Sheets, Airtable).
+ *
+ * Pure functions over the existing `Machine`, `MachineActivity`, `TrailSummary[]` and `TrailDetail` API payloads.
+ */
+import type {
+	Machine,
+	MachineActivity,
+	MachineBlock,
+	TrailDetail,
+	TrailStepView,
+	TrailSummary,
+} from '@sharablework/metadata';
+
+export type ArchFloorId = 'screens' | 'engine' | 'vaults';
+
+export type ArchNodeKind =
+	| 'page'
+	| 'list'
+	| 'detail'
+	| 'formView'
+	| 'query'
+	| 'rule'
+	| 'formula'
+	| 'dataType'
+	| 'dataRule'
+	| 'automation'
+	| 'action'
+	| 'endpoint'
+	| 'component'
+	| 'table'
+	| 'dataFlow'
+	| 'storage'
+	| 'connection';
+
+export interface ArchNode {
+	/** Unique node id in the 3-floor world (e.g. `rule:deal:0`, `view:deal_list`, `table:deal`). */
+	id: string;
+	/** Underlying `MachineBlock.ref` (for trail filtering, activity lookups and Configure editors). */
+	blockRef: string;
+	floor: ArchFloorId;
+	/** External connection dock on the right edge of Floor 3. */
+	side?: 'dock';
+	kind: ArchNodeKind;
+	label: string;
+	sub: string;
+	/** Expression or technical detail (shown in Inspector). */
+	detail?: string;
+	passed: number;
+	stopped: number;
+	/** Stored row count for table vaults on Floor 3. */
+	recordCount?: number;
+	stuckReason?: string;
+	shared?: boolean;
+	usedBy?: string[];
+	warnings?: string[];
+	summary: { label: string; value: string }[];
+}
+
+export interface ArchFloor {
+	id: ArchFloorId;
+	number: 1 | 2 | 3;
+	name: string;
+	caption: string;
+	nodes: ArchNode[];
+	sides: ArchNode[];
+	stuck: number;
+}
+
+export interface ArchPipe {
+	from: string;
+	to: string;
+	stuck: boolean;
+	active: boolean;
+}
+
+export interface ArchModel {
+	app: { slug: string; name: string };
+	originId?: string;
+	floors: ArchFloor[];
+	nodesById: Record<string, ArchNode>;
+	pipes: ArchPipe[];
+}
+
+/** One playable hop of a single transaction moving through the 3-floor building. */
+export interface TransactionHop {
+	stepIndex: number;
+	nodeId: string;
+	floor: ArchFloorId;
+	fromNodeId?: string;
+	step: TrailStepView;
+}
+
+const FLOOR_META: Record<ArchFloorId, { number: 1 | 2 | 3; name: string; caption: string }> = {
+	screens: { number: 1, name: 'Screens & Summaries', caption: 'what people see' },
+	engine: { number: 2, name: 'Engine Room', caption: 'rules, formulas & automations' },
+	vaults: { number: 3, name: 'Data Vaults & Docks', caption: 'where records live' },
+};
+
+/** Only changes (writes & actions) appear in the transaction player for now; reads (`list`, `get`) are left out. */
+export function isWriteTrail(t: Pick<TrailSummary, 'operation'>): boolean {
+	return t.operation !== 'list' && t.operation !== 'get';
+}
+
+function allBlocks(machine: Machine): MachineBlock[] {
+	return machine.layers.flatMap((l) => l.blocks);
+}
+
+/** Find the most recent stopped write trail matching a block. */
+function findStuckTrails(trails: TrailSummary[] | undefined, blockRef: string): TrailSummary[] {
+	if (!trails?.length) return [];
+	return trails.filter(
+		(t) =>
+			isWriteTrail(t) &&
+			t.outcome !== 'ok' &&
+			(t.stoppedAt === blockRef || (blockRef.startsWith('recordType:') && t.recordType === blockRef.slice(11))),
+	);
+}
+
+const SCREEN_SORT: Record<ArchNodeKind, number> = {
+	page: 0,
+	list: 1,
+	formView: 2,
+	query: 3,
+	detail: 4,
+	rule: 9,
+	formula: 9,
+	dataType: 9,
+	dataRule: 9,
+	automation: 9,
+	action: 9,
+	endpoint: 9,
+	component: 9,
+	table: 9,
+	dataFlow: 9,
+	storage: 9,
+	connection: 9,
+};
+
+export function buildArchitecture(
+	machine: Machine,
+	activity?: MachineActivity,
+	trails?: TrailSummary[],
+	activeScreenRef?: string,
+): ArchModel {
+	const blocks = allBlocks(machine);
+	const blockByRef = new Map(blocks.map((b) => [b.ref, b]));
+	/** For each `recordType:*`, find the label of its underlying `table:*` when named differently (e.g. Accounts → Companies). */
+	const tableNameOf = (rtRef: string): string | undefined => {
+		const w = machine.wires.find((x) => x.from === rtRef && x.to.startsWith('table:'));
+		return w ? blockByRef.get(w.to)?.label : undefined;
+	};
+	const nodesById: Record<string, ArchNode> = {};
+	const floorNodes: Record<ArchFloorId, ArchNode[]> = { screens: [], engine: [], vaults: [] };
+	const floorSides: Record<ArchFloorId, ArchNode[]> = { screens: [], engine: [], vaults: [] };
+	/** Maps each original `MachineBlock.ref` to the node id(s) representing it in the 3-floor model. */
+	const refTargets = new Map<string, string[]>();
+
+	const pushNode = (node: ArchNode) => {
+		if (nodesById[node.id]) return;
+		nodesById[node.id] = node;
+		if (node.side) floorSides[node.floor].push(node);
+		else floorNodes[node.floor].push(node);
+	};
+
+	const stats = (ref: string) => activity?.blocks[ref] ?? { passed: 0, stopped: 0 };
+
+	// 1. Floor 1: Screens & Summaries (Data API & AI assistants omitted to keep vertical transaction flow clean)
+	for (const b of blocks) {
+		if (b.layer !== 'views') continue;
+		const st = stats(b.ref);
+		const kind: ArchNodeKind =
+			b.kind === 'page' || b.kind === 'list' || b.kind === 'detail' || b.kind === 'formView' || b.kind === 'query'
+				? b.kind
+				: 'page';
+		pushNode({
+			id: b.ref,
+			blockRef: b.ref,
+			floor: 'screens',
+			kind,
+			label: b.label,
+			sub: b.sub,
+			passed: st.passed,
+			stopped: st.stopped,
+			shared: b.shared,
+			usedBy: b.usedBy,
+			warnings: b.warnings,
+			summary: b.summary,
+		});
+		refTargets.set(b.ref, [b.ref]);
+	}
+	floorNodes.screens.sort((a, b) => SCREEN_SORT[a.kind] - SCREEN_SORT[b.kind] || a.label.localeCompare(b.label));
+
+	// 2. Floor 2: Engine Room — Validation Rule Gates, Formula Calculators, Data Types, Data Rules, Logic
+	for (const b of blocks) {
+		if (b.layer === 'types' && b.kind === 'dataType') {
+			const st = stats(b.ref);
+			const stoppedTrails = findStuckTrails(trails, b.ref);
+			const parts = b.parts ?? [];
+			const rules = parts.filter((p) => p.kind === 'rule');
+			const formulas = parts.filter((p) => p.kind === 'formula');
+
+			if (rules.length > 0 || formulas.length > 0) {
+				const ids: string[] = [];
+				let assignedStops = 0;
+				for (const r of rules) {
+					const matched = stoppedTrails.filter((t) =>
+						t.summary.toLowerCase().includes(r.label.toLowerCase().slice(0, 18)),
+					);
+					const count = matched.length;
+					assignedStops += count;
+					pushNode({
+						id: r.id,
+						blockRef: b.ref,
+						floor: 'engine',
+						kind: 'rule',
+						label: r.label,
+						sub: `${b.label} gate`,
+						detail: r.detail,
+						passed: st.passed,
+						stopped: count,
+						stuckReason: matched[0]?.summary,
+						shared: b.shared,
+						usedBy: b.usedBy,
+						warnings: b.warnings,
+						summary: [
+							{ label: 'Data type', value: b.label },
+							...(r.fields?.length ? [{ label: 'Fields', value: r.fields.join(', ') }] : []),
+							...b.summary.filter((s) => s.label !== 'Rule' && s.label !== 'Worked out'),
+						],
+					});
+					ids.push(r.id);
+				}
+				const unmatchedStops = Math.max(0, Math.max(st.stopped, stoppedTrails.length) - assignedStops);
+				if (unmatchedStops > 0 && rules[0]) {
+					const first = nodesById[rules[0].id];
+					if (first) {
+						first.stopped += unmatchedStops;
+						first.stuckReason ??= stoppedTrails[0]?.summary;
+					}
+				}
+				for (const f of formulas) {
+					pushNode({
+						id: f.id,
+						blockRef: b.ref,
+						floor: 'engine',
+						kind: 'formula',
+						label: f.label,
+						sub: `${b.label} formula`,
+						detail: f.detail,
+						passed: st.passed,
+						stopped: 0,
+						shared: b.shared,
+						usedBy: b.usedBy,
+						summary: [
+							{ label: 'Data type', value: b.label },
+							...(f.detail ? [{ label: 'Formula', value: f.detail }] : []),
+						],
+					});
+					ids.push(f.id);
+				}
+				if (rules.length === 0) {
+					const tbl = tableNameOf(b.ref);
+					const sub = tbl && tbl !== b.label ? `on ${tbl} table · ${b.sub}` : b.sub;
+					pushNode({
+						id: b.ref,
+						blockRef: b.ref,
+						floor: 'engine',
+						kind: 'dataType',
+						label: b.label,
+						sub,
+						passed: st.passed,
+						stopped: Math.max(st.stopped, stoppedTrails.length),
+						stuckReason: stoppedTrails[0]?.summary,
+						shared: b.shared,
+						usedBy: b.usedBy,
+						warnings: b.warnings,
+						summary: [...(tbl && tbl !== b.label ? [{ label: 'Table', value: tbl }] : []), ...b.summary],
+					});
+					ids.unshift(b.ref);
+				}
+				refTargets.set(b.ref, ids);
+			} else {
+				const tbl = tableNameOf(b.ref);
+				const sub = tbl && tbl !== b.label ? `on ${tbl} table · ${b.sub}` : b.sub;
+				pushNode({
+					id: b.ref,
+					blockRef: b.ref,
+					floor: 'engine',
+					kind: 'dataType',
+					label: b.label,
+					sub,
+					passed: st.passed,
+					stopped: Math.max(st.stopped, stoppedTrails.length),
+					stuckReason: stoppedTrails[0]?.summary,
+					shared: b.shared,
+					usedBy: b.usedBy,
+					warnings: b.warnings,
+					summary: [...(tbl && tbl !== b.label ? [{ label: 'Table', value: tbl }] : []), ...b.summary],
+				});
+				refTargets.set(b.ref, [b.ref]);
+			}
+		} else if (b.layer === 'types' && b.kind === 'dataRule') {
+			const st = stats(b.ref);
+			pushNode({
+				id: b.ref,
+				blockRef: b.ref,
+				floor: 'engine',
+				kind: 'dataRule',
+				label: b.label,
+				sub: b.sub,
+				passed: st.passed,
+				stopped: st.stopped,
+				shared: true,
+				warnings: b.warnings,
+				summary: b.summary,
+			});
+			refTargets.set(b.ref, [b.ref]);
+		} else if (b.layer === 'logic') {
+			const st = stats(b.ref);
+			const kind: ArchNodeKind =
+				b.kind === 'action' || b.kind === 'endpoint' || b.kind === 'component' ? b.kind : 'automation';
+			pushNode({
+				id: b.ref,
+				blockRef: b.ref,
+				floor: 'engine',
+				kind,
+				label: b.label,
+				sub: b.sub,
+				passed: st.passed,
+				stopped: st.stopped,
+				shared: b.shared,
+				usedBy: b.usedBy,
+				warnings: b.warnings,
+				summary: b.summary,
+			});
+			refTargets.set(b.ref, [b.ref]);
+		}
+	}
+
+	// 3. Floor 3: Data Vaults & External Docks
+	for (const b of blocks) {
+		if (b.layer === 'tables') {
+			const st = stats(b.ref);
+			pushNode({
+				id: b.ref,
+				blockRef: b.ref,
+				floor: 'vaults',
+				kind: b.kind === 'dataFlow' ? 'dataFlow' : 'table',
+				label: b.label,
+				sub: b.sub,
+				passed: st.passed,
+				stopped: st.stopped,
+				recordCount: b.recordCount,
+				shared: b.shared,
+				usedBy: b.usedBy,
+				warnings: b.warnings,
+				summary: b.summary,
+			});
+			refTargets.set(b.ref, [b.ref]);
+		} else if (b.layer === 'storage' && b.kind === 'connection') {
+			const st = stats(b.ref);
+			pushNode({
+				id: b.ref,
+				blockRef: b.ref,
+				floor: 'vaults',
+				side: 'dock',
+				kind: 'connection',
+				label: b.label,
+				sub: b.sub,
+				passed: st.passed,
+				stopped: st.stopped,
+				warnings: b.warnings,
+				summary: b.summary,
+			});
+			refTargets.set(b.ref, [b.ref]);
+		}
+	}
+
+	// 4. Pipes: project machine wires cleanly downwards across the 3 floors (skipping surfaces & storage:native)
+	const seenPipes = new Set<string>();
+	const pipes: ArchPipe[] = [];
+	const addPipe = (from: string, to: string) => {
+		if (from === to || !nodesById[from] || !nodesById[to]) return;
+		const key = `${from}>${to}`;
+		if (seenPipes.has(key)) return;
+		seenPipes.add(key);
+		const a = nodesById[from];
+		const b = nodesById[to];
+		const stuck = a.stopped > 0 || b.stopped > 0;
+		const active = a.passed + b.passed > 0;
+		pipes.push({ from, to, stuck, active });
+	};
+
+	for (const w of machine.wires) {
+		if (w.from.startsWith('surface:') || w.to === 'storage:native') continue;
+		const froms = refTargets.get(w.from) ?? [];
+		const tos = refTargets.get(w.to) ?? [];
+		for (const f of froms) for (const t of tos) addPipe(f, t);
+	}
+
+	// Pick the Floor 1 origin room: active screen if known, else first page, else first list.
+	const originId =
+		(activeScreenRef && nodesById[activeScreenRef]?.floor === 'screens' ? activeScreenRef : undefined) ??
+		floorNodes.screens.find((n) => n.kind === 'page')?.id ??
+		floorNodes.screens[0]?.id;
+
+	const floors: ArchFloor[] = (['screens', 'engine', 'vaults'] as const).map((id) => {
+		const nodes = floorNodes[id];
+		const sides = floorSides[id];
+		const stuck = [...nodes, ...sides].reduce((sum, n) => sum + n.stopped, 0);
+		return { id, ...FLOOR_META[id], nodes, sides, stuck };
+	});
+
+	return { app: machine.app, originId, floors, nodesById, pipes };
+}
+
+/** Direct upstream and downstream neighbours of a node in the 3-floor model, for pipe-walking. */
+export function neighboursOfArch(model: ArchModel, nodeId: string): { upstream: ArchNode[]; downstream: ArchNode[] } {
+	const upIds = new Set<string>();
+	const downIds = new Set<string>();
+	for (const p of model.pipes) {
+		if (p.to === nodeId) upIds.add(p.from);
+		if (p.from === nodeId) downIds.add(p.to);
+	}
+	return {
+		upstream: [...upIds].map((id) => model.nodesById[id]).filter(Boolean),
+		downstream: [...downIds].map((id) => model.nodesById[id]).filter(Boolean),
+	};
+}
+
+/** Map a `MachineBlock.ref` (like `recordType:deal` or `view:deal_list`) to the best initial node in the 3-floor model. */
+export function resolveArchNode(model: ArchModel, ref: string | undefined): string | undefined {
+	if (!ref) return model.originId;
+	if (model.nodesById[ref]) return ref;
+	const matching = Object.values(model.nodesById).filter((n) => n.blockRef === ref);
+	return (
+		matching.find((n) => n.kind === 'rule' && n.stopped > 0)?.id ??
+		matching.find((n) => n.kind === 'rule')?.id ??
+		matching[0]?.id ??
+		model.originId
+	);
+}
+
+/** Map one `TrailStepView` to its exact node in the 3-floor building. */
+function stepNodeId(model: ArchModel, step: TrailStepView, prevNodeId?: string): string | undefined {
+	const rt = step.block.startsWith('recordType:') ? step.block.slice(11) : undefined;
+	if (step.kind === 'rule' && rt) {
+		const m = /^validations\[(\d+)\]$/.exec(String(step.detail?.rule ?? ''));
+		if (m && model.nodesById[`rule:${rt}:${m[1]}`]) return `rule:${rt}:${m[1]}`;
+	}
+	if (step.kind === 'formula' && rt) {
+		const f = typeof step.detail?.field === 'string' ? step.detail.field : undefined;
+		if (f && model.nodesById[`formula:${rt}:${f}`]) return `formula:${rt}:${f}`;
+	}
+	if (step.block === 'storage:native') {
+		// Merge storage write step onto the table vault it just wrote to.
+		if (prevNodeId && model.nodesById[prevNodeId]?.floor === 'vaults') return prevNodeId;
+		return model.floors[2].nodes[0]?.id;
+	}
+	if (step.block.startsWith('surface:')) return model.originId;
+	return resolveArchNode(model, step.block);
+}
+
+/**
+ * Turn one `TrailDetail` into an ordered list of playable hops across Floors 1 → 2 → 3 so the user can step or
+ * auto-play through the exact journey of a single transaction.
+ */
+export function transactionPath(model: ArchModel, trail: TrailDetail): TransactionHop[] {
+	const hops: TransactionHop[] = [];
+	const hasViewStep = trail.steps.some((s) => s.kind === 'view' && model.nodesById[s.block]);
+
+	for (let i = 0; i < trail.steps.length; i++) {
+		const step = trail.steps[i];
+		// When a real view step exists right after `surface:web`, let the story start cleanly on that screen.
+		if (step.kind === 'surface' && hasViewStep) continue;
+		const prev = hops.at(-1)?.nodeId;
+		const nodeId = stepNodeId(model, step, prev);
+		if (!nodeId) continue;
+		const node = model.nodesById[nodeId];
+		if (!node) continue;
+		hops.push({
+			stepIndex: i,
+			nodeId,
+			floor: node.floor,
+			...(prev && prev !== nodeId ? { fromNodeId: prev } : {}),
+			step,
+		});
+	}
+
+	// If a write went straight from Floor 1 (Screen) to Floor 3 (Vault) with no custom rules/formulas logged on
+	// Floor 2, route it cleanly through the data type's Engine Room node so the 3-floor flow stays continuous.
+	if (trail.recordType && hops.length >= 2 && !hops.some((h) => h.floor === 'engine')) {
+		const engineId = resolveArchNode(model, `recordType:${trail.recordType}`);
+		const engineNode = engineId ? model.nodesById[engineId] : undefined;
+		const vaultIdx = hops.findIndex((h) => h.floor === 'vaults');
+		if (engineNode && engineNode.floor === 'engine' && vaultIdx > 0) {
+			const before = hops[vaultIdx - 1];
+			const vault = hops[vaultIdx];
+			hops.splice(vaultIdx, 0, {
+				stepIndex: -1,
+				nodeId: engineNode.id,
+				floor: 'engine',
+				fromNodeId: before.nodeId,
+				step: {
+					seq: -1,
+					at: vault.step.at,
+					ms: 0,
+					block: engineNode.blockRef,
+					layer: 'types',
+					kind: 'access',
+					outcome: 'ok',
+					title: `Passed ${engineNode.label} checks`,
+					detail: { message: 'Schema, required fields and permissions verified.' },
+				},
+			});
+			hops[vaultIdx + 1] = { ...vault, fromNodeId: engineNode.id };
+		}
+	}
+
+	return hops;
+}

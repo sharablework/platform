@@ -1,0 +1,35 @@
+{
+	"name": "@sharablework/connector-salesforce",
+	"version": "0.1.0",
+	"license": "Apache-2.0",
+	"type": "module",
+	"description": "The Salesforce connector (spec §4.7): OAuth, catalog from describe, live SOQL reads and summaries, writes",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/sharablework/platform.git",
+		"directory": "connectors/salesforce"
+	},
+	"files": ["dist", "LICENSE", "README.md"],
+	"exports": {
+		".": "./src/index.ts",
+		"./fake": "./src/fake.ts"
+	},
+	"publishConfig": {
+		"access": "public",
+		"exports": {
+			".": {
+				"types": "./dist/index.d.ts",
+				"import": "./dist/index.js"
+			},
+			"./fake": {
+				"types": "./dist/fake.d.ts",
+				"import": "./dist/fake.js"
+			}
+		}
+	},
+	"dependencies": {
+		"@sharablework/connector-sdk": "workspace:*",
+		"@sharablework/metadata": "workspace:*",
+		"hono": "^4.13.16"
+	}
+}

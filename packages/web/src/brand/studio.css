@@ -1,0 +1,496 @@
+/*
+ * The Sharable brand in Workspace, Build with AI and admin pages (D50). Outside any cascade layer, so it wins over Mantine's.
+ *
+ * Mantine's body colour is the colour of cards and panels (white, or #211426 in dark mode); the surround behind them
+ * defaults to Sunset Mist (configurable per workspace in Workspace → Appearance) so Sharable's chrome stays distinct
+ * from the `#faf7f5` / `#160c1a` app card inside.
+ */
+:root[data-mantine-color-scheme="light"] {
+	--sharable-canvas: #f0eff3;
+	--sharable-surround: linear-gradient(155deg, #f2ebf5 0%, #ebf2f6 52%, #f4ede5 100%);
+}
+:root[data-mantine-color-scheme="dark"] {
+	--sharable-canvas: #131119;
+	--sharable-surround: linear-gradient(155deg, #170d1e 0%, #0e141c 55%, #191215 100%);
+}
+
+:root[data-mantine-color-scheme="light"][data-surround="plum-mist"] {
+	--sharable-canvas: #efe9f3;
+	--sharable-surround: #efe9f3;
+}
+:root[data-mantine-color-scheme="dark"][data-surround="plum-mist"] {
+	--sharable-canvas: #0f0813;
+	--sharable-surround: #0f0813;
+}
+
+:root[data-mantine-color-scheme="light"][data-surround="cool-slate"] {
+	--sharable-canvas: #eceff4;
+	--sharable-surround: #eceff4;
+}
+:root[data-mantine-color-scheme="dark"][data-surround="cool-slate"] {
+	--sharable-canvas: #0e1116;
+	--sharable-surround: #0e1116;
+}
+
+:root[data-mantine-color-scheme="light"][data-surround="warm-linen"] {
+	--sharable-canvas: #efeae2;
+	--sharable-surround: #efeae2;
+}
+:root[data-mantine-color-scheme="dark"][data-surround="warm-linen"] {
+	--sharable-canvas: #14100d;
+	--sharable-surround: #14100d;
+}
+
+:root[data-mantine-color-scheme="light"][data-surround="sky-wash"] {
+	--sharable-canvas: #eaf2f6;
+	--sharable-surround: #eaf2f6;
+}
+:root[data-mantine-color-scheme="dark"][data-surround="sky-wash"] {
+	--sharable-canvas: #0c1319;
+	--sharable-surround: #0c1319;
+}
+
+:root[data-mantine-color-scheme="light"][data-surround="paper"] {
+	--sharable-canvas: #faf7f5;
+	--sharable-surround: #faf7f5;
+}
+:root[data-mantine-color-scheme="dark"][data-surround="paper"] {
+	--sharable-canvas: #160c1a;
+	--sharable-surround: #160c1a;
+}
+
+body {
+	background: var(--sharable-surround);
+	background-attachment: fixed;
+}
+
+.sharable-surround {
+	background: var(--sharable-surround);
+}
+
+/*
+ * The landing page and the sign-in panel (§10.9): a 70s sunset in the logo's colours. Soft curved bands rise from the
+ * bottom (marigold, crimson, orchid, sky) into the paper at the top, with a light halo behind the prompt so it stays
+ * the focus. Hues next to each other in the bands are neighbours on the colour wheel, so they blend without mud.
+ */
+.sharable-hero {
+	--hero-marigold: #f4b35e;
+	--hero-crimson: #e8577a;
+	--hero-orchid: #c779c0;
+	--hero-sky: #6cc3e2;
+	--hero-halo: rgb(255 255 255 / 0.75);
+	background:
+		radial-gradient(34% 22% at 50% 52%, var(--hero-halo), transparent 75%),
+		radial-gradient(
+			140% 90% at 50% 108%,
+			var(--hero-marigold) 0%,
+			var(--hero-crimson) 24%,
+			var(--hero-orchid) 42%,
+			var(--hero-sky) 60%,
+			transparent 80%
+		),
+		var(--sharable-canvas);
+}
+/* The landing card and the sign-in panel: the same bands, raised so the glow fills the whole card. */
+.sharable-hero-panel {
+	background:
+		radial-gradient(60% 30% at 50% 50%, var(--hero-halo), transparent 75%),
+		radial-gradient(
+			170% 125% at 50% 112%,
+			var(--hero-marigold) 0%,
+			var(--hero-crimson) 22%,
+			var(--hero-orchid) 42%,
+			var(--hero-sky) 66%,
+			color-mix(in oklab, var(--hero-sky) 35%, var(--sharable-canvas)) 100%
+		),
+		var(--sharable-canvas);
+}
+:root[data-mantine-color-scheme="dark"] .sharable-hero {
+	--hero-marigold: #8a5a22;
+	--hero-crimson: #7d2340;
+	--hero-orchid: #5a2a5c;
+	--hero-sky: #1f4a5e;
+	--hero-halo: rgb(22 12 26 / 0.6);
+}
+
+/* The prompt box: white (or the card colour) on the glow, softly lifted. */
+.sharable-prompt {
+	background: var(--mantine-color-body);
+	border: 1px solid var(--mantine-color-default-border);
+	border-radius: 24px;
+	box-shadow:
+		0 24px 60px -24px rgb(56 21 64 / 0.35),
+		0 2px 6px rgb(56 21 64 / 0.06);
+	transition:
+		box-shadow 150ms ease,
+		border-color 150ms ease;
+}
+.sharable-prompt:focus-within {
+	border-color: #34b0d8;
+	box-shadow:
+		0 24px 60px -24px rgb(56 21 64 / 0.4),
+		0 0 0 3px rgb(52 176 216 / 0.25);
+}
+
+/* Everything you can click shows the hand (Mantine and the browser default buttons to the arrow). Disabled ones don't. */
+:is(
+	button,
+	[role="button"],
+	[role="menuitem"],
+	[role="menuitemradio"],
+	[role="menuitemcheckbox"],
+	[role="tab"],
+	[role="option"],
+	summary,
+	a[href]
+):not(:disabled, [aria-disabled="true"], [data-disabled]) {
+	cursor: pointer;
+}
+
+/* The landing page's glow: a card inset from the window's edges, as rounded as the prompt box. */
+.sharable-hero-card {
+	margin: 0 12px 12px;
+	border-radius: 28px;
+	position: relative;
+	overflow: hidden;
+	isolation: isolate;
+}
+.sharable-hero-card > * {
+	position: relative;
+	z-index: 1;
+}
+
+/* The card's glow moves like the build page's, at about half its pace: alive, but calm enough to read over. */
+.sharable-hero-card {
+	--hero-pace: 2.2;
+}
+@media (max-width: 36em) {
+	.sharable-hero-card {
+		margin: 0 8px 8px;
+		border-radius: 20px;
+	}
+}
+
+/* The build page's preview: a card beside the chat, its contents clipped to the rounded corners. */
+.sharable-preview-card {
+	overflow: hidden;
+	box-shadow:
+		0 1px 2px rgb(38 16 41 / 0.04),
+		0 8px 24px -12px rgb(38 16 41 / 0.12);
+}
+
+/* The handle between the chat and the preview: a thin pill that darkens to berry when it's held or focused. */
+.sharable-resize {
+	flex: none;
+	width: 12px;
+	cursor: col-resize;
+	position: relative;
+	touch-action: none;
+	outline: none;
+}
+.sharable-resize::after {
+	content: "";
+	position: absolute;
+	top: 50%;
+	left: 4px;
+	width: 4px;
+	height: 40px;
+	margin-top: -20px;
+	border-radius: 2px;
+	background: var(--mantine-color-default-border);
+	transition:
+		background 120ms,
+		height 120ms,
+		margin-top 120ms;
+}
+.sharable-resize:hover::after,
+.sharable-resize:focus-visible::after,
+.sharable-resize:active::after {
+	background: var(--mantine-primary-color-filled);
+	height: 64px;
+	margin-top: -32px;
+}
+
+/* Previous build chats in the workspace home left pane, the Build with AI switcher, and Workspace navigation. */
+.sharable-chat-item,
+.sharable-nav-item {
+	display: block;
+	width: 100%;
+	text-align: left;
+	border-radius: 10px;
+	padding: 8px 10px;
+	transition: background-color 120ms ease;
+}
+.sharable-chat-item:hover,
+.sharable-nav-item:hover {
+	background-color: var(--mantine-color-default-hover);
+}
+.sharable-chat-item[data-active],
+.sharable-nav-item[data-active] {
+	background-color: var(--mantine-primary-color-light);
+	color: var(--mantine-primary-color-light-color);
+}
+
+/* The calm hero glow inside the workspace home's main card: same pace as the landing page. */
+.sharable-home-hero {
+	--hero-pace: 2.2;
+}
+
+/* The peek bar under the home hero that hints at previous projects below the fold. */
+.sharable-scroll-cue {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	width: 100%;
+	padding: 14px 24px;
+	border-top: 1px solid var(--mantine-color-default-border);
+	background: var(--mantine-color-body);
+	transition: background-color 120ms ease;
+}
+.sharable-scroll-cue:hover {
+	background: var(--mantine-color-default-hover);
+}
+
+/* Inline-editable title in the workspace home bar, matching BuilderBar's inline app name. */
+.sharable-inline-name {
+	min-width: 0;
+	border-radius: 6px;
+	padding: 4px 8px;
+	margin-left: -8px;
+	cursor: text;
+	transition: background-color 120ms ease;
+}
+.sharable-inline-name:hover {
+	background-color: var(--mantine-color-default-hover);
+}
+
+/* Project cards below the hero on the workspace home. */
+.sharable-project-card {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	padding: 18px;
+	border-radius: 16px;
+	border: 1px solid var(--mantine-color-default-border);
+	background: var(--mantine-color-body);
+	color: inherit;
+	text-decoration: none;
+	box-shadow: 0 1px 2px rgb(38 16 41 / 0.03);
+	transition:
+		transform 150ms ease,
+		box-shadow 150ms ease,
+		border-color 150ms ease;
+}
+.sharable-project-card:hover {
+	transform: translateY(-2px);
+	border-color: var(--mantine-primary-color-light-color);
+	box-shadow:
+		0 8px 20px -10px rgb(38 16 41 / 0.16),
+		0 2px 6px rgb(38 16 41 / 0.05);
+}
+.sharable-project-card:focus-visible {
+	outline: 2px solid #34b0d8;
+	outline-offset: 2px;
+}
+.sharable-project-card-arrow {
+	color: var(--mantine-color-dimmed);
+	opacity: 0.45;
+	transition:
+		opacity 150ms ease,
+		transform 150ms ease;
+}
+.sharable-project-card:hover .sharable-project-card-arrow {
+	opacity: 1;
+	transform: translate(1px, -1px);
+}
+
+/* A key named in a hint, e.g. "Press Tab". */
+.sharable-kbd {
+	font: inherit;
+	font-size: 0.92em;
+	font-weight: 600;
+	padding: 0 5px;
+	border-radius: 4px;
+	border: 1px solid var(--mantine-color-default-border);
+	background: var(--mantine-color-default);
+}
+
+/*
+ * The moving glow: the landing page's card always, the build page's preview while the assistant works on an app
+ * that isn't there yet (twice as fast, `--hero-pace` 1). Here: the glow's bands pass their colours
+ * along (marigold → crimson → orchid → sky and back) and rise and fall, so the waiting looks like thinking. The
+ * colours are registered so they blend rather than jump; the bands take the scheme's own colours, light or dark.
+ */
+@property --hero-a {
+	syntax: "<color>";
+	inherits: false;
+	initial-value: #f4b35e;
+}
+@property --hero-b {
+	syntax: "<color>";
+	inherits: false;
+	initial-value: #e8577a;
+}
+@property --hero-c {
+	syntax: "<color>";
+	inherits: false;
+	initial-value: #c779c0;
+}
+@property --hero-d {
+	syntax: "<color>";
+	inherits: false;
+	initial-value: #6cc3e2;
+}
+@property --hero-rise {
+	syntax: "<percentage>";
+	inherits: false;
+	initial-value: 112%;
+}
+@property --hero-glow {
+	syntax: "<percentage>";
+	inherits: false;
+	initial-value: 60%;
+}
+.sharable-hero-alive {
+	--hero-a: var(--hero-marigold);
+	--hero-b: var(--hero-crimson);
+	--hero-c: var(--hero-orchid);
+	--hero-d: var(--hero-sky);
+	background:
+		radial-gradient(var(--hero-glow) 30% at 50% 50%, var(--hero-halo), transparent 75%),
+		radial-gradient(
+			170% 125% at 50% var(--hero-rise),
+			var(--hero-a) 0%,
+			var(--hero-b) 22%,
+			var(--hero-c) 42%,
+			var(--hero-d) 66%,
+			color-mix(in oklab, var(--hero-d) 35%, var(--sharable-canvas)) 100%
+		),
+		var(--sharable-canvas);
+	animation:
+		sharable-hero-cycle calc(12s * var(--hero-pace, 1)) linear infinite,
+		sharable-hero-rise calc(3.2s * var(--hero-pace, 1)) ease-in-out infinite alternate,
+		sharable-hero-breathe calc(2.4s * var(--hero-pace, 1)) ease-in-out infinite alternate;
+}
+/* Each band swings between neighbouring colours only (never sky straight to marigold), so no blend turns muddy. */
+@keyframes sharable-hero-cycle {
+	0%,
+	100% {
+		--hero-a: var(--hero-marigold);
+		--hero-b: var(--hero-crimson);
+		--hero-c: var(--hero-orchid);
+		--hero-d: var(--hero-sky);
+	}
+	16.67% {
+		--hero-a: var(--hero-crimson);
+		--hero-b: var(--hero-orchid);
+		--hero-c: var(--hero-sky);
+		--hero-d: var(--hero-orchid);
+	}
+	33.33% {
+		--hero-a: var(--hero-orchid);
+		--hero-b: var(--hero-sky);
+		--hero-c: var(--hero-orchid);
+		--hero-d: var(--hero-crimson);
+	}
+	50.0% {
+		--hero-a: var(--hero-sky);
+		--hero-b: var(--hero-orchid);
+		--hero-c: var(--hero-crimson);
+		--hero-d: var(--hero-marigold);
+	}
+	66.67% {
+		--hero-a: var(--hero-orchid);
+		--hero-b: var(--hero-crimson);
+		--hero-c: var(--hero-marigold);
+		--hero-d: var(--hero-crimson);
+	}
+	83.33% {
+		--hero-a: var(--hero-crimson);
+		--hero-b: var(--hero-marigold);
+		--hero-c: var(--hero-crimson);
+		--hero-d: var(--hero-orchid);
+	}
+}
+@keyframes sharable-hero-rise {
+	from {
+		--hero-rise: 124%;
+	}
+	to {
+		--hero-rise: 92%;
+	}
+}
+@keyframes sharable-hero-breathe {
+	from {
+		--hero-glow: 48%;
+	}
+	to {
+		--hero-glow: 72%;
+	}
+}
+/*
+ * Over it, the landing page's lava lamp at working pace: blobs in the band colours swirl in seconds, not minutes, out
+ * of step with each other and with the bands. Only transforms animate on these layers.
+ */
+.sharable-hero-alive {
+	position: relative;
+	overflow: hidden;
+	isolation: isolate;
+}
+.sharable-hero-alive > * {
+	position: relative;
+	z-index: 1;
+}
+.sharable-hero-alive::before,
+.sharable-hero-alive::after {
+	content: "";
+	position: absolute;
+	inset: -25%;
+	z-index: 0;
+	pointer-events: none;
+	filter: blur(48px);
+	will-change: transform;
+}
+.sharable-hero-alive::before {
+	background:
+		radial-gradient(22% 20% at 28% 46%, var(--hero-orchid), transparent 70%),
+		radial-gradient(20% 18% at 74% 72%, var(--hero-crimson), transparent 70%);
+	opacity: 0.75;
+	animation: sharable-think-a calc(7s * var(--hero-pace, 1)) ease-in-out infinite alternate;
+}
+.sharable-hero-alive::after {
+	background:
+		radial-gradient(22% 18% at 70% 34%, var(--hero-sky), transparent 70%),
+		radial-gradient(18% 16% at 32% 78%, var(--hero-marigold), transparent 70%);
+	opacity: 0.7;
+	animation: sharable-think-b calc(9.5s * var(--hero-pace, 1)) ease-in-out infinite alternate;
+}
+@keyframes sharable-think-a {
+	0% {
+		transform: translate(0, 0) rotate(0deg) scale(1);
+	}
+	50% {
+		transform: translate(14%, -12%) rotate(24deg) scale(1.18);
+	}
+	100% {
+		transform: translate(-12%, 8%) rotate(-18deg) scale(0.9);
+	}
+}
+@keyframes sharable-think-b {
+	0% {
+		transform: translate(0, 0) rotate(0deg) scale(1.06);
+	}
+	50% {
+		transform: translate(-14%, 10%) rotate(-22deg) scale(0.9);
+	}
+	100% {
+		transform: translate(10%, -12%) rotate(16deg) scale(1.16);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.sharable-hero-alive,
+	.sharable-hero-alive::before,
+	.sharable-hero-alive::after {
+		animation: none;
+	}
+}

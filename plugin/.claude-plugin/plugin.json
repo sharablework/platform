@@ -1,0 +1,7 @@
+{
+	"name": "sharable",
+	"version": "0.2.0",
+	"description": "Build, share and publish governed business apps with Sharable, from a conversation.",
+	"author": { "name": "Sharable" },
+	"keywords": ["apps", "no-code", "mcp", "database"]
+}

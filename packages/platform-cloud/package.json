@@ -1,0 +1,30 @@
+{
+	"name": "@sharablework/platform-cloud",
+	"version": "0.0.0",
+	"private": true,
+	"license": "FSL-1.1-ALv2",
+	"type": "module",
+	"description": "AWS host for the ports: Bedrock, S3, KMS",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"dependencies": {
+		"@anthropic-ai/bedrock-sdk": "1.2.1",
+		"@anthropic-ai/sdk": "~1.17.0",
+		"@aws-sdk/client-bedrock-runtime": "^3.1186.0",
+		"@aws-sdk/client-cloudfront": "^3.1189.0",
+		"@aws-sdk/client-cloudwatch-logs": "^3.1189.0",
+		"@aws-sdk/client-codebuild": "^3.1186.0",
+		"@aws-sdk/client-ecs": "^3.1189.0",
+		"@aws-sdk/client-kms": "^3.1186.0",
+		"@aws-sdk/client-lambda": "^3.1188.0",
+		"@aws-sdk/client-s3": "^3.1186.0",
+		"@aws-sdk/client-sesv2": "^3.1189.0",
+		"@aws-sdk/s3-request-presigner": "^3.1189.0",
+		"@sharablework/platform": "workspace:*",
+		"@sharablework/platform-local": "workspace:*"
+	},
+	"devDependencies": {
+		"@sharablework/database": "workspace:*"
+	}
+}

@@ -1,0 +1,34 @@
+{
+	"name": "@sharablework/connector-google-sheets",
+	"version": "0.1.0",
+	"license": "Apache-2.0",
+	"type": "module",
+	"description": "The Google Sheets connector (spec §10.9): OAuth, each sheet tab as an object with its header row as fields, reads, appends and edits",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/sharablework/platform.git",
+		"directory": "connectors/google-sheets"
+	},
+	"files": ["dist", "LICENSE", "README.md"],
+	"exports": {
+		".": "./src/index.ts",
+		"./fake": "./src/fake.ts"
+	},
+	"publishConfig": {
+		"access": "public",
+		"exports": {
+			".": {
+				"types": "./dist/index.d.ts",
+				"import": "./dist/index.js"
+			},
+			"./fake": {
+				"types": "./dist/fake.d.ts",
+				"import": "./dist/fake.js"
+			}
+		}
+	},
+	"dependencies": {
+		"@sharablework/connector-sdk": "workspace:*",
+		"@sharablework/metadata": "workspace:*"
+	}
+}

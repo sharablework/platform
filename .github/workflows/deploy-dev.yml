@@ -1,0 +1,228 @@
+# Every merge to main deploys the dev cell (spec §15.4):
+#   1. CI (the same checks as pull requests)
+#   2. infra: plan and apply deploy/cells/dev. A plan that deletes or replaces anything stops here: a person applies
+#      destructive changes manually, then re-runs this workflow.
+#   3. release: build the API image, push it to ECR, run migrations as a one-off task, roll the service, publish the
+#      web app to S3 and refresh CloudFront, then check /api/health through the public URL.
+# Each stage assumes its own role (bootstrap stack). Nothing runs until the repository variables exist.
+name: Deploy dev
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  infra:
+    name: Apply dev cell
+    needs: ci
+    if: vars.AWS_INFRA_ROLE != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      STACK: deploy/cells/dev
+    steps:
+      - uses: actions/checkout@v5
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.11.x
+          tofu_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_INFRA_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-duration-seconds: 3600
+      - run: tofu -chdir="$STACK" init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+      - name: Plan
+        run: |
+          VAR_FLAG=""
+          if [ -f "$STACK/dev.tfvars" ]; then VAR_FLAG="-var-file=dev.tfvars"; fi
+          tofu -chdir="$STACK" plan -input=false -no-color $VAR_FLAG -out=plan.tfplan
+          tofu -chdir="$STACK" show -json plan.tfplan > plan.json
+      - name: Refuse destructive changes
+        run: |
+          deletes=$(jq -r '.resource_changes[]? | select(.change.actions | index("delete")) | "\(.address) (\(.change.actions | join(" then ")))"' plan.json)
+          if [ -n "$deletes" ]; then
+            {
+              echo "### Destructive change: not applied"
+              echo "This plan deletes or replaces resources. A person reviews and applies it (deploy/README.md), then re-runs this workflow."
+              echo '```'
+              echo "$deletes"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::The plan deletes or replaces resources; a person must apply it."
+            exit 1
+          fi
+      - name: Apply
+        run: tofu -chdir="$STACK" apply -input=false -no-color plan.tfplan
+
+  release:
+    name: Release to dev
+    needs: infra
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: dev
+      url: ${{ steps.params.outputs.public_url }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_RELEASE_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Read cell parameters
+        id: params
+        run: |
+          aws ssm get-parameters-by-path --path /sharable/dev/ --query 'Parameters[].[Name,Value]' --output text |
+            while read -r name value; do echo "${name##*/}=$value"; done >> "$GITHUB_OUTPUT"
+
+      # --- API image ---------------------------------------------------------------------------------------------
+      - uses: aws-actions/amazon-ecr-login@v2
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          provenance: false
+          tags: ${{ steps.params.outputs.ecr_repository }}:${{ github.sha }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+
+      # --- Migrations ----------------------------------------------------------------------------------------------
+      - name: Register task definitions with the new image
+        id: taskdefs
+        env:
+          IMAGE: ${{ steps.params.outputs.ecr_repository }}:${{ github.sha }}
+        run: |
+          register() {
+            aws ecs describe-task-definition --task-definition "$1" --query taskDefinition --output json |
+              jq --arg image "$IMAGE" '
+                del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy)
+                | .containerDefinitions[0].image = $image' > taskdef.json
+            aws ecs register-task-definition --cli-input-json file://taskdef.json \
+              --query taskDefinition.taskDefinitionArn --output text
+          }
+          echo "migrate=$(register '${{ steps.params.outputs.migrate_task_family }}')" >> "$GITHUB_OUTPUT"
+          echo "api=$(register '${{ steps.params.outputs.api_task_family }}')" >> "$GITHUB_OUTPUT"
+          # Long-running automations (§9.7), when the cell has them: the runner uses the same image.
+          if [ -n '${{ steps.params.outputs.long_run_task_family }}' ]; then
+            register '${{ steps.params.outputs.long_run_task_family }}' > /dev/null
+          fi
+      - name: Check the database is running
+        env:
+          DB_CLUSTER: ${{ steps.params.outputs.database_cluster }}
+        run: |
+          if [ -z "$DB_CLUSTER" ]; then echo "::warning::No database_cluster parameter yet; skipping the check."; exit 0; fi
+          if ! status=$(aws rds describe-db-clusters --db-cluster-identifier "$DB_CLUSTER" \
+              --query 'DBClusters[0].Status' --output text 2>&1); then
+            echo "::warning::Couldn't read the database's status (apply deploy/bootstrap to allow it): $status"; exit 0
+          fi
+          case "$status" in
+            available) echo "Database $DB_CLUSTER is available." ;;
+            stopped|stopping)
+              echo "::error::Database $DB_CLUSTER is $status. Start it (aws rds start-db-cluster --db-cluster-identifier $DB_CLUSTER), wait until it is available, then re-run this job."
+              exit 1 ;;
+            *)
+              echo "Database $DB_CLUSTER is $status; waiting for it to be available."
+              aws rds wait db-cluster-available --db-cluster-identifier "$DB_CLUSTER" ;;
+          esac
+      - name: Run migrations
+        env:
+          CLUSTER: ${{ steps.params.outputs.cluster }}
+          SUBNETS: ${{ steps.params.outputs.task_subnets }}
+          SG: ${{ steps.params.outputs.task_security_group }}
+          LOG_GROUP: ${{ steps.params.outputs.migrate_log_group }}
+        run: |
+          task=$(aws ecs run-task --cluster "$CLUSTER" --launch-type FARGATE \
+            --task-definition '${{ steps.taskdefs.outputs.migrate }}' \
+            --network-configuration "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SG],assignPublicIp=DISABLED}" \
+            --started-by "github-${{ github.run_id }}" \
+            --query 'tasks[0].taskArn' --output text)
+          echo "Migration task: $task"
+          aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$task"
+          code=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$task" --query 'tasks[0].containers[0].exitCode' --output text)
+          reason=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$task" --query 'tasks[0].stoppedReason' --output text)
+          aws logs get-log-events --log-group-name "$LOG_GROUP" --log-stream-name "migrate/migrate/${task##*/}" \
+            --query 'events[].message' --output text 2>/dev/null | tr '\t' '\n' || true
+          if [ "$code" != "0" ]; then
+            echo "::error::Migrations failed (exit code $code): $reason"
+            exit 1
+          fi
+
+      # --- Roll the service ----------------------------------------------------------------------------------------
+      - name: Deploy the API
+        env:
+          CLUSTER: ${{ steps.params.outputs.cluster }}
+          SERVICE: ${{ steps.params.outputs.service }}
+        run: |
+          aws ecs update-service --cluster "$CLUSTER" --service "$SERVICE" \
+            --task-definition '${{ steps.taskdefs.outputs.api }}' --force-new-deployment > /dev/null
+          aws ecs wait services-stable --cluster "$CLUSTER" --services "$SERVICE"
+          # The waiter can return while ECS still marks the rollout IN_PROGRESS (it finishes registering the tasks
+          # in Cloud Map first): wait up to 10 more minutes for it to settle as COMPLETED or FAILED.
+          for _ in $(seq 1 40); do
+            rollout=$(aws ecs describe-services --cluster "$CLUSTER" --services "$SERVICE" \
+              --query 'services[0].deployments[?status==`PRIMARY`].rolloutState | [0]' --output text)
+            [ "$rollout" != "IN_PROGRESS" ] && break
+            sleep 15
+          done
+          running=$(aws ecs describe-services --cluster "$CLUSTER" --services "$SERVICE" \
+            --query 'services[0].deployments[?status==`PRIMARY`].taskDefinition | [0]' --output text)
+          if [ "$rollout" != "COMPLETED" ] || [ "$running" != '${{ steps.taskdefs.outputs.api }}' ]; then
+            echo "::error::The new API version did not become healthy (rollout $rollout, running $running); ECS rolled back."
+            exit 1
+          fi
+
+      # --- Web app -------------------------------------------------------------------------------------------------
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @sharablework/web build
+      - name: Publish the web app
+        env:
+          BUCKET: ${{ steps.params.outputs.web_bucket }}
+        run: |
+          # Hashed assets are immutable; index.html is revalidated on every visit so a release shows at once.
+          aws s3 sync packages/web/dist "s3://$BUCKET" --exclude index.html --exclude 'component-runtime/*' \
+            --cache-control 'public, max-age=31536000, immutable'
+          # The UI component runtime keeps its name across releases: revalidated, like index.html.
+          aws s3 sync packages/web/dist/component-runtime "s3://$BUCKET/component-runtime" --cache-control 'no-cache'
+          aws s3 cp packages/web/dist/index.html "s3://$BUCKET/index.html" --cache-control 'no-cache'
+          aws cloudfront create-invalidation --distribution-id '${{ steps.params.outputs.distribution_id }}' \
+            --paths /index.html '/component-runtime/*' > /dev/null
+          if [ -n '${{ steps.params.outputs.sites_distribution_id }}' ]; then
+            aws cloudfront create-invalidation --distribution-id '${{ steps.params.outputs.sites_distribution_id }}' \
+              --paths /index.html '/component-runtime/*' > /dev/null
+          fi
+
+      - name: Smoke test
+        env:
+          URL: ${{ steps.params.outputs.public_url }}
+        run: |
+          for _ in $(seq 1 20); do
+            if curl -fsS "$URL/api/health" && curl -fsS -o /dev/null "$URL/"; then echo; echo "Dev cell is up at $URL"; exit 0; fi
+            sleep 15
+          done
+          echo "::error::$URL/api/health did not answer"
+          exit 1

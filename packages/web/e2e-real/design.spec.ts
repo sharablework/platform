@@ -1,0 +1,219 @@
+/**
+ * The app's preview and design mode against the real API (§7.8, §7.10): the preview's own controls are in a bar above
+ * the app, not in it; the app's menu has no way out to the app list and can be made wider; personalities look
+ * different and a quick change after picking one never undoes it; a page's blocks are dragged, resized and set up on
+ * the page itself.
+ */
+import { expect, type Page, test } from '@playwright/test';
+
+async function openPreview(page: Page): Promise<string> {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.request.post('/api/auth/sign-in/email', {
+		data: { email: 'owner@example.com', password: 'password-1234' },
+	});
+	const ws = (await (await page.request.get('/api/me')).json()).workspaces[0].slug;
+	await page.goto(`/w/${ws}/p/crm`);
+	return ws;
+}
+
+test('the preview bar holds the preview tools; the app menu has no way out and can be resized', async ({ page }) => {
+	const ws = await openPreview(page);
+	const bar = page.getByRole('toolbar', { name: 'Preview' });
+	await expect(bar.getByText('Real data')).toHaveCount(0);
+	await expect(bar.getByRole('button', { name: 'Preview as' })).toHaveCount(0);
+	await expect(bar.getByRole('button', { name: /Rename app/ })).toBeVisible();
+	await expect(bar.getByRole('switch', { name: 'Edit the app' })).toBeVisible();
+	await expect(bar.getByRole('link', { name: 'Workspace' })).toHaveAttribute('href', `/w/${ws}/workspace`);
+	await expect(bar.getByRole('button', { name: 'Publish' })).toBeVisible();
+	// None of them is in the app's own header any more.
+	await expect(page.getByRole('banner').getByRole('switch')).toHaveCount(0);
+
+	const menu = page.getByRole('navigation', { name: 'App' }).first();
+	await expect(menu.getByRole('link', { name: 'All apps' })).toHaveCount(0);
+	const handle = page.getByRole('separator', { name: 'Resize the menu' });
+	await expect(handle).toHaveAttribute('aria-valuenow', '256');
+	await handle.focus();
+	await page.keyboard.press('ArrowRight');
+	await page.keyboard.press('ArrowRight');
+	await expect(handle).toHaveAttribute('aria-valuenow', '288');
+	await page.reload();
+	await expect(page.getByRole('separator', { name: 'Resize the menu' })).toHaveAttribute('aria-valuenow', '288');
+	await page.getByRole('separator', { name: 'Resize the menu' }).dblclick();
+	await expect(page.getByRole('separator', { name: 'Resize the menu' })).toHaveAttribute('aria-valuenow', '256');
+});
+
+test('personalities: cards alike in size, a different menu each, and a quick colour change keeps the pick', async ({
+	page,
+}) => {
+	const ws = await openPreview(page);
+	await page.getByRole('switch', { name: 'Edit the app' }).click();
+	// The panel is for the whole app's settings, opened from the preview bar.
+	await page.getByRole('button', { name: 'App settings' }).click();
+	await page.getByRole('button', { name: 'Look and feel' }).click();
+	const cards = ['Calm', 'Professional', 'Playful', 'Bold'].map((p) =>
+		page.getByRole('button', { name: new RegExp(`^${p}`) }),
+	);
+	const heights = await Promise.all(cards.map(async (c) => (await c.boundingBox())?.height ?? 0));
+	expect(new Set(heights.map((h) => Math.round(h))).size).toBe(1);
+
+	const menu = page.locator('[data-ui-nav]').first();
+	const background = () => menu.evaluate((el) => getComputedStyle(el).backgroundColor);
+	const seen = new Set<string>();
+	for (const card of cards) {
+		await card.click();
+		await expect(card).toHaveAttribute('aria-pressed', 'true');
+		await expect.poll(async () => seen.has(await background())).toBe(false);
+		seen.add(await background());
+	}
+
+	// Slow saves: a colour picked while the personality is still saving keeps both.
+	await page.route('**/api/admin/v1/w/*/apps/crm', async (route) => {
+		if (route.request().method() === 'PUT') await new Promise((r) => setTimeout(r, 1200));
+		await route.continue();
+	});
+	await cards[2].click();
+	await page.getByRole('button', { name: 'Colour teal' }).click();
+	await page.getByText('Dark', { exact: true }).click();
+	await expect
+		.poll(async () => (await (await page.request.get(`/api/admin/v1/w/${ws}/apps/crm`)).json()).definition.theme, {
+			timeout: 10_000,
+		})
+		.toEqual({ personality: 'playful', accent: 'teal', colorScheme: 'dark' });
+	await expect(cards[2]).toHaveAttribute('aria-pressed', 'true');
+	// Picking another personality keeps the colour and light or dark.
+	await page.unroute('**/api/admin/v1/w/*/apps/crm');
+	await cards[1].click();
+	await expect
+		.poll(async () => (await (await page.request.get(`/api/admin/v1/w/${ws}/apps/crm`)).json()).definition.theme)
+		.toEqual({ personality: 'professional', accent: 'teal', colorScheme: 'dark' });
+	// Back as it was, for the other tests.
+	await page.request.put(`/api/admin/v1/w/${ws}/apps/crm`, { data: { theme: {} } });
+});
+
+test('a page in design mode: drag blocks, widen them from the corner, settings in a popover beside them', async ({
+	page,
+}) => {
+	const ws = await openPreview(page);
+	const admin = `/api/admin/v1/w/${ws}`;
+	const md = (content: string) => ({ block: { kind: 'markdown', content }, span: 4 });
+	await page.request.put(`${admin}/pages/e2e_board`, {
+		data: {
+			name: 'e2e_board',
+			label: 'Board',
+			path: '/e2e-board',
+			kind: 'dashboard',
+			layout: { columns: 12, rows: [{ cells: [md('Alpha'), md('Beta'), md('Gamma')] }] },
+		},
+	});
+	const app = (await (await page.request.get(`${admin}/apps/crm`)).json()).definition;
+	await page.request.put(`${admin}/apps/crm`, {
+		data: {
+			assets: [...app.assets.filter((a: string) => a !== 'page:e2e_board'), 'page:e2e_board'],
+			navigation: [{ kind: 'page', page: 'e2e_board' }, ...app.navigation],
+		},
+	});
+	const cells = async () =>
+		(await (await page.request.get(`${admin}/pages/e2e_board`)).json()).definition.layout.rows.flatMap(
+			(r: { cells: { span: number; block: { content: string } }[] }) =>
+				r.cells.map((c) => `${c.block.content}:${c.span}`),
+		);
+
+	try {
+		await page.goto(`/w/${ws}/p/crm/pg/e2e_board`);
+		await page.getByRole('switch', { name: 'Edit the app' }).click();
+		// No Edit chips over every block, and no panel narrowing the page.
+		await expect(page.getByRole('button', { name: 'Move Alpha. Use the arrow keys to move it.' })).toBeAttached();
+		await expect(page.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+		await expect(page.getByRole('complementary', { name: 'Design' })).toHaveCount(0);
+
+		// Settings in a popover beside the block.
+		const alpha = page.locator('[data-design-block="0"]');
+		await alpha.hover();
+		await page.getByRole('button', { name: 'Settings for Alpha' }).click();
+		const settings = page.getByRole('dialog', { name: 'Block settings' });
+		await expect(settings.getByLabel('Text')).toHaveValue('Alpha');
+		const [box, pop] = [await alpha.boundingBox(), await settings.boundingBox()];
+		expect(pop && box && pop.x >= box.x + box.width).toBe(true);
+		await page.keyboard.press('Escape');
+		await expect(settings).toHaveCount(0);
+
+		// Move with the keyboard: Alpha one place later.
+		await page.getByRole('button', { name: 'Move Alpha. Use the arrow keys to move it.' }).focus();
+		await page.keyboard.press('ArrowRight');
+		await expect.poll(cells).toEqual(['Beta:4', 'Alpha:4', 'Gamma:4']);
+		await expect(page.getByRole('button', { name: 'Move Alpha. Use the arrow keys to move it.' })).toBeFocused();
+		// Undo puts it back, and it moves again.
+		await page.getByRole('button', { name: 'Undo' }).click();
+		await expect.poll(cells).toEqual(['Alpha:4', 'Beta:4', 'Gamma:4']);
+		await page.getByRole('button', { name: 'Move Alpha. Use the arrow keys to move it.' }).focus();
+		await page.keyboard.press('ArrowRight');
+		await expect.poll(cells).toEqual(['Beta:4', 'Alpha:4', 'Gamma:4']);
+
+		// Drag Gamma by its grip to the start.
+		await page.locator('[data-design-block="2"]').hover();
+		const grip = await page.locator('[data-design-grip="2"]').boundingBox();
+		const first = await page.locator('[data-design-block="0"]').boundingBox();
+		if (!grip || !first) throw new Error('no boxes');
+		await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+		await page.mouse.down();
+		await page.mouse.move(first.x + 20, first.y + first.height / 2, { steps: 12 });
+		await page.mouse.up();
+		await expect.poll(cells).toEqual(['Gamma:4', 'Beta:4', 'Alpha:4']);
+
+		// Widen Gamma from its corner to two thirds; the others reflow.
+		await page.locator('[data-design-block="0"]').hover();
+		const corner = await page.locator('[data-design-size="0"]').boundingBox();
+		if (!corner) throw new Error('no corner');
+		await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
+		await page.mouse.down();
+		await page.mouse.move(corner.x + first.width + 40, corner.y, { steps: 10 });
+		await expect(page.getByText('two thirds', { exact: true })).toBeVisible();
+		await page.mouse.up();
+		await expect.poll(cells).toEqual(['Gamma:8', 'Beta:4', 'Alpha:4']);
+		// And back, with the keyboard.
+		await page.locator('[data-design-size="0"]').focus();
+		await page.keyboard.press('ArrowLeft');
+		await expect.poll(cells).toEqual(['Gamma:4', 'Beta:4', 'Alpha:4']);
+
+		// Page settings from the title: a Select's options don't close the popover.
+		await page.getByRole('button', { name: 'Page settings' }).click();
+		const pageSettings = page.getByRole('dialog', { name: 'Page settings' });
+		await pageSettings.getByRole('combobox', { name: 'Who can open this page' }).click();
+		await page.getByRole('option', { name: 'Anyone with the link' }).click();
+		await expect(pageSettings).toBeVisible();
+		await expect
+			.poll(async () => (await (await page.request.get(`${admin}/pages/e2e_board`)).json()).definition.audience)
+			.toEqual({ kind: 'public' });
+		await page.keyboard.press('Escape');
+
+		// Add from the tile at the end of the page.
+		await page.getByRole('button', { name: 'Add', exact: true }).click();
+		await page.getByRole('dialog', { name: 'Add to the page' }).getByRole('button', { name: 'Text' }).click();
+		await expect.poll(async () => (await cells()).length).toBe(4);
+		await expect(page.getByRole('dialog', { name: 'Add to the page' })).toHaveCount(0);
+	} finally {
+		await page.request.put(`${admin}/apps/crm`, {
+			data: { assets: app.assets, navigation: app.navigation },
+		});
+	}
+});
+
+test('the build page: one Sharable bar above the app, driving the preview in its frame', async ({ page }) => {
+	const ws = await openPreview(page);
+	await page.goto(`/w/${ws}/build?app=crm`);
+	const bar = page.getByRole('toolbar', { name: 'Preview' });
+	await expect(bar.getByRole('button', { name: /Rename app/ })).toBeVisible();
+	// Workspace is offered once, in the bar; the frame has no bar of its own.
+	await expect(page.getByRole('link', { name: 'Workspace' })).toHaveCount(1);
+	await expect(bar.getByRole('link', { name: 'Workspace' })).toHaveAttribute('href', `/w/${ws}/workspace`);
+	const app = page.frameLocator('iframe[title="Preview"]');
+	await expect(app.getByRole('navigation', { name: 'App' }).first()).toBeVisible();
+	await expect(app.getByRole('toolbar', { name: 'Preview' })).toHaveCount(0);
+	// Edit in the bar turns on design mode in the frame; App settings opens its panel.
+	await bar.getByRole('switch', { name: 'Edit the app' }).click();
+	await expect(app.getByRole('button', { name: 'Edit menu' })).toBeVisible();
+	await bar.getByRole('button', { name: 'App settings' }).click();
+	await expect(app.getByRole('button', { name: 'Look and feel' })).toBeVisible();
+	await bar.getByRole('switch', { name: 'Edit the app' }).click();
+	await expect(app.getByRole('button', { name: 'Edit menu' })).toHaveCount(0);
+});
