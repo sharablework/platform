@@ -38,8 +38,13 @@ jobs:
       - run: tofu -chdir="$STACK" init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
       # A plan takes the state lock like an apply would; -lock=false keeps PR plans from blocking deploys.
       - name: Plan
+        env:
+          DEV_TFVARS: ${{ vars.DEV_TFVARS }}
         run: |
           set -o pipefail
+          if [ ! -f "$STACK/dev.tfvars" ] && [ -n "$DEV_TFVARS" ]; then
+            printf '%s\n' "$DEV_TFVARS" > "$STACK/dev.tfvars"
+          fi
           VAR_FLAG=""
           if [ -f "$STACK/dev.tfvars" ]; then VAR_FLAG="-var-file=dev.tfvars"; fi
           tofu -chdir="$STACK" plan -input=false -lock=false -no-color $VAR_FLAG -out=plan.tfplan | tee plan.txt
