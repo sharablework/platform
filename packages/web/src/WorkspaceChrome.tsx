@@ -1,13 +1,126 @@
 /**
- * Shared top-bar chrome used by WorkspaceHome and Workspace so moving between them keeps the exact same
- * inline-editable workspace name and account menu.
+ * Shared top-bar chrome used across WorkspaceHome, BuildPage, Workspace, MigratePage, and standalone preview so
+ * moving between screens keeps the exact same clickable Sharable logo, workspace navigation (Home, Workspace,
+ * Notifications, Account), and inline-editable workspace name.
  */
-import { Avatar, Menu, Text, TextInput, Tooltip, UnstyledButton } from '@mantine/core';
+import {
+	ActionIcon,
+	Avatar,
+	Button,
+	Divider,
+	Group,
+	Menu,
+	Text,
+	TextInput,
+	Tooltip,
+	UnstyledButton,
+} from '@mantine/core';
 import { api } from '@sharablework/renderer';
-import { IconLogout } from '@tabler/icons-react';
+import { IconHome, IconLogout, IconSettings } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router';
+import { SchemeLogo } from './brand/Logo.tsx';
+import { NotificationsBell } from './NotificationsBell.tsx';
 import { useMe, useSignOut } from './session.tsx';
+
+/** Sharable logo in workspace top bars: clicking it always returns to the workspace home. */
+export function WorkspaceLogoLink({ ws }: { ws: string }) {
+	return (
+		<Tooltip label="Workspace home" openDelay={400}>
+			<Link to={`/w/${ws}`} aria-label="Sharable" className="sharable-logo-link">
+				<SchemeLogo layout="inline" height={24} />
+			</Link>
+		</Tooltip>
+	);
+}
+
+/**
+ * Consistent top-right workspace navigation across all screens: Home, Workspace (for builders), notifications,
+ * and account menu. `compact` renders icon buttons with a subtle leading divider for toolbars like BuilderBar.
+ */
+export function WorkspaceNav({
+	ws,
+	active,
+	builder = true,
+	compact = false,
+}: {
+	ws: string;
+	active?: 'home' | 'workspace';
+	builder?: boolean;
+	compact?: boolean;
+}) {
+	if (compact) {
+		return (
+			<Group gap={6} wrap="nowrap" style={{ flex: 'none' }}>
+				<Divider orientation="vertical" my="sm" />
+				<Tooltip label="Workspace home">
+					<ActionIcon
+						variant={active === 'home' ? 'light' : 'subtle'}
+						color={active === 'home' ? undefined : 'gray'}
+						size="lg"
+						component={Link}
+						to={`/w/${ws}`}
+						aria-label="Home"
+						aria-current={active === 'home' ? 'page' : undefined}
+					>
+						<IconHome size={17} />
+					</ActionIcon>
+				</Tooltip>
+				{builder && (
+					<Tooltip label="Workspace">
+						<ActionIcon
+							variant={active === 'workspace' ? 'light' : 'subtle'}
+							color={active === 'workspace' ? undefined : 'gray'}
+							size="lg"
+							component={Link}
+							to={`/w/${ws}/workspace`}
+							aria-label="Workspace"
+							aria-current={active === 'workspace' ? 'page' : undefined}
+						>
+							<IconSettings size={17} />
+						</ActionIcon>
+					</Tooltip>
+				)}
+				<NotificationsBell ws={ws} />
+				<AccountMenu />
+			</Group>
+		);
+	}
+
+	return (
+		<Group gap="xs" wrap="nowrap" style={{ flex: 'none' }}>
+			{builder && (
+				<>
+					<Button
+						component={Link}
+						to={`/w/${ws}`}
+						leftSection={<IconHome size={16} />}
+						variant={active === 'home' ? 'light' : 'subtle'}
+						color={active === 'home' ? undefined : 'gray'}
+						size="sm"
+						aria-current={active === 'home' ? 'page' : undefined}
+					>
+						Home
+					</Button>
+					<Button
+						component={Link}
+						to={`/w/${ws}/workspace`}
+						leftSection={<IconSettings size={16} />}
+						variant={active === 'workspace' ? 'light' : 'subtle'}
+						color={active === 'workspace' ? undefined : 'gray'}
+						size="sm"
+						aria-current={active === 'workspace' ? 'page' : undefined}
+					>
+						Workspace
+					</Button>
+				</>
+			)}
+			<NotificationsBell ws={ws} />
+			<AccountMenu />
+		</Group>
+	);
+}
 
 /** Inline-editable workspace name, matching BuilderBar's inline project name. */
 export function EditableWorkspaceName({ ws, name, canEdit }: { ws: string; name: string; canEdit: boolean }) {
@@ -110,7 +223,7 @@ export function EditableWorkspaceName({ ws, name, canEdit }: { ws: string; name:
 	);
 }
 
-/** Account avatar menu, shared across WorkspaceHome and Workspace. */
+/** Account avatar menu, shared across all workspace screens. */
 export function AccountMenu() {
 	const me = useMe();
 	const signOut = useSignOut();

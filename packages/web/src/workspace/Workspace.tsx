@@ -4,7 +4,6 @@
  * WorkspaceHome.
  */
 import {
-	ActionIcon,
 	Alert,
 	Badge,
 	Box,
@@ -20,7 +19,6 @@ import {
 	Text,
 	TextInput,
 	Title,
-	Tooltip,
 	UnstyledButton,
 } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
@@ -50,12 +48,10 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ComponentType, lazy, Suspense, useMemo, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router';
-import { SchemeLogo } from '../brand/Logo.tsx';
 import { RuntimeProvider } from '../fields/RuntimeContext.tsx';
-import { NotificationsBell } from '../NotificationsBell.tsx';
 import { useMe } from '../session.tsx';
 import { type Envelope, errorMessage, TablePage } from '../studio/TableEditor.tsx';
-import { AccountMenu, EditableWorkspaceName } from '../WorkspaceChrome.tsx';
+import { EditableWorkspaceName, WorkspaceLogoLink, WorkspaceNav } from '../WorkspaceChrome.tsx';
 import { WORDS } from '../words.ts';
 
 const AppearancePage = lazy(() => import('./AppearancePage.tsx').then((m) => ({ default: m.AppearancePage })));
@@ -177,12 +173,7 @@ export function Workspace() {
 				{/* Left pane: matches BuildPage and WorkspaceHome's light canvas sidebar and 60px top bar. */}
 				<Stack w={256} gap={0} style={{ flex: 'none', minHeight: 0 }}>
 					<Group px="md" h={60} gap="xs" wrap="nowrap">
-						<Tooltip label="Back to home">
-							<ActionIcon variant="subtle" color="gray" component={Link} to={`/w/${ws}`} aria-label="Back to home">
-								<IconArrowLeft size={18} />
-							</ActionIcon>
-						</Tooltip>
-						<SchemeLogo layout="inline" height={24} />
+						<WorkspaceLogoLink ws={ws} />
 					</Group>
 					<ScrollArea style={{ flex: 1, minHeight: 0 }} px="xs" pb="md">
 						<Stack gap="md" pt={4}>
@@ -239,10 +230,7 @@ export function Workspace() {
 								{section}
 							</Text>
 						</Group>
-						<Group gap="xs" wrap="nowrap" style={{ flex: 'none' }}>
-							<NotificationsBell ws={ws} />
-							<AccountMenu />
-						</Group>
+						<WorkspaceNav ws={ws} active="workspace" builder />
 					</Group>
 					<Paper
 						withBorder

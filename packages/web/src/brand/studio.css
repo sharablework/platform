@@ -264,6 +264,99 @@ body {
 	background-color: var(--mantine-color-default-hover);
 }
 
+/* Clickable Sharable logo in workspace top bars: returns to workspace home from any screen. */
+.sharable-logo-link {
+	display: inline-flex;
+	align-items: center;
+	flex: none;
+	text-decoration: none;
+	border-radius: 8px;
+	padding: 4px 6px;
+	margin-left: -6px;
+	transition:
+		opacity 120ms ease,
+		background-color 120ms ease;
+}
+.sharable-logo-link:hover {
+	background-color: var(--mantine-color-default-hover);
+}
+.sharable-logo-link:focus-visible {
+	outline: 2px solid #34b0d8;
+	outline-offset: 2px;
+}
+
+/* Branded white OAuth button (e.g. Connect Salesforce with the Salesforce Cloud mark). */
+.sharable-connect-btn-branded {
+	background-color: #ffffff;
+	color: #1f2937;
+	border: 1px solid #d0d5dd;
+	font-weight: 600;
+	box-shadow: 0 1px 2px rgb(16 24 40 / 0.06);
+	transition:
+		background-color 120ms ease,
+		border-color 120ms ease,
+		box-shadow 120ms ease;
+}
+.sharable-connect-btn-branded:hover:not(:disabled, [data-disabled]) {
+	background-color: #f9fafb;
+	border-color: #b8c0cc;
+	color: #111827;
+	box-shadow: 0 2px 4px rgb(16 24 40 / 0.08);
+}
+.sharable-connect-btn-branded:active:not(:disabled, [data-disabled]) {
+	background-color: #f3f4f6;
+}
+
+/* Structured custom domain input: `https://` + editable subdomain + `.my.salesforce.com`. */
+.sharable-domain-input {
+	display: flex;
+	align-items: stretch;
+	width: 100%;
+	min-height: 32px;
+	border-radius: var(--mantine-radius-sm);
+	border: 1px solid var(--mantine-color-default-border);
+	background: var(--mantine-color-body);
+	overflow: hidden;
+	transition:
+		border-color 120ms ease,
+		box-shadow 120ms ease;
+}
+.sharable-domain-input:focus-within {
+	border-color: var(--mantine-primary-color-filled);
+	box-shadow: 0 0 0 2px color-mix(in srgb, var(--mantine-primary-color-filled) 20%, transparent);
+}
+.sharable-domain-addon {
+	display: inline-flex;
+	align-items: center;
+	padding: 0 8px;
+	font-size: 12px;
+	color: var(--mantine-color-dimmed);
+	background: var(--mantine-color-default-hover);
+	white-space: nowrap;
+	user-select: none;
+	flex: none;
+}
+.sharable-domain-prefix {
+	border-right: 1px solid var(--mantine-color-default-border);
+}
+.sharable-domain-suffix {
+	border-left: 1px solid var(--mantine-color-default-border);
+}
+.sharable-domain-field {
+	flex: 1;
+	min-width: 64px;
+	border: 0;
+	outline: 0;
+	background: transparent;
+	color: var(--mantine-color-text);
+	font: inherit;
+	font-size: 12px;
+	padding: 4px 8px;
+}
+.sharable-domain-field::placeholder {
+	color: var(--mantine-color-placeholder);
+}
+
 /* Project cards below the hero on the workspace home. */
 .sharable-project-card {
 	display: flex;

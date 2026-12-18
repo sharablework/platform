@@ -4,7 +4,7 @@
  * panel is the Studio's, beside the app.
  */
 
-import { Anchor, Box, Group, Paper, Stack, Tooltip } from '@mantine/core';
+import { Box, Group, Paper, Stack } from '@mantine/core';
 import type { ActiveScreenInfo, InspectJumpRequest, LiveTrailPulse } from '@sharablework/machine';
 import type { AppDef, GridLayout, PageDef } from '@sharablework/metadata';
 import { ApiError, api, appSource, previewSource, useAppRuntime } from '@sharablework/renderer';
@@ -19,8 +19,7 @@ import {
 } from '@sharablework/runtime';
 import { Button } from '@sharablework/ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
-import { SchemeLogo } from '../brand/Logo.tsx';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import {
 	BuilderBar,
 	PREVIEW_COMMAND,
@@ -38,6 +37,7 @@ import { AddBlockPanel, BlockPanel, PageSettingsPanel } from '../design/PagePane
 import { useSaveDefinition } from '../design/useDefinition.ts';
 import { notificationsAdapter } from '../notifications-adapter.ts';
 import { SignIn } from '../SignIn.tsx';
+import { WorkspaceLogoLink } from '../WorkspaceChrome.tsx';
 import { RequestAccess } from './RequestAccess.tsx';
 
 /** `visitor`: opened without signing in (an app shared with anyone, or a public form). */
@@ -401,11 +401,7 @@ export function AppRuntimePage({ preview = false, visitor = false }: { preview?:
 	return (
 		<Stack h="100dvh" gap={0} className="sharable-surround">
 			<Group px="md" gap="md" wrap="nowrap">
-				<Tooltip label="Your apps">
-					<Anchor component={Link} to={`/w/${ws}`} aria-label="Your apps" style={{ display: 'flex', flex: 'none' }}>
-						<SchemeLogo layout="inline" height={24} />
-					</Anchor>
-				</Tooltip>
+				<WorkspaceLogoLink ws={ws} />
 				<BuilderBar ws={ws} app={runtime.app.slug} state={builder} onCommand={command} />
 			</Group>
 			<Box px={12} pb={12} style={{ flex: 1, minHeight: 0 }}>

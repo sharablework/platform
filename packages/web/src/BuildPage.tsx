@@ -39,7 +39,6 @@ import { relativeTime } from '@sharablework/runtime';
 import {
 	IconAlertTriangle,
 	IconArrowBackUp,
-	IconArrowLeft,
 	IconCheck,
 	IconChevronDown,
 	IconChevronRight,
@@ -52,8 +51,8 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { SchemeLogo } from './brand/Logo.tsx';
 import { type Conversation, ResizeHandle, useBuildPaneWidth } from './build-layout.tsx';
+import { OAuthConnectControls } from './ConnectorConnectControls.tsx';
 import {
 	BuilderBar,
 	PREVIEW_COMMAND,
@@ -64,9 +63,12 @@ import {
 	type PreviewState,
 } from './design/BuilderBar.tsx';
 import { BuildInspectHost } from './design/BuildInspectHost.tsx';
+import { openOAuthPopup, popupReturnTo, waitForOAuthPopup } from './oauth-popup.ts';
 import { PromptInput } from './PromptInput.tsx';
 import { clearPendingPrompt } from './pending-prompt.ts';
+import { canBuild, useMe } from './session.tsx';
 import { Markdown } from './studio/Markdown.tsx';
+import { EditableWorkspaceName, WorkspaceLogoLink, WorkspaceNav } from './WorkspaceChrome.tsx';
 
 interface Step {
 	id: string;
@@ -123,6 +125,11 @@ export function BuildPage() {
 	const routeApp = search.get('app') ?? undefined;
 	const navigate = useNavigate();
 	const qc = useQueryClient();
+	const me = useMe();
+	const workspace = me.data?.workspaces.find((w) => w.slug === ws || w.id === ws);
+	const builder = canBuild(workspace?.role);
+	const canRename = workspace?.role === 'owner' || workspace?.role === 'admin';
+	const workspaceName = workspace?.name ?? ws;
 	const status = useQuery({
 		queryKey: ['assistant', ws],
 		queryFn: () => api.get<{ available: boolean }>(`/api/admin/v1/w/${ws}/assistant`),
@@ -468,14 +475,7 @@ export function BuildPage() {
 		<Group h="100vh" gap={0} wrap="nowrap" align="stretch" className="sharable-surround">
 			<Stack w={width} gap={0} style={{ flex: 'none' }}>
 				<Group px="md" h={60} justify="space-between" wrap="nowrap">
-					<Group gap="xs" wrap="nowrap">
-						<Tooltip label="Back to workspace">
-							<ActionIcon variant="subtle" color="gray" component={Link} to={`/w/${ws}`} aria-label="Back">
-								<IconArrowLeft size={18} />
-							</ActionIcon>
-						</Tooltip>
-						<SchemeLogo layout="inline" height={24} />
-					</Group>
+					<WorkspaceLogoLink ws={ws} />
 					{app && (
 						<ProjectChatsMenu
 							ws={ws}
@@ -579,7 +579,13 @@ export function BuildPage() {
 											app={app}
 											prompt={c}
 											waiting={!busy && i === items.length - 1}
-											onContinue={(label) => void send(`I've connected ${label}. Please continue.`)}
+											onContinue={(label) => {
+												setConnectError(undefined);
+												setAdminNeeded(undefined);
+												void send(`I've connected ${label}. Please continue.`);
+											}}
+											onConnectError={(message) => setConnectError(message)}
+											onAdminNeeded={(connector) => setAdminNeeded(connector)}
 										/>
 									))}
 									{item.error && (
@@ -719,8 +725,8 @@ export function BuildPage() {
 			<ResizeHandle width={width} onWidth={setWidth} onDragging={setDragging} />
 			<Stack style={{ flex: 1, minWidth: 0 }} gap={0} pr={12} pb={12}>
 				{/* The builder's bar: Sharable's, on the canvas in line with the chat's header, above the app's card. */}
-				<Group h={60} wrap="nowrap">
-					{app && preview && (
+				{app && preview ? (
+					<Group h={60} wrap="nowrap">
 						<BuilderBar
 							ws={ws}
 							app={app}
@@ -730,8 +736,13 @@ export function BuildPage() {
 							}
 							onAskAi={(prompt) => void send(prompt)}
 						/>
-					)}
-				</Group>
+					</Group>
+				) : (
+					<Group h={60} justify="space-between" wrap="nowrap" px={4}>
+						<EditableWorkspaceName ws={ws} name={workspaceName} canEdit={canRename} />
+						<WorkspaceNav ws={ws} builder={builder} />
+					</Group>
+				)}
 				<Paper
 					withBorder
 					radius={20}
@@ -770,10 +781,10 @@ export function BuildPage() {
 							/>
 						</BuildInspectHost>
 					) : (
-						// While the assistant works, the glow moves: the app is on its way.
+						// Consistent calm pulse with the workspace home; `data-thinking` marks active builds.
 						<Center
 							h="100%"
-							className={`sharable-hero sharable-hero-panel${busy ? ' sharable-hero-alive' : ''}`}
+							className="sharable-hero sharable-hero-panel sharable-hero-alive sharable-home-hero"
 							p="xl"
 							data-thinking={busy || undefined}
 						>
@@ -993,8 +1004,8 @@ interface ExistingConnection {
 }
 
 /**
- * Interactive card rendered in the build chat whenever the assistant calls `connect`: starts a fresh OAuth sign-in
- * (bringing the person right back to this chat) or accepts an API key directly without ever putting it in the chat.
+ * Interactive card rendered in the build chat whenever the assistant calls `connect`: opens an OAuth sign-in
+ * popup (keeping this build chat right where it is) or accepts an API key directly without putting it in the chat.
  */
 function ConnectCard({
 	ws,
@@ -1003,6 +1014,8 @@ function ConnectCard({
 	prompt,
 	waiting,
 	onContinue,
+	onConnectError,
+	onAdminNeeded,
 }: {
 	ws: string;
 	conversation?: string;
@@ -1010,6 +1023,8 @@ function ConnectCard({
 	prompt: ConnectPrompt;
 	waiting: boolean;
 	onContinue: (label: string) => void;
+	onConnectError: (message: string) => void;
+	onAdminNeeded: (connector: string) => void;
 }) {
 	const qc = useQueryClient();
 	const env = prompt.environment ?? 'production';
@@ -1038,22 +1053,63 @@ function ConnectCard({
 		() => prompt.site ?? localStorage.getItem(`sharable:site:${prompt.connectorName}`) ?? '',
 	);
 	const [apiKey, setApiKey] = useState('');
+	const [waitingForPopup, setWaitingForPopup] = useState(false);
+	const cancelWaitRef = useRef<(() => void) | null>(null);
 	const returnTo = conversation
 		? `/w/${ws}/build/${encodeURIComponent(conversation)}${app ? `?app=${encodeURIComponent(app)}` : ''}`
 		: `/w/${ws}/build`;
 
+	useEffect(() => {
+		return () => {
+			cancelWaitRef.current?.();
+		};
+	}, []);
+
 	const startOAuth = useMutation({
-		mutationFn: () => {
-			const trimmed = site.trim();
-			if (avail?.site) localStorage.setItem(`sharable:site:${connectorSlug}`, trimmed);
-			return api.post<{ url: string }>(`/api/admin/v1/w/${ws}/connections/start${envQuery}`, {
+		mutationFn: async ({
+			site: chosenSite,
+			popup,
+			attempt,
+		}: {
+			site?: string;
+			popup: Window | null;
+			attempt: string;
+		}) => {
+			const trimmed = chosenSite?.trim() ?? '';
+			const r = await api.post<{ url: string }>(`/api/admin/v1/w/${ws}/connections/start${envQuery}`, {
 				connector: connectorSlug,
-				returnTo,
+				returnTo: popup ? popupReturnTo(attempt) : returnTo,
 				...(trimmed ? { site: trimmed } : {}),
 			});
+			return { url: r.url, popup, attempt };
 		},
-		onSuccess: (r) => {
-			window.location.href = r.url;
+		onSuccess: ({ url, popup, attempt }) => {
+			if (!popup || popup.closed) {
+				window.location.href = url;
+				return;
+			}
+			popup.location.href = url;
+			popup.focus();
+			cancelWaitRef.current?.();
+			setWaitingForPopup(true);
+			const handle = waitForOAuthPopup(popup, attempt);
+			cancelWaitRef.current = handle.cancel;
+			void handle.promise.then((outcome) => {
+				if (cancelWaitRef.current === handle.cancel) cancelWaitRef.current = null;
+				setWaitingForPopup(false);
+				void qc.invalidateQueries({ queryKey: ['connections', ws] });
+				if ('cancelled' in outcome) return;
+				if (outcome.adminNeeded) onAdminNeeded(outcome.adminNeeded);
+				else if (outcome.connectError) onConnectError(outcome.connectError);
+				else if (outcome.connected) onContinue(prompt.connector);
+			});
+		},
+		onError: (_err, vars) => {
+			try {
+				vars.popup?.close();
+			} catch {
+				// Ignore popup close errors.
+			}
 		},
 	});
 
@@ -1154,44 +1210,33 @@ function ConnectCard({
 			<Text size="xs" fw={700} c="dimmed" tt="uppercase" mb={6}>
 				Connect {prompt.connector}
 			</Text>
-			<form
-				onSubmit={(e) => {
-					e.preventDefault();
-					startOAuth.mutate();
-				}}
-			>
-				<Stack gap="xs">
-					<Text size="sm">
-						Sign in on {prompt.connector}&apos;s page to connect your account. You&apos;ll come right back here when
-						done.
+			<Stack gap="xs">
+				<Text size="sm">
+					Sign in to {prompt.connector} in a popup window to connect your account. This page will stay right where it
+					is.
+				</Text>
+				{startOAuth.error instanceof Error && (
+					<Text size="xs" c="red">
+						{startOAuth.error.message}
 					</Text>
-					{avail?.site && (
-						<TextInput
-							size="xs"
-							label={avail.site.label}
-							placeholder={avail.site.placeholder}
-							description={avail.site.help}
-							value={site}
-							onChange={(e) => setSite(e.currentTarget.value)}
-						/>
-					)}
-					{startOAuth.error instanceof Error && (
-						<Text size="xs" c="red">
-							{startOAuth.error.message}
-						</Text>
-					)}
-					<Group gap="xs">
-						<Button
-							type="submit"
-							size="xs"
-							leftSection={<IconPlugConnected size={14} />}
-							loading={startOAuth.isPending}
-						>
-							Connect {prompt.connector}
-						</Button>
-					</Group>
-				</Stack>
-			</form>
+				)}
+				<OAuthConnectControls
+					connectorSlug={connectorSlug}
+					connectorLabel={prompt.connector}
+					siteMeta={avail?.site}
+					initialSite={prompt.site}
+					defaultSandbox={env !== 'production'}
+					loading={startOAuth.isPending}
+					waiting={waitingForPopup}
+					size="xs"
+					onConnect={(chosenSite) => {
+						// Open the popup synchronously inside the click handler so browsers never block it.
+						const popup = openOAuthPopup(prompt.connector);
+						const attempt = crypto.randomUUID();
+						startOAuth.mutate({ site: chosenSite, popup, attempt });
+					}}
+				/>
+			</Stack>
 		</Paper>
 	);
 }

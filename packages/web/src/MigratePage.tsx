@@ -24,7 +24,6 @@ import {
 } from '@mantine/core';
 import { api } from '@sharablework/renderer';
 import {
-	IconArrowLeft,
 	IconArrowRight,
 	IconCheck,
 	IconCopy,
@@ -36,8 +35,9 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router';
-import { SchemeLogo } from './brand/Logo.tsx';
 import { clearPendingHandoff, readPendingHandoff, readQueryHandoff } from './pending-handoff.ts';
+import { canBuild, useMe } from './session.tsx';
+import { EditableWorkspaceName, WorkspaceLogoLink, WorkspaceNav } from './WorkspaceChrome.tsx';
 
 interface BlueprintTable {
 	nativeName: string;
@@ -87,6 +87,11 @@ interface ConnectionSummary {
 export function MigratePage() {
 	const { ws = '' } = useParams();
 	const location = useLocation();
+	const me = useMe();
+	const workspace = me.data?.workspaces.find((w) => w.slug === ws || w.id === ws);
+	const builder = canBuild(workspace?.role);
+	const canRename = workspace?.role === 'owner' || workspace?.role === 'admin';
+	const workspaceName = workspace?.name ?? ws;
 
 	const [handoffToken, setHandoffToken] = useState<string | undefined>(() => {
 		const q = readQueryHandoff(location.search);
@@ -181,14 +186,19 @@ export function MigratePage() {
 	return (
 		<Stack mih="100vh" gap={0} className="sharable-surround" px={12} pb={24}>
 			<Group h={60} px="xs" justify="space-between" wrap="nowrap">
-				<Group gap="md">
-					<Link to={`/w/${ws}`} style={{ display: 'inline-flex', alignItems: 'center' }}>
-						<SchemeLogo layout="inline" height={24} />
-					</Link>
-					<Button component={Link} to={`/w/${ws}`} variant="subtle" size="xs" leftSection={<IconArrowLeft size={14} />}>
-						Back to workspace
-					</Button>
+				<Group gap="md" wrap="nowrap" style={{ minWidth: 0 }}>
+					<WorkspaceLogoLink ws={ws} />
+					<Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+						<EditableWorkspaceName ws={ws} name={workspaceName} canEdit={canRename} />
+						<Text size="sm" c="dimmed">
+							/
+						</Text>
+						<Text size="sm" c="dimmed" fw={500} truncate>
+							Port app
+						</Text>
+					</Group>
 				</Group>
+				<WorkspaceNav ws={ws} builder={builder} />
 			</Group>
 
 			<Paper

@@ -7,10 +7,10 @@
  * On the build page the preview is in a frame: it tells the page its state, and the page sends back what the builder
  * chose (`PreviewCommand`).
  */
-import { ActionIcon, Button, Group, Switch, Text, TextInput, Tooltip, UnstyledButton } from '@mantine/core';
-import { IconAdjustments, IconSettings } from '@tabler/icons-react';
+import { Button, Group, Switch, Text, TextInput, Tooltip, UnstyledButton } from '@mantine/core';
+import { IconAdjustments } from '@tabler/icons-react';
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { WorkspaceNav } from '../WorkspaceChrome.tsx';
 import { AppManageControls } from './AppManageControls.tsx';
 
 /** What the bar shows, from the preview. */
@@ -196,23 +196,8 @@ export function BuilderBar({
 						</Tooltip>
 					</>
 				)}
-				{state.canBuild && (
-					<>
-						<AppManageControls ws={ws} app={app} onAskAi={onAskAi} />
-						<Tooltip label="Workspace">
-							<ActionIcon
-								variant="subtle"
-								color="gray"
-								size="lg"
-								component={Link}
-								to={`/w/${ws}/workspace`}
-								aria-label="Workspace"
-							>
-								<IconSettings size={17} />
-							</ActionIcon>
-						</Tooltip>
-					</>
-				)}
+				{state.canBuild && <AppManageControls ws={ws} app={app} onAskAi={onAskAi} />}
+				<WorkspaceNav ws={ws} builder={state.canBuild} compact />
 			</Group>
 		</Group>
 	);

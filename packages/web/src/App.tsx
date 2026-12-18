@@ -9,6 +9,7 @@ import { applySurround, DEFAULT_SURROUND } from './brand/surround.ts';
 import { InvitePage } from './InvitePage.tsx';
 import { Landing } from './Landing.tsx';
 import { MigratePage } from './MigratePage.tsx';
+import { OAuthCompletePage } from './OAuthCompletePage.tsx';
 import { OAuthConsent } from './OAuthConsent.tsx';
 import { OutboxPage } from './OutboxPage.tsx';
 import { readPendingHandoff, readQueryHandoff, savePendingHandoff } from './pending-handoff.ts';
@@ -74,6 +75,8 @@ export function App() {
 	// An MCP client's authorization: sign in, then consent (§10.7).
 	if (pathname === '/oauth/sign-in') return <SignIn oauth />;
 	if (pathname === '/oauth/consent' && me.data) return <OAuthConsent />;
+	// Popup OAuth callback completion for external system connections (Salesforce, …).
+	if (pathname === '/oauth/connection-complete') return <OAuthCompletePage />;
 	// An invitation (§11.6.4), signed in or not.
 	if (pathname === '/invite') return <InvitePage />;
 	// The local outbox: emails that would have gone out (development only).

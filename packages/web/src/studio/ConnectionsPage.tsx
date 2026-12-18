@@ -29,8 +29,10 @@ import { ApiError, api } from '@sharablework/renderer';
 import { relativeTime } from '@sharablework/runtime';
 import { IconArrowLeft, IconFlask, IconPlugConnected, IconPlus, IconTable, IconTrash } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
+import { ConnectorIcon, OAuthConnectControls } from '../ConnectorConnectControls.tsx';
+import { openOAuthPopup, popupReturnTo, waitForOAuthPopup } from '../oauth-popup.ts';
 import { useMe } from '../session.tsx';
 import { type AdminRequestView, MessageToAdmin } from './AdminRequestPage.tsx';
 import { GitHubConnect } from './GitHubPanel.tsx';
@@ -114,53 +116,6 @@ function KeyModal({
 							disabled={!key.trim() || (Boolean(system.site) && !site.trim())}
 						>
 							Connect
-						</Button>
-					</Group>
-				</Stack>
-			</form>
-		</Modal>
-	);
-}
-
-/** Where this person's org signs in (Salesforce My Domain): asked once, remembered in this browser. */
-function SiteModal({
-	system,
-	busy,
-	error,
-	onClose,
-	onContinue,
-}: {
-	system: Available;
-	busy: boolean;
-	error?: string;
-	onClose: () => void;
-	onContinue: (site: string) => void;
-}) {
-	const [site, setSite] = useState(() => localStorage.getItem(`sharable:site:${system.name}`) ?? '');
-	return (
-		<Modal opened onClose={onClose} title={`Connect ${system.label}`}>
-			<form
-				onSubmit={(e) => {
-					e.preventDefault();
-					onContinue(site);
-				}}
-			>
-				<Stack>
-					<TextInput
-						label={system.site?.label}
-						placeholder={system.site?.placeholder}
-						description={system.site?.help}
-						value={site}
-						onChange={(e) => setSite(e.currentTarget.value)}
-						error={error}
-						data-autofocus
-					/>
-					<Group justify="flex-end">
-						<Button variant="default" onClick={onClose}>
-							Cancel
-						</Button>
-						<Button type="submit" loading={busy}>
-							Continue to {system.label}
 						</Button>
 					</Group>
 				</Stack>
@@ -291,24 +246,80 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 	});
 	const keepEnv = () => {
 		if (!only) setSearch(inSandbox ? { env } : {});
+		setPopupError(undefined);
+		setPopupAdminNeeded(undefined);
+		setPopupConnected(undefined);
 	};
-	// Systems where each org signs in at its own address (Salesforce My Domain) ask for it first.
-	const [asking, setAsking] = useState<Available | null>(null);
+	const [waitingConnector, setWaitingConnector] = useState<string | null>(null);
+	const [popupError, setPopupError] = useState<string | undefined>();
+	const [popupAdminNeeded, setPopupAdminNeeded] = useState<string | undefined>();
+	const [popupConnected, setPopupConnected] = useState<string | undefined>();
+	const cancelWaitRef = useRef<(() => void) | null>(null);
+	useEffect(() => {
+		return () => {
+			cancelWaitRef.current?.();
+		};
+	}, []);
+	const fallbackReturnTo = only
+		? `${window.location.pathname}${window.location.search}`
+		: `/w/${ws}/workspace/connections${envQuery}`;
 	const connect = useMutation({
-		mutationFn: ({ connector, site }: { connector: string; site?: string }) => {
+		mutationFn: async ({
+			connector,
+			site,
+			popup,
+			attempt,
+		}: {
+			connector: string;
+			site?: string;
+			popup: Window | null;
+			attempt: string;
+		}) => {
 			if (site !== undefined) localStorage.setItem(`sharable:site:${connector}`, site);
-			return api.post<{ url: string }>(`/api/admin/v1/w/${ws}/connections/start${envQuery}`, {
+			const r = await api.post<{ url: string }>(`/api/admin/v1/w/${ws}/connections/start${envQuery}`, {
 				connector,
-				returnTo: only
-					? `${window.location.pathname}${window.location.search}`
-					: `/w/${ws}/workspace/connections${envQuery}`,
+				returnTo: popup ? popupReturnTo(attempt) : fallbackReturnTo,
 				...(site ? { site } : {}),
 			});
+			return { url: r.url, connector, popup, attempt };
 		},
-		onSuccess: (r) => {
-			window.location.href = r.url;
+		onSuccess: ({ url, connector, popup, attempt }) => {
+			if (!popup || popup.closed) {
+				window.location.href = url;
+				return;
+			}
+			popup.location.href = url;
+			popup.focus();
+			cancelWaitRef.current?.();
+			setWaitingConnector(connector);
+			const handle = waitForOAuthPopup(popup, attempt);
+			cancelWaitRef.current = handle.cancel;
+			void handle.promise.then((outcome) => {
+				if (cancelWaitRef.current === handle.cancel) cancelWaitRef.current = null;
+				setWaitingConnector(null);
+				void qc.invalidateQueries({ queryKey: ['connections', ws] });
+				void qc.invalidateQueries({ queryKey: ['admin-requests', ws] });
+				if ('cancelled' in outcome) return;
+				if (outcome.adminNeeded) {
+					setPopupAdminNeeded(outcome.adminNeeded);
+					setPopupError(undefined);
+				} else if (outcome.connectError) {
+					setPopupError(outcome.connectError);
+				} else if (outcome.connected) {
+					setPopupError(undefined);
+					setPopupAdminNeeded(undefined);
+					setPopupConnected(outcome.connected);
+				}
+			});
 		},
-		onError: (e) => notifications.show({ color: 'red', title: "Couldn't connect", message: (e as Error).message }),
+		onError: (e, vars) => {
+			try {
+				vars.popup?.close();
+			} catch {
+				// Ignore popup close errors.
+			}
+			notifications.show({ color: 'red', title: "Couldn't connect", message: (e as Error).message });
+		},
 	});
 	const remove = useMutation({
 		mutationFn: (id: string) => api.delete(`/api/admin/v1/w/${ws}/connections/${id}${envQuery}`),
@@ -316,11 +327,18 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 		onError: (e) => notifications.show({ color: 'red', message: (e as Error).message }),
 	});
 	const [keyFor, setKeyFor] = useState<Available | null>(null);
+	const startOAuth = (connector: string, label: string, site?: string) => {
+		const popup = openOAuthPopup(label);
+		const attempt = crypto.randomUUID();
+		connect.mutate({ connector, site, popup, attempt });
+	};
 	const start = (connector: string) => {
 		const a = q.data?.available.find((x) => x.name === connector);
 		if (a?.auth === 'apiKey') setKeyFor(a);
-		else if (a?.site) setAsking(a);
-		else connect.mutate({ connector });
+		else {
+			const remembered = a?.site ? (localStorage.getItem(`sharable:site:${connector}`) ?? undefined) : undefined;
+			startOAuth(connector, a?.label ?? connector, remembered || undefined);
+		}
 	};
 	// From the AI: "paste your key here".
 	const keyParam = search.get('key');
@@ -331,13 +349,14 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 	const navigate = useNavigate();
 	const returnTo = search.get('returnTo');
 	const safeReturnTo = returnTo?.startsWith(`/w/${ws}/`) ? returnTo : undefined;
-	const adminNeeded = search.get('adminNeeded');
-	const connectError = search.get('connectError');
-	const justConnected = search.get('connected');
+	const adminNeeded = popupAdminNeeded ?? search.get('adminNeeded');
+	const connectError = popupError ?? search.get('connectError');
+	const justConnected = popupConnected ?? search.get('connected');
 	if (q.isPending || envs.isPending) return <Loader />;
 	const all = q.data?.items ?? [];
 	const items = only ? all.filter((c) => c.name === only || c.connector === only) : all;
 	const available = q.data?.available ?? [];
+	const onlyAvail = only ? available.find((a) => a.name === only) : undefined;
 	if (only)
 		return (
 			<Stack gap="sm">
@@ -346,11 +365,22 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 						<Text size="sm" c="dimmed">
 							Nobody in this workspace is connected to {only} right now, so its tables can't be read.
 						</Text>
-						{available.some((a) => a.name === only) && (
-							<Button size="xs" leftSection={<IconPlugConnected size={14} />} onClick={() => start(only)}>
-								Connect
-							</Button>
-						)}
+						{onlyAvail &&
+							(onlyAvail.auth === 'apiKey' ? (
+								<Button size="xs" leftSection={<IconPlugConnected size={14} />} onClick={() => setKeyFor(onlyAvail)}>
+									Connect
+								</Button>
+							) : (
+								<OAuthConnectControls
+									connectorSlug={onlyAvail.name}
+									connectorLabel={onlyAvail.label}
+									siteMeta={onlyAvail.site}
+									loading={connect.isPending && connect.variables?.connector === onlyAvail.name}
+									waiting={waitingConnector === onlyAvail.name}
+									size="xs"
+									onConnect={(site) => startOAuth(onlyAvail.name, onlyAvail.label, site)}
+								/>
+							))}
 					</Stack>
 				) : (
 					items.map((c) => (
@@ -359,7 +389,9 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 							c={c}
 							health={q.data?.health?.[c.id]}
 							inSandbox={false}
-							connecting={connect.isPending}
+							connecting={
+								(connect.isPending && connect.variables?.connector === c.connector) || waitingConnector === c.connector
+							}
 							checking={check.isPending && check.variables === c.id}
 							onConnect={() => start(c.connector)}
 							onCheck={() => check.mutate(c.id)}
@@ -370,18 +402,6 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 				)}
 				{adding && <AddTables ws={ws} connection={adding} onClose={() => setAdding(null)} />}
 				{keyFor && <KeyModal ws={ws} system={keyFor} envQuery={envQuery} onClose={() => setKeyFor(null)} />}
-				{asking?.site && (
-					<SiteModal
-						system={asking}
-						busy={connect.isPending}
-						error={connect.error instanceof Error ? connect.error.message : undefined}
-						onClose={() => {
-							setAsking(null);
-							connect.reset();
-						}}
-						onContinue={(site) => connect.mutate({ connector: asking.name, site })}
-					/>
-				)}
 			</Stack>
 		);
 	return (
@@ -434,7 +454,9 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 							c={c}
 							health={q.data?.health?.[c.id]}
 							inSandbox={inSandbox}
-							connecting={connect.isPending}
+							connecting={
+								(connect.isPending && connect.variables?.connector === c.connector) || waitingConnector === c.connector
+							}
 							checking={check.isPending && check.variables === c.id}
 							onConnect={() => start(c.connector)}
 							onCheck={() => check.mutate(c.id)}
@@ -454,24 +476,38 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 						Salesforce.
 					</Text>
 				) : (
-					<Group>
+					<Group align="flex-start">
 						{available
 							.filter((a) => !items.some((c) => c.connector === a.name && c.mine))
-							.map((a) => (
-								<Button
-									key={a.name}
-									variant="default"
-									leftSection={<IconPlugConnected size={16} />}
-									onClick={() => start(a.name)}
-									loading={connect.isPending}
-								>
-									Connect {a.label}
-								</Button>
-							))}
+							.map((a) =>
+								a.auth === 'apiKey' ? (
+									<Button
+										key={a.name}
+										variant="default"
+										leftSection={<IconPlugConnected size={16} />}
+										onClick={() => setKeyFor(a)}
+									>
+										Connect {a.label}
+									</Button>
+								) : (
+									<OAuthConnectControls
+										key={a.name}
+										connectorSlug={a.name}
+										connectorLabel={a.label}
+										siteMeta={a.site}
+										defaultSandbox={inSandbox}
+										loading={connect.isPending && connect.variables?.connector === a.name}
+										waiting={waitingConnector === a.name}
+										size="sm"
+										onConnect={(site) => startOAuth(a.name, a.label, site)}
+									/>
+								),
+							)}
 					</Group>
 				)}
 				<Text size="xs" c="dimmed">
-					You sign in on the system's own page. Sharable keeps the sign-in encrypted and never sees your password.
+					You sign in on the system's own page in a popup window. Sharable keeps the sign-in encrypted and never sees
+					your password.
 				</Text>
 			</Stack>
 			<GitHubConnect ws={ws} admin={admin} />
@@ -490,18 +526,6 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 									)
 							: undefined
 					}
-				/>
-			)}
-			{asking?.site && (
-				<SiteModal
-					system={asking}
-					busy={connect.isPending}
-					error={connect.error instanceof Error ? connect.error.message : undefined}
-					onClose={() => {
-						setAsking(null);
-						connect.reset();
-					}}
-					onContinue={(site) => connect.mutate({ connector: asking.name, site })}
 				/>
 			)}
 		</Stack>
@@ -533,7 +557,7 @@ function ConnectionCard({
 		<Card withBorder padding="md">
 			<Group justify="space-between" wrap="nowrap">
 				<Group gap="sm" wrap="nowrap">
-					<IconPlugConnected size={20} />
+					<ConnectorIcon connector={c.connector} size={20} />
 					<div>
 						<Group gap={6}>
 							<Text fw={600}>{c.connectorLabel}</Text>

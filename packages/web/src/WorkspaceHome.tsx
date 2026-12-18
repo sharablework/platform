@@ -25,25 +25,16 @@ import {
 } from '@mantine/core';
 import { api } from '@sharablework/renderer';
 import { relativeTime } from '@sharablework/runtime';
-import {
-	IconApps,
-	IconArrowUpRight,
-	IconChevronDown,
-	IconFileText,
-	IconMessageCircle,
-	IconSettings,
-} from '@tabler/icons-react';
+import { IconApps, IconArrowUpRight, IconChevronDown, IconFileText, IconMessageCircle } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { SchemeLogo } from './brand/Logo.tsx';
 import { type Conversation, ResizeHandle, useBuildPaneWidth } from './build-layout.tsx';
-import { NotificationsBell } from './NotificationsBell.tsx';
 import { PromptInput } from './PromptInput.tsx';
 import { ProjectEmblem } from './project-icon.tsx';
 import { canBuild, useMe } from './session.tsx';
 import { TemplatesButton } from './studio/TemplatesButton.tsx';
-import { AccountMenu, EditableWorkspaceName } from './WorkspaceChrome.tsx';
+import { EditableWorkspaceName, WorkspaceLogoLink, WorkspaceNav } from './WorkspaceChrome.tsx';
 
 interface AppSummary {
 	id: string;
@@ -138,24 +129,7 @@ export function WorkspaceHome() {
 		</SimpleGrid>
 	);
 
-	const accountBarRight = (
-		<Group gap="xs" wrap="nowrap" style={{ flex: 'none' }}>
-			{builder && (
-				<Button
-					component={Link}
-					to={`/w/${ws}/workspace`}
-					leftSection={<IconSettings size={16} />}
-					variant="subtle"
-					color="gray"
-					size="sm"
-				>
-					Workspace
-				</Button>
-			)}
-			<NotificationsBell ws={ws} />
-			<AccountMenu />
-		</Group>
-	);
+	const accountBarRight = <WorkspaceNav ws={ws} active="home" builder={builder} />;
 
 	// Non-builder members don't have AI build chats or the builder prompt: keep the same light canvas and rounded card.
 	if (!builder) {
@@ -163,7 +137,7 @@ export function WorkspaceHome() {
 			<Stack h="100vh" gap={0} className="sharable-surround" px={12} pb={12}>
 				<Group h={60} px="xs" justify="space-between" wrap="nowrap">
 					<Group gap="md" wrap="nowrap" style={{ minWidth: 0 }}>
-						<SchemeLogo layout="inline" height={24} />
+						<WorkspaceLogoLink ws={ws} />
 						<EditableWorkspaceName ws={ws} name={workspaceName} canEdit={canRename} />
 					</Group>
 					{accountBarRight}
@@ -201,7 +175,7 @@ export function WorkspaceHome() {
 			{/* Left pane: matches BuildPage's width and header, listing all previous build chats across the workspace. */}
 			<Stack w={width} gap={0} style={{ flex: 'none', minHeight: 0 }}>
 				<Group px="md" h={60} justify="space-between" wrap="nowrap">
-					<SchemeLogo layout="inline" height={24} />
+					<WorkspaceLogoLink ws={ws} />
 				</Group>
 				<Box px="md" pb="xs">
 					<Text size="xs" fw={600} c="dimmed" tt="uppercase" style={{ letterSpacing: '0.04em' }}>

@@ -37,9 +37,9 @@ test('a chat before any app: formatted replies, a suggested reply, and kept on t
 	await page.keyboard.press('ArrowRight');
 	await expect(handle).toHaveAttribute('aria-valuenow', String(before + 24));
 
-	// Back to the apps: the chat waits under "Not built yet", and opens where it stopped.
+	// Back to the apps: clicking the Sharable logo returns to workspace home, where the chat waits under "Not built yet".
 	const url = page.url();
-	await page.getByRole('link', { name: 'Back' }).click();
+	await page.getByRole('link', { name: 'Sharable' }).click();
 	await expect(page.getByText('Not built yet')).toBeVisible();
 	await page.getByRole('link', { name: /A CRM for our sales team/ }).click();
 	await expect(page).toHaveURL(url);
@@ -84,8 +84,8 @@ test('workspace home shows all chats, projects below the fold open Build with AI
 	await page.waitForURL(/\/build\/run_/);
 	await expect(page.locator('b', { hasText: 'Who will use it?' })).toBeVisible();
 
-	// Back to workspace home: left pane lists previous chats, main pane has the hero prompt box and projects below.
-	await page.getByRole('link', { name: 'Back' }).click();
+	// Back to workspace home via the consistent Home navigation link: left pane lists previous chats, main pane has the hero prompt box and projects below.
+	await page.getByRole('link', { name: 'Home' }).click();
 	await expect(page).toHaveURL(new RegExp(`/w/${ws}$`));
 	await expect(page.getByLabel('What do you want to build?')).toBeVisible();
 	await expect(page.getByRole('link', { name: /Standalone booking app idea/ })).toBeVisible();
@@ -134,8 +134,136 @@ test('workspace home shows all chats, projects below the fold open Build with AI
 	await expect(page.getByText('Show open deals on the dashboard')).toHaveCount(0);
 
 	// Returning to Workspace Home shows ALL build chats in the left pane (CRM + standalone).
-	await page.getByRole('link', { name: 'Back' }).click();
+	await page.getByRole('link', { name: 'Home' }).click();
 	await expect(page.getByRole('link', { name: /Add a priority field to deals/ })).toBeVisible();
 	await expect(page.getByRole('link', { name: /Show open deals on the dashboard/ })).toBeVisible();
 	await expect(page.getByRole('link', { name: /Standalone booking app idea/ })).toBeVisible();
+});
+
+test('Salesforce connect card uses branded button, Advanced popover for sandbox/domain, and popup OAuth', async ({
+	page,
+}) => {
+	const r = await page.request.post('/api/auth/sign-in/email', {
+		data: { email: 'owner@example.com', password: 'password-1234' },
+	});
+	expect(r.ok()).toBe(true);
+	const ws = (await (await page.request.get('/api/me')).json()).workspaces[0].slug;
+
+	let connected = false;
+	const startPayloads: Record<string, unknown>[] = [];
+
+	await page.route(`**/api/admin/v1/w/${ws}/assistant/conversations/run_sf_test`, (route) =>
+		route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify({
+				id: 'run_sf_test',
+				title: 'Salesforce pipeline dashboard',
+				app: null,
+				items: [
+					{ role: 'user', text: 'Build a Salesforce pipeline dashboard' },
+					{
+						role: 'assistant',
+						text: 'Let me connect to Salesforce first.',
+						tools: [{ name: 'connect', title: 'Connect a system', detail: 'salesforce' }],
+						connects: [
+							{
+								connector: 'Salesforce',
+								connectorName: 'salesforce',
+								url: 'https://login.salesforce.com/services/oauth2/authorize?state=stub',
+							},
+						],
+					},
+				],
+			}),
+		}),
+	);
+
+	await page.route(`**/api/admin/v1/w/${ws}/connections`, (route) =>
+		route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify({
+				available: [
+					{
+						name: 'salesforce',
+						label: 'Salesforce',
+						site: {
+							label: 'Your Salesforce address',
+							placeholder: 'acme.my.salesforce.com',
+							help: 'The address you open Salesforce at.',
+						},
+					},
+				],
+				items: connected
+					? [
+							{
+								id: 'con_sf_1',
+								name: 'salesforce',
+								connector: 'salesforce',
+								connectorLabel: 'Salesforce',
+								account: 'Ada Admin',
+								status: 'active',
+								mine: true,
+							},
+						]
+					: [],
+			}),
+		}),
+	);
+
+	await page.route(`**/api/admin/v1/w/${ws}/connections/start`, async (route) => {
+		const body = route.request().postDataJSON() as Record<string, unknown>;
+		startPayloads.push(body);
+		connected = true;
+		const returnTo = String(body.returnTo ?? '/');
+		const sep = returnTo.includes('?') ? '&' : '?';
+		await route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify({ url: `${returnTo}${sep}connected=con_sf_1` }),
+		});
+	});
+
+	await page.goto(`/w/${ws}/build/run_sf_test`);
+
+	// Empty right pane uses the exact same calm pulse classes as workspace home.
+	await expect(page.locator('.sharable-hero.sharable-hero-panel.sharable-hero-alive.sharable-home-hero')).toBeVisible();
+
+	// Branded white Connect Salesforce button + Advanced gear button; overloaded inline address text is gone.
+	const connectBtn = page.getByRole('button', { name: 'Connect Salesforce' });
+	await expect(connectBtn).toBeVisible();
+	await expect(connectBtn).toHaveClass(/sharable-connect-btn-branded/);
+	await expect(page.getByText('Leave it empty for login.salesforce.com')).toHaveCount(0);
+
+	// Open Advanced popover: check prefix/suffix structure and Sandbox toggle.
+	await page.getByRole('button', { name: 'Advanced Salesforce options' }).click();
+	const popover = page.getByRole('dialog');
+	await expect(popover.getByText('https://', { exact: true })).toBeVisible();
+	await expect(popover.getByText('.my.salesforce.com', { exact: true })).toBeVisible();
+
+	const subdomain = popover.getByRole('textbox', { name: 'Salesforce subdomain' });
+	await subdomain.fill('acme--dev');
+	await popover.getByRole('switch', { name: 'Sandbox' }).click();
+	await expect(popover.getByText('.sandbox.my.salesforce.com', { exact: true })).toBeVisible();
+	await expect(popover.getByText('Sign-in address: https://acme--dev.sandbox.my.salesforce.com')).toBeVisible();
+	await popover.getByRole('button', { name: 'Done' }).click();
+	await expect(page.getByText('Using https://acme--dev.sandbox.my.salesforce.com')).toBeVisible();
+
+	// Clicking Connect Salesforce opens a popup window without navigating the build view away, then resumes chat.
+	const buildUrl = page.url();
+	const popupPromise = page.waitForEvent('popup');
+	await connectBtn.click();
+	const popup = await popupPromise;
+	await popup.waitForEvent('close');
+
+	expect(page.url()).toBe(buildUrl);
+	expect(startPayloads).toHaveLength(1);
+	expect(startPayloads[0]).toMatchObject({
+		connector: 'salesforce',
+		site: 'acme--dev.sandbox.my.salesforce.com',
+	});
+	expect(String(startPayloads[0].returnTo)).toMatch(/^\/oauth\/connection-complete\?attempt=/);
+	await expect(page.getByText('Salesforce connected')).toBeVisible();
+	await expect(page.getByText("I've connected Salesforce. Please continue.")).toBeVisible();
 });
