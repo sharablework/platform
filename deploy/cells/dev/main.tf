@@ -120,6 +120,11 @@ module "api" {
   github_app_slug      = var.github_app_slug
 }
 
+resource "random_password" "smoke_test_token" {
+  length  = 32
+  special = false
+}
+
 module "web" {
   source         = "../../modules/web"
   providers      = { aws = aws, aws.us_east_1 = aws.us_east_1 }
@@ -132,6 +137,7 @@ module "web" {
 
   public_rate_limit_per_5_minutes = var.public_rate_limit_per_5_minutes
   enable_site_domains             = var.enable_site_domains
+  smoke_test_token                = random_password.smoke_test_token.result
 }
 
 # What the release workflow needs, so it never parses state.
@@ -162,4 +168,10 @@ resource "aws_ssm_parameter" "release" {
   name  = "/sharable/${var.cell}/${each.key}"
   type  = "String"
   value = each.value
+}
+
+resource "aws_ssm_parameter" "smoke_test_token" {
+  name  = "/sharable/${var.cell}/smoke_test_token"
+  type  = "String"
+  value = random_password.smoke_test_token.result
 }
