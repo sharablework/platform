@@ -1,6 +1,15 @@
 /** Client for the Studio assistant: a turn is a POST answered with server-sent events. */
 import { ApiError } from './client.ts';
 
+export interface ConnectPrompt {
+	connector: string;
+	connectorName: string;
+	url: string;
+	auth?: 'apiKey';
+	environment?: string;
+	site?: string;
+}
+
 export type AssistantEvent =
 	| { type: 'conversation'; id: string; title: string }
 	| { type: 'text'; delta: string }
@@ -15,6 +24,7 @@ export type AssistantEvent =
 	  }
 	| { type: 'app'; app: string; preview: string }
 	| { type: 'plan'; steps: string[] }
+	| { type: 'connect'; connect: ConnectPrompt }
 	| { type: 'suggestion'; text: string }
 	| { type: 'done'; stopReason: string }
 	| { type: 'error'; message: string };

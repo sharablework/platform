@@ -15,6 +15,22 @@ import { BUILDER_GUIDE } from './generated/builder-guide.ts';
 import { builderTools } from './mcp/builder.ts';
 import { appPaths, type ToolContext, type ToolDef } from './mcp/common.ts';
 
+/** A prompt to connect an external system, shown as an interactive card in the build chat. */
+export interface ConnectPrompt {
+	/** Display label of the system, e.g. "Salesforce". */
+	connector: string;
+	/** Connector slug, e.g. "salesforce", used to start a fresh sign-in from the chat. */
+	connectorName: string;
+	/** Sign-in or API-key URL returned by the connect tool. */
+	url: string;
+	/** Present when the connector uses an API key instead of OAuth sign-in. */
+	auth?: 'apiKey';
+	/** Optional sandbox environment name. */
+	environment?: string;
+	/** Optional site/domain (e.g. Salesforce My Domain) passed to `connect`. */
+	site?: string;
+}
+
 export type AssistantEvent =
 	| { type: 'conversation'; id: string; title: string }
 	| { type: 'text'; delta: string }
@@ -30,6 +46,8 @@ export type AssistantEvent =
 	| { type: 'app'; app: string; preview: string }
 	/** A plan for the person to agree to before anything is built; the turn ends with it. */
 	| { type: 'plan'; steps: string[] }
+	/** A system connection the person needs to complete (OAuth sign-in or API key). */
+	| { type: 'connect'; connect: ConnectPrompt }
 	/** The answer the assistant expects to its question, offered in the person's message box (Tab takes it). */
 	| { type: 'suggestion'; text: string }
 	| { type: 'done'; stopReason: string }
@@ -104,13 +122,36 @@ const SuggestInput = z.object({ reply: z.string().trim().min(1).max(300) });
 
 /** What a tool call is about, in a few words, for the activity list ("Create a table · Bookings"). */
 function detailOf(input: Record<string, unknown>): string | undefined {
-	for (const k of ['label', 'name', 'slug', 'app', 'table', 'recordType', 'asset']) {
+	for (const k of ['label', 'name', 'slug', 'app', 'table', 'recordType', 'asset', 'connector']) {
 		const v = input[k];
 		// API names read as words ("yoga_class" → "yoga class"): makers never see them.
 		if (typeof v === 'string' && v)
 			return k === 'label' || k === 'name' ? v.replace(/_/g, ' ') : v.replace(/[_-]/g, ' ');
 	}
 	return undefined;
+}
+
+/** Pull a ConnectPrompt out of a `connect` tool call's input and result (works for both live turns and saved transcripts). */
+function connectPromptFrom(input: Record<string, unknown>, out: unknown): ConnectPrompt | undefined {
+	if (!out || typeof out !== 'object') return undefined;
+	const r = out as Record<string, unknown>;
+	if (typeof r.connectUrl !== 'string' || !r.connectUrl) return undefined;
+	const connector = typeof r.connector === 'string' && r.connector ? r.connector : String(input.connector ?? 'System');
+	const connectorName =
+		typeof r.connectorName === 'string' && r.connectorName
+			? r.connectorName
+			: String(input.connector ?? connector).toLowerCase();
+	const auth = r.auth === 'apiKey' || /[?&]key=/.test(r.connectUrl) ? ('apiKey' as const) : undefined;
+	const environment = typeof input.environment === 'string' && input.environment ? input.environment : undefined;
+	const site = typeof input.site === 'string' && input.site ? input.site : undefined;
+	return {
+		connector,
+		connectorName,
+		url: r.connectUrl,
+		...(auth ? { auth } : {}),
+		...(environment ? { environment } : {}),
+		...(site ? { site } : {}),
+	};
 }
 
 function toolSchemas(tools: ToolDef[]): ModelTool[] {
@@ -151,7 +192,9 @@ export class Assistant {
 			app
 				? `The person has the app "${app}" open; requests are about it unless they say otherwise.`
 				: 'No app is open yet.',
-			'The person sees a live preview of the app beside this chat, so do not paste links; say when the preview is ready.',
+			'The person sees a live preview of the app beside this chat, so do not paste app or preview links; say when the preview is ready.',
+			'When you call `connect`, the chat shows a Connect card and button for the person — tell them to click it to sign in, and stop your turn without calling `get_connection` until they return.',
+			'For other links the person needs to open (such as Workspace secrets or an admin setup page), include them as clickable Markdown links `[label](url)`.',
 			'Keep replies short: a sentence or two between steps, and a plain summary at the end.',
 			`Before you change anything, call ${PLAN_TOOL} with the steps in plain words, and stop: the person agrees or ` +
 				'changes the plan in their next message. Then build it without asking again. Skip the plan only for one small ' +
@@ -187,10 +230,24 @@ export class Assistant {
 					text: string;
 					tools: { name: string; title: string; detail?: string }[];
 					plan?: string[];
+					connects?: ConnectPrompt[];
 					suggestion?: string;
 			  }
 		)[] = [];
 		const titles = new Map(this.tools.map((t) => [t.name, t.title]));
+		const toolResults = new Map<string, unknown>();
+		for (const m of row.messages as Message[]) {
+			if (m.role !== 'user' || !Array.isArray(m.content)) continue;
+			for (const b of m.content as { type: string; tool_use_id?: string; content?: string; is_error?: boolean }[]) {
+				if (b.type === 'tool_result' && b.tool_use_id && !b.is_error && typeof b.content === 'string') {
+					try {
+						toolResults.set(b.tool_use_id, JSON.parse(b.content));
+					} catch {
+						// Non-JSON tool results (such as plan confirmations) need no parsing.
+					}
+				}
+			}
+		}
 		for (const m of row.messages as Message[]) {
 			if (m.role === 'user') {
 				if (typeof m.content === 'string') items.push({ role: 'user', text: m.content });
@@ -205,7 +262,8 @@ export class Assistant {
 				continue;
 			}
 			const blocks =
-				(m.content as { type: string; text?: string; name?: string; input?: Record<string, unknown> }[]) ?? [];
+				(m.content as { type: string; id?: string; text?: string; name?: string; input?: Record<string, unknown> }[]) ??
+				[];
 			const text = blocks
 				.filter((b) => b.type === 'text')
 				.map((b) => b.text ?? '')
@@ -223,11 +281,18 @@ export class Assistant {
 					title: titles.get(b.name ?? '') ?? b.name ?? '',
 					detail: detailOf(b.input ?? {}),
 				}));
+			const connects = blocks
+				.filter((b) => b.type === 'tool_use' && b.name === 'connect' && b.id && !plan && !suggestion)
+				.map((b) => connectPromptFrom(b.input ?? {}, toolResults.get(b.id as string)))
+				.filter((x): x is ConnectPrompt => Boolean(x));
 			const last = items.at(-1);
 			if (last?.role === 'assistant') {
 				last.text += text;
 				last.tools.push(...tools);
 				if (plan) last.plan = plan;
+				if (connects.length) {
+					last.connects = [...(last.connects ?? []), ...connects];
+				}
 				if (suggestion) last.suggestion = suggestion;
 			} else
 				items.push({
@@ -235,6 +300,7 @@ export class Assistant {
 					text,
 					tools,
 					...(plan ? { plan } : {}),
+					...(connects.length ? { connects } : {}),
 					...(suggestion ? { suggestion } : {}),
 				});
 		}
@@ -437,6 +503,10 @@ export class Assistant {
 					const out = await tool.run(ctx, parsed.data as never);
 					results.push({ type: 'tool_result', tool_use_id: use.id, content: JSON.stringify(out) });
 					emit({ type: 'tool', id: use.id, name: use.name, title: tool.title, detail, status: 'done' });
+					if (use.name === 'connect') {
+						const prompt = connectPromptFrom(parsed.data as Record<string, unknown>, out);
+						if (prompt) emit({ type: 'connect', connect: prompt });
+					}
 					const touched =
 						(parsed.data as { app?: string; slug?: string }).app ??
 						(use.name === 'create_app' ? (parsed.data as { slug?: string }).slug : undefined);

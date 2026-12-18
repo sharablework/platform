@@ -51,26 +51,29 @@ function KeyModal({
 	system,
 	envQuery,
 	onClose,
+	onConnected,
 }: {
 	ws: string;
 	system: Available;
 	envQuery: string;
 	onClose: () => void;
+	onConnected?: (connection: string) => void;
 }) {
 	const qc = useQueryClient();
 	const [key, setKey] = useState('');
 	const [site, setSite] = useState('');
 	const save = useMutation({
 		mutationFn: () =>
-			api.post(`/api/admin/v1/w/${ws}/connections/start${envQuery}`, {
+			api.post<{ connection: string }>(`/api/admin/v1/w/${ws}/connections/start${envQuery}`, {
 				connector: system.name,
 				apiKey: key,
 				...(system.site ? { site } : {}),
 			}),
-		onSuccess: () => {
+		onSuccess: (r) => {
 			notifications.show({ color: 'teal', message: `${system.label} is connected.` });
 			void qc.invalidateQueries({ queryKey: ['connections', ws] });
 			onClose();
+			onConnected?.(r.connection);
 		},
 	});
 	return (
@@ -325,6 +328,9 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 		const a = keyParam ? q.data?.available.find((x) => x.name === keyParam) : undefined;
 		if (a?.auth === 'apiKey') setKeyFor(a);
 	}, [keyParam, q.data]);
+	const navigate = useNavigate();
+	const returnTo = search.get('returnTo');
+	const safeReturnTo = returnTo?.startsWith(`/w/${ws}/`) ? returnTo : undefined;
 	const adminNeeded = search.get('adminNeeded');
 	const connectError = search.get('connectError');
 	const justConnected = search.get('connected');
@@ -470,7 +476,22 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 			</Stack>
 			<GitHubConnect ws={ws} admin={admin} />
 			{adding && <AddTables ws={ws} connection={adding} onClose={() => setAdding(null)} />}
-			{keyFor && <KeyModal ws={ws} system={keyFor} envQuery={envQuery} onClose={() => setKeyFor(null)} />}
+			{keyFor && (
+				<KeyModal
+					ws={ws}
+					system={keyFor}
+					envQuery={envQuery}
+					onClose={() => setKeyFor(null)}
+					onConnected={
+						safeReturnTo
+							? (id) =>
+									navigate(
+										`${safeReturnTo}${safeReturnTo.includes('?') ? '&' : '?'}connected=${encodeURIComponent(id)}`,
+									)
+							: undefined
+					}
+				/>
+			)}
 			{asking?.site && (
 				<SiteModal
 					system={asking}

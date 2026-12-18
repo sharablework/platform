@@ -2,14 +2,16 @@
 import { Anchor, Code, Stack, Text, Title } from '@mantine/core';
 
 /** A little markdown, safely: headings, bullet lists, bold, and paragraphs. No HTML. */
+const SAFE_HREF = /^(https:\/\/|mailto:|http:\/\/(?:localhost|127\.0\.0\.1)(?:[:/]|$))/i;
+
 /**
  * Text blocks: a small, safe subset of Markdown, line by line. Headings (#, ##, ###), bulleted and numbered lists,
- * paragraphs, **bold**, *italic*, `code` and [links](https://…) (https and mailto only). Nothing becomes raw HTML. A
+ * paragraphs, **bold**, *italic*, `code`, [links](https://…) and bare https://… URLs. Nothing becomes raw HTML. A
  * numbered list split by blank lines keeps counting.
  */
 export function Markdown({ text }: { text: string }) {
 	const inline = (s: string, key: string) =>
-		s.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*\s][^*]*\*|\[[^\]]+\]\([^)\s]+\))/g).map((part, i) => {
+		s.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*\s][^*]*\*|\[[^\]]+\]\([^)\s]+\)|https?:\/\/[^\s<>()]+)/g).map((part, i) => {
 			const k = `${key}-${i}`;
 			if (part.startsWith('**') && part.endsWith('**') && part.length > 4) return <b key={k}>{part.slice(2, -2)}</b>;
 			if (part.startsWith('`') && part.endsWith('`') && part.length > 2)
@@ -17,13 +19,26 @@ export function Markdown({ text }: { text: string }) {
 			const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(part);
 			if (link) {
 				const href = link[2];
-				return /^(https:\/\/|mailto:)/i.test(href) ? (
+				return SAFE_HREF.test(href) ? (
 					<Anchor key={k} href={href} target="_blank" rel="noreferrer">
 						{link[1]}
 					</Anchor>
 				) : (
 					link[1]
 				);
+			}
+			if (/^https?:\/\//i.test(part)) {
+				const href = part.replace(/[.,;:!?]+$/, '');
+				const trail = part.slice(href.length);
+				if (SAFE_HREF.test(href))
+					return (
+						<span key={k}>
+							<Anchor href={href} target="_blank" rel="noreferrer" style={{ wordBreak: 'break-all' }}>
+								{href}
+							</Anchor>
+							{trail}
+						</span>
+					);
 			}
 			if (part.startsWith('*') && part.endsWith('*') && part.length > 2) return <i key={k}>{part.slice(1, -1)}</i>;
 			return part;

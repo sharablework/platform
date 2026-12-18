@@ -310,26 +310,40 @@ export function builderTools(core: Core): ToolDef[] {
 						undefined,
 						{ nextTool: 'list_connections' },
 					);
+				const fromStudio = ctx.host === 'sharable-studio' && Boolean(ctx.conversation);
+				const returnTo = fromStudio
+					? `/w/${p.workspaceSlug}/build/${encodeURIComponent(ctx.conversation as string)}`
+					: `/w/${p.workspaceSlug}/workspace/connections?from=claude${
+							p.environment === 'production' ? '' : `&env=${encodeURIComponent(p.environment)}`
+						}`;
 				// An API key is typed by the person in Workspace, never in the conversation.
 				if (connector.auth === 'apiKey')
 					return {
 						connector: connector.label,
-						connectUrl: `${ctx.webUrl}/w/${p.workspaceSlug}/workspace/connections?from=claude&key=${encodeURIComponent(connector.name)}${
+						connectorName: connector.name,
+						auth: 'apiKey' as const,
+						...(connector.help ? { help: connector.help } : {}),
+						connectUrl: `${ctx.webUrl}/w/${p.workspaceSlug}/workspace/connections?${
+							fromStudio ? `returnTo=${encodeURIComponent(returnTo)}` : 'from=claude'
+						}&key=${encodeURIComponent(connector.name)}${
 							p.environment === 'production' ? '' : `&env=${encodeURIComponent(p.environment)}`
 						}`,
-						say: `Open this link and paste your ${connector.label} API key there${connector.help ? ` (${connector.help})` : ''}. Don't paste it here.`,
+						say: fromStudio
+							? `A Connect ${connector.label} card is shown in the chat. Tell the person to connect there${connector.help ? ` (${connector.help})` : ''} — never ask them to paste a key in chat — and stop so they can connect.`
+							: `Open this link and paste your ${connector.label} API key there${connector.help ? ` (${connector.help})` : ''}. Don't paste it here.`,
 					};
 				const connectUrl = await core.connections.start(p, connector.name, {
 					redirectUri: `${ctx.apiUrl ?? ctx.webUrl}/api/connections/callback`,
-					returnTo: `/w/${p.workspaceSlug}/workspace/connections?from=claude${
-						p.environment === 'production' ? '' : `&env=${encodeURIComponent(p.environment)}`
-					}`,
+					returnTo,
 					...(a.site ? { site: a.site } : {}),
 				});
 				return {
 					connector: connector.label,
+					connectorName: connector.name,
 					connectUrl,
-					say: `Open this link and sign in to ${connector.label}. When it says you're connected, come back here.`,
+					say: fromStudio
+						? `A Connect ${connector.label} button is shown in the chat. Tell the person to click it to sign in; they will come straight back here once connected. Stop here and wait for them.`
+						: `Open this link and sign in to ${connector.label}. When it says you're connected, come back here.`,
 				};
 			},
 		}),

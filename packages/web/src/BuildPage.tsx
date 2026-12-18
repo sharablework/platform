@@ -22,17 +22,19 @@ import {
 	List,
 	Loader,
 	Paper,
+	PasswordInput,
 	Pill,
 	Popover,
 	ScrollArea,
 	Stack,
 	Text,
+	TextInput,
 	ThemeIcon,
 	Tooltip,
 	UnstyledButton,
 } from '@mantine/core';
 import type { ActiveScreenInfo, InspectJumpRequest, LiveTrailPulse } from '@sharablework/machine';
-import { ApiError, type AssistantEvent, api, streamTurn } from '@sharablework/renderer';
+import { ApiError, type AssistantEvent, api, type ConnectPrompt, streamTurn } from '@sharablework/renderer';
 import { relativeTime } from '@sharablework/runtime';
 import {
 	IconAlertTriangle,
@@ -44,9 +46,10 @@ import {
 	IconHistory,
 	IconMessageCircle,
 	IconPaperclip,
+	IconPlugConnected,
 	IconPlus,
 } from '@tabler/icons-react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { SchemeLogo } from './brand/Logo.tsx';
@@ -75,7 +78,14 @@ interface Step {
 
 type Item =
 	| { role: 'user'; text: string }
-	| { role: 'assistant'; text: string; steps: Step[]; error?: string; plan?: string[] };
+	| {
+			role: 'assistant';
+			text: string;
+			steps: Step[];
+			error?: string;
+			plan?: string[];
+			connects?: ConnectPrompt[];
+	  };
 
 interface Transcript {
 	id: string;
@@ -88,6 +98,7 @@ interface Transcript {
 				text: string;
 				tools: { title: string; detail?: string }[];
 				plan?: string[];
+				connects?: ConnectPrompt[];
 				suggestion?: string;
 		  }
 	)[];
@@ -126,6 +137,8 @@ export function BuildPage() {
 	const [attachments, setAttachments] = useState<Attachment[]>([]);
 	const [uploading, setUploading] = useState(false);
 	const [uploadError, setUploadError] = useState<string>();
+	const [connectError, setConnectError] = useState<string>();
+	const [adminNeeded, setAdminNeeded] = useState<string>();
 	const [width, setWidth] = useBuildPaneWidth();
 	const [dragging, setDragging] = useState(false);
 
@@ -208,6 +221,7 @@ export function BuildPage() {
 	const viewport = useRef<HTMLDivElement>(null);
 	const textarea = useRef<HTMLTextAreaElement>(null);
 	const started = useRef(false);
+	const resumedConnection = useRef<string | undefined>(undefined);
 	const abort = useRef<AbortController | null>(null);
 
 	// Synchronize when navigating between conversations or starting a new chat (ignoring the one this page just started).
@@ -240,6 +254,7 @@ export function BuildPage() {
 									role: 'assistant',
 									text: i.text,
 									...(i.plan ? { plan: i.plan } : {}),
+									...(i.connects?.length ? { connects: i.connects } : {}),
 									steps: i.tools.map((x, n) => ({
 										id: `${n}`,
 										title: x.title,
@@ -308,6 +323,16 @@ export function BuildPage() {
 					update((a) => {
 						a.plan = e.steps;
 					});
+				else if (e.type === 'connect')
+					update((a) => {
+						const next = [...(a.connects ?? [])];
+						const idx = next.findIndex(
+							(c) => c.connectorName === e.connect.connectorName && c.environment === e.connect.environment,
+						);
+						if (idx >= 0) next[idx] = e.connect;
+						else next.push(e.connect);
+						a.connects = next;
+					});
 				else if (e.type === 'suggestion') setSuggestion(e.text);
 				else if (e.type === 'error')
 					update((a) => {
@@ -357,6 +382,66 @@ export function BuildPage() {
 			{ replace: true },
 		);
 	}, [preview, inspectParam, trailParam, setSearch]);
+
+	// Returning from a system sign-in (OAuth callback): show any error/admin notice, or resume the chat once connected.
+	const connectErrorParam = search.get('connectError');
+	const adminNeededParam = search.get('adminNeeded');
+	useEffect(() => {
+		if (!connectErrorParam && !adminNeededParam) return;
+		if (connectErrorParam) setConnectError(connectErrorParam);
+		if (adminNeededParam) setAdminNeeded(adminNeededParam);
+		setSearch(
+			(s) => {
+				const next = new URLSearchParams(s);
+				next.delete('connectError');
+				next.delete('adminNeeded');
+				return next;
+			},
+			{ replace: true },
+		);
+	}, [connectErrorParam, adminNeededParam, setSearch]);
+
+	const connectedParam = search.get('connected');
+	useEffect(() => {
+		if (
+			!connectedParam ||
+			resumedConnection.current === connectedParam ||
+			loadingTranscript ||
+			busy ||
+			!status.data?.available ||
+			!conversation ||
+			conversation !== routeConversation ||
+			items.length === 0
+		)
+			return;
+		resumedConnection.current = connectedParam;
+		setConnectError(undefined);
+		setAdminNeeded(undefined);
+		void qc.invalidateQueries({ queryKey: ['connections', ws] });
+		setSearch(
+			(s) => {
+				const next = new URLSearchParams(s);
+				next.delete('connected');
+				return next;
+			},
+			{ replace: true },
+		);
+		const last = items.at(-1);
+		const label = last?.role === 'assistant' ? last.connects?.at(-1)?.connector : undefined;
+		void send(label ? `I've connected ${label}. Please continue.` : "I've connected it. Please continue.");
+	}, [
+		connectedParam,
+		loadingTranscript,
+		busy,
+		status.data,
+		conversation,
+		routeConversation,
+		items,
+		qc,
+		ws,
+		setSearch,
+		send,
+	]);
 
 	// Arriving with a prompt (home page, Fix with AI): start straight away, once.
 	useEffect(() => {
@@ -486,6 +571,17 @@ export function BuildPage() {
 											onChange={() => textarea.current?.focus()}
 										/>
 									)}
+									{item.connects?.map((c) => (
+										<ConnectCard
+											key={`${c.connectorName}:${c.environment ?? 'production'}`}
+											ws={ws}
+											conversation={conversation}
+											app={app}
+											prompt={c}
+											waiting={!busy && i === items.length - 1}
+											onContinue={(label) => void send(`I've connected ${label}. Please continue.`)}
+										/>
+									))}
 									{item.error && (
 										<Alert color="red" variant="light" p="xs">
 											{item.error}
@@ -496,6 +592,56 @@ export function BuildPage() {
 									)}
 								</Stack>
 							),
+						)}
+						{connectError && (
+							<Alert
+								color="red"
+								variant="light"
+								title="Connecting didn't work"
+								withCloseButton
+								onClose={() => setConnectError(undefined)}
+							>
+								{connectError}
+							</Alert>
+						)}
+						{adminNeeded && (
+							<Alert
+								color="orange"
+								variant="light"
+								title="Admin approval needed"
+								withCloseButton
+								onClose={() => setAdminNeeded(undefined)}
+							>
+								<Stack gap="xs">
+									<Text size="sm">
+										Your organization only lets apps an admin has approved connect. Ask your admin to approve Sharable,
+										or carry on with sample data meanwhile.
+									</Text>
+									<Group gap="xs">
+										<Button
+											size="xs"
+											component={Link}
+											to={`/w/${ws}/workspace/connections?adminNeeded=${encodeURIComponent(adminNeeded)}`}
+										>
+											Ask my admin
+										</Button>
+										<Button
+											size="xs"
+											variant="default"
+											disabled={busy}
+											onClick={() => {
+												const system = adminNeeded;
+												setAdminNeeded(undefined);
+												void send(
+													`Connecting ${system} requires admin approval. Can we ask my admin or use sample data?`,
+												);
+											}}
+										>
+											Continue with assistant
+										</Button>
+									</Group>
+								</Stack>
+							</Alert>
 						)}
 					</Stack>
 				</ScrollArea>
@@ -824,6 +970,228 @@ function PlanCard({
 					</Button>
 				</Group>
 			)}
+		</Paper>
+	);
+}
+
+interface AvailableConnector {
+	name: string;
+	label: string;
+	auth?: string;
+	help?: string;
+	site?: { label: string; placeholder: string; help: string };
+}
+
+interface ExistingConnection {
+	id: string;
+	name: string;
+	connector: string;
+	connectorLabel: string;
+	account: string | null;
+	status: 'active' | 'needs_reconnect' | 'retired';
+	mine: boolean;
+}
+
+/**
+ * Interactive card rendered in the build chat whenever the assistant calls `connect`: starts a fresh OAuth sign-in
+ * (bringing the person right back to this chat) or accepts an API key directly without ever putting it in the chat.
+ */
+function ConnectCard({
+	ws,
+	conversation,
+	app,
+	prompt,
+	waiting,
+	onContinue,
+}: {
+	ws: string;
+	conversation?: string;
+	app?: string;
+	prompt: ConnectPrompt;
+	waiting: boolean;
+	onContinue: (label: string) => void;
+}) {
+	const qc = useQueryClient();
+	const env = prompt.environment ?? 'production';
+	const envQuery = env !== 'production' ? `?env=${encodeURIComponent(env)}` : '';
+	const q = useQuery({
+		queryKey: ['connections', ws, env],
+		queryFn: () =>
+			api.get<{ available: AvailableConnector[]; items: ExistingConnection[] }>(
+				`/api/admin/v1/w/${ws}/connections${envQuery}`,
+			),
+	});
+	const avail = q.data?.available.find(
+		(a) => a.name === prompt.connectorName || a.label.toLowerCase() === prompt.connector.toLowerCase(),
+	);
+	const matches = (q.data?.items ?? []).filter(
+		(c) =>
+			c.status === 'active' &&
+			(c.connector === prompt.connectorName ||
+				c.connector === avail?.name ||
+				c.connectorLabel.toLowerCase() === prompt.connector.toLowerCase()),
+	);
+	const existing = matches.find((c) => c.mine) ?? matches[0];
+	const connectorSlug = avail?.name ?? prompt.connectorName;
+	const isApiKey = prompt.auth === 'apiKey' || avail?.auth === 'apiKey';
+	const [site, setSite] = useState(
+		() => prompt.site ?? localStorage.getItem(`sharable:site:${prompt.connectorName}`) ?? '',
+	);
+	const [apiKey, setApiKey] = useState('');
+	const returnTo = conversation
+		? `/w/${ws}/build/${encodeURIComponent(conversation)}${app ? `?app=${encodeURIComponent(app)}` : ''}`
+		: `/w/${ws}/build`;
+
+	const startOAuth = useMutation({
+		mutationFn: () => {
+			const trimmed = site.trim();
+			if (avail?.site) localStorage.setItem(`sharable:site:${connectorSlug}`, trimmed);
+			return api.post<{ url: string }>(`/api/admin/v1/w/${ws}/connections/start${envQuery}`, {
+				connector: connectorSlug,
+				returnTo,
+				...(trimmed ? { site: trimmed } : {}),
+			});
+		},
+		onSuccess: (r) => {
+			window.location.href = r.url;
+		},
+	});
+
+	const saveKey = useMutation({
+		mutationFn: () =>
+			api.post(`/api/admin/v1/w/${ws}/connections/start${envQuery}`, {
+				connector: connectorSlug,
+				apiKey,
+				...(avail?.site ? { site: site.trim() } : {}),
+			}),
+		onSuccess: () => {
+			setApiKey('');
+			void qc.invalidateQueries({ queryKey: ['connections', ws] });
+			onContinue(prompt.connector);
+		},
+	});
+
+	if (existing) {
+		return (
+			<Paper withBorder p="sm" radius="md">
+				<Group justify="space-between" gap="xs" wrap="nowrap">
+					<Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+						<ThemeIcon size={20} radius="xl" color="teal" variant="light" style={{ flex: 'none' }}>
+							<IconCheck size={13} />
+						</ThemeIcon>
+						<div style={{ minWidth: 0 }}>
+							<Text size="sm" fw={500} truncate>
+								{prompt.connector} connected
+							</Text>
+							{existing.account && (
+								<Text size="xs" c="dimmed" truncate>
+									As {existing.account}
+								</Text>
+							)}
+						</div>
+					</Group>
+					{waiting && (
+						<Button size="xs" onClick={() => onContinue(prompt.connector)}>
+							Continue
+						</Button>
+					)}
+				</Group>
+			</Paper>
+		);
+	}
+
+	if (isApiKey) {
+		return (
+			<Paper withBorder p="sm" radius="md">
+				<Text size="xs" fw={700} c="dimmed" tt="uppercase" mb={6}>
+					Connect {prompt.connector}
+				</Text>
+				<form
+					onSubmit={(e) => {
+						e.preventDefault();
+						saveKey.mutate();
+					}}
+				>
+					<Stack gap="xs">
+						{avail?.site && (
+							<TextInput
+								size="xs"
+								label={avail.site.label}
+								placeholder={avail.site.placeholder}
+								description={avail.site.help}
+								value={site}
+								onChange={(e) => setSite(e.currentTarget.value)}
+							/>
+						)}
+						<PasswordInput
+							size="xs"
+							label={connectorSlug === 'snowflake' ? 'Access token' : 'API key'}
+							description={avail?.help ?? `Stored encrypted in Sharable — never sent in the chat.`}
+							value={apiKey}
+							onChange={(e) => setApiKey(e.currentTarget.value)}
+							error={saveKey.error instanceof Error ? saveKey.error.message : undefined}
+							autoComplete="off"
+						/>
+						<Group gap="xs">
+							<Button
+								type="submit"
+								size="xs"
+								leftSection={<IconPlugConnected size={14} />}
+								loading={saveKey.isPending}
+								disabled={!apiKey.trim() || (Boolean(avail?.site) && !site.trim())}
+							>
+								Connect {prompt.connector}
+							</Button>
+						</Group>
+					</Stack>
+				</form>
+			</Paper>
+		);
+	}
+
+	return (
+		<Paper withBorder p="sm" radius="md">
+			<Text size="xs" fw={700} c="dimmed" tt="uppercase" mb={6}>
+				Connect {prompt.connector}
+			</Text>
+			<form
+				onSubmit={(e) => {
+					e.preventDefault();
+					startOAuth.mutate();
+				}}
+			>
+				<Stack gap="xs">
+					<Text size="sm">
+						Sign in on {prompt.connector}&apos;s page to connect your account. You&apos;ll come right back here when
+						done.
+					</Text>
+					{avail?.site && (
+						<TextInput
+							size="xs"
+							label={avail.site.label}
+							placeholder={avail.site.placeholder}
+							description={avail.site.help}
+							value={site}
+							onChange={(e) => setSite(e.currentTarget.value)}
+						/>
+					)}
+					{startOAuth.error instanceof Error && (
+						<Text size="xs" c="red">
+							{startOAuth.error.message}
+						</Text>
+					)}
+					<Group gap="xs">
+						<Button
+							type="submit"
+							size="xs"
+							leftSection={<IconPlugConnected size={14} />}
+							loading={startOAuth.isPending}
+						>
+							Connect {prompt.connector}
+						</Button>
+					</Group>
+				</Stack>
+			</form>
 		</Paper>
 	);
 }
