@@ -23,7 +23,8 @@ test('the preview bar holds the preview tools; the app menu has no way out and c
 	await expect(bar.getByRole('button', { name: 'Preview as' })).toHaveCount(0);
 	await expect(bar.getByRole('button', { name: /Rename app/ })).toBeVisible();
 	await expect(bar.getByRole('switch', { name: 'Edit the app' })).toBeVisible();
-	await expect(bar.getByRole('link', { name: 'Workspace' })).toHaveAttribute('href', `/w/${ws}/workspace`);
+	await expect(bar.getByRole('link', { name: 'Workspace' })).toHaveAttribute('href', `/w/${ws}`);
+	await expect(bar.getByRole('link', { name: 'Admin' })).toHaveAttribute('href', `/w/${ws}/workspace`);
 	await expect(bar.getByRole('button', { name: 'Publish' })).toBeVisible();
 	// None of them is in the app's own header any more.
 	await expect(page.getByRole('banner').getByRole('switch')).toHaveCount(0);
@@ -203,9 +204,10 @@ test('the build page: one Sharable bar above the app, driving the preview in its
 	await page.goto(`/w/${ws}/build?app=crm`);
 	const bar = page.getByRole('toolbar', { name: 'Preview' });
 	await expect(bar.getByRole('button', { name: /Rename app/ })).toBeVisible();
-	// Workspace is offered once, in the bar; the frame has no bar of its own.
-	await expect(page.getByRole('link', { name: 'Workspace' })).toHaveCount(1);
-	await expect(bar.getByRole('link', { name: 'Workspace' })).toHaveAttribute('href', `/w/${ws}/workspace`);
+	// Admin and Workspace are offered once, in the bar; the frame has no bar of its own.
+	await expect(page.getByRole('link', { name: 'Admin' })).toHaveCount(1);
+	await expect(bar.getByRole('link', { name: 'Admin' })).toHaveAttribute('href', `/w/${ws}/workspace`);
+	await expect(bar.getByRole('link', { name: 'Workspace' })).toHaveAttribute('href', `/w/${ws}`);
 	const app = page.frameLocator('iframe[title="Preview"]');
 	await expect(app.getByRole('navigation', { name: 'App' }).first()).toBeVisible();
 	await expect(app.getByRole('toolbar', { name: 'Preview' })).toHaveCount(0);

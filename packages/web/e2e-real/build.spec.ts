@@ -84,11 +84,18 @@ test('workspace home shows all chats, projects below the fold open Build with AI
 	await page.waitForURL(/\/build\/run_/);
 	await expect(page.locator('b', { hasText: 'Who will use it?' })).toBeVisible();
 
-	// Back to workspace home via the consistent Home navigation link: left pane lists previous chats, main pane has the hero prompt box and projects below.
-	await page.getByRole('link', { name: 'Home' }).click();
+	// Back to workspace home via the consistent Workspace navigation link: left pane lists previous chats, main pane has the hero prompt box and projects below.
+	await page.getByRole('link', { name: 'Workspace' }).click();
 	await expect(page).toHaveURL(new RegExp(`/w/${ws}$`));
 	await expect(page.getByLabel('What do you want to build?')).toBeVisible();
 	await expect(page.getByRole('link', { name: /Standalone booking app idea/ })).toBeVisible();
+
+	// Clicking Admin opens the Admin overview home page with the flat workspace architecture diagram.
+	await page.getByRole('link', { name: 'Admin', exact: true }).click();
+	await expect(page).toHaveURL(new RegExp(`/w/${ws}/workspace$`));
+	await expect(page.getByRole('img', { name: 'Sharable workspace architecture diagram' })).toBeVisible();
+	await page.getByRole('link', { name: 'Workspace', exact: true }).click();
+	await expect(page).toHaveURL(new RegExp(`/w/${ws}$`));
 
 	// Workspace name can be edited inline and persists across reloads.
 	await page.getByRole('button', { name: /^Rename workspace / }).click();
@@ -134,7 +141,7 @@ test('workspace home shows all chats, projects below the fold open Build with AI
 	await expect(page.getByText('Show open deals on the dashboard')).toHaveCount(0);
 
 	// Returning to Workspace Home shows ALL build chats in the left pane (CRM + standalone).
-	await page.getByRole('link', { name: 'Home' }).click();
+	await page.getByRole('link', { name: 'Workspace' }).click();
 	await expect(page.getByRole('link', { name: /Add a priority field to deals/ })).toBeVisible();
 	await expect(page.getByRole('link', { name: /Show open deals on the dashboard/ })).toBeVisible();
 	await expect(page.getByRole('link', { name: /Standalone booking app idea/ })).toBeVisible();
@@ -236,17 +243,19 @@ test('Salesforce connect card uses branded button, Advanced popover for sandbox/
 	await expect(connectBtn).toHaveClass(/sharable-connect-btn-branded/);
 	await expect(page.getByText('Leave it empty for login.salesforce.com')).toHaveCount(0);
 
-	// Open Advanced popover: check prefix/suffix structure and Sandbox toggle.
+	// Open Advanced popover: check prefix/suffix structure, Sandbox toggle, and absence of redundant text / Reset.
 	await page.getByRole('button', { name: 'Advanced Salesforce options' }).click();
 	const popover = page.getByRole('dialog');
 	await expect(popover.getByText('https://', { exact: true })).toBeVisible();
 	await expect(popover.getByText('.my.salesforce.com', { exact: true })).toBeVisible();
+	await expect(popover.getByRole('button', { name: 'Reset' })).toHaveCount(0);
+	await expect(popover.getByText(/Leave blank for standard/)).toHaveCount(0);
+	await expect(popover.getByText(/Sign-in address:/)).toHaveCount(0);
 
 	const subdomain = popover.getByRole('textbox', { name: 'Salesforce subdomain' });
 	await subdomain.fill('acme--dev');
 	await popover.getByRole('switch', { name: 'Sandbox' }).click();
 	await expect(popover.getByText('.sandbox.my.salesforce.com', { exact: true })).toBeVisible();
-	await expect(popover.getByText('Sign-in address: https://acme--dev.sandbox.my.salesforce.com')).toBeVisible();
 	await popover.getByRole('button', { name: 'Done' }).click();
 	await expect(page.getByText('Using https://acme--dev.sandbox.my.salesforce.com')).toBeVisible();
 

@@ -1,6 +1,6 @@
 /**
- * Shared top-bar chrome used across WorkspaceHome, BuildPage, Workspace, MigratePage, and standalone preview so
- * moving between screens keeps the exact same clickable Sharable logo, workspace navigation (Home, Workspace,
+ * Shared top-bar chrome used across WorkspaceHome, BuildPage, Admin (Workspace), MigratePage, and standalone preview
+ * so moving between screens keeps the exact same clickable Sharable logo, top-level navigation (Workspace, Admin,
  * Notifications, Account), and inline-editable workspace name.
  */
 import {
@@ -16,7 +16,7 @@ import {
 	UnstyledButton,
 } from '@mantine/core';
 import { api } from '@sharablework/renderer';
-import { IconHome, IconLogout, IconSettings } from '@tabler/icons-react';
+import { IconLayoutGrid, IconLogout, IconSettings } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -27,7 +27,7 @@ import { useMe, useSignOut } from './session.tsx';
 /** Sharable logo in workspace top bars: clicking it always returns to the workspace home. */
 export function WorkspaceLogoLink({ ws }: { ws: string }) {
 	return (
-		<Tooltip label="Workspace home" openDelay={400}>
+		<Tooltip label="Workspace" openDelay={400}>
 			<Link to={`/w/${ws}`} aria-label="Sharable" className="sharable-logo-link">
 				<SchemeLogo layout="inline" height={24} />
 			</Link>
@@ -36,7 +36,7 @@ export function WorkspaceLogoLink({ ws }: { ws: string }) {
 }
 
 /**
- * Consistent top-right workspace navigation across all screens: Home, Workspace (for builders), notifications,
+ * Consistent top-right navigation across all screens: Workspace, Admin (for builders), notifications,
  * and account menu. `compact` renders icon buttons with a subtle leading divider for toolbars like BuilderBar.
  */
 export function WorkspaceNav({
@@ -46,7 +46,7 @@ export function WorkspaceNav({
 	compact = false,
 }: {
 	ws: string;
-	active?: 'home' | 'workspace';
+	active?: 'workspace' | 'admin';
 	builder?: boolean;
 	compact?: boolean;
 }) {
@@ -54,29 +54,29 @@ export function WorkspaceNav({
 		return (
 			<Group gap={6} wrap="nowrap" style={{ flex: 'none' }}>
 				<Divider orientation="vertical" my="sm" />
-				<Tooltip label="Workspace home">
+				<Tooltip label="Workspace">
 					<ActionIcon
-						variant={active === 'home' ? 'light' : 'subtle'}
-						color={active === 'home' ? undefined : 'gray'}
+						variant={active === 'workspace' ? 'light' : 'subtle'}
+						color={active === 'workspace' ? undefined : 'gray'}
 						size="lg"
 						component={Link}
 						to={`/w/${ws}`}
-						aria-label="Home"
-						aria-current={active === 'home' ? 'page' : undefined}
+						aria-label="Workspace"
+						aria-current={active === 'workspace' ? 'page' : undefined}
 					>
-						<IconHome size={17} />
+						<IconLayoutGrid size={17} />
 					</ActionIcon>
 				</Tooltip>
 				{builder && (
-					<Tooltip label="Workspace">
+					<Tooltip label="Admin">
 						<ActionIcon
-							variant={active === 'workspace' ? 'light' : 'subtle'}
-							color={active === 'workspace' ? undefined : 'gray'}
+							variant={active === 'admin' ? 'light' : 'subtle'}
+							color={active === 'admin' ? undefined : 'gray'}
 							size="lg"
 							component={Link}
 							to={`/w/${ws}/workspace`}
-							aria-label="Workspace"
-							aria-current={active === 'workspace' ? 'page' : undefined}
+							aria-label="Admin"
+							aria-current={active === 'admin' ? 'page' : undefined}
 						>
 							<IconSettings size={17} />
 						</ActionIcon>
@@ -95,24 +95,24 @@ export function WorkspaceNav({
 					<Button
 						component={Link}
 						to={`/w/${ws}`}
-						leftSection={<IconHome size={16} />}
-						variant={active === 'home' ? 'light' : 'subtle'}
-						color={active === 'home' ? undefined : 'gray'}
-						size="sm"
-						aria-current={active === 'home' ? 'page' : undefined}
-					>
-						Home
-					</Button>
-					<Button
-						component={Link}
-						to={`/w/${ws}/workspace`}
-						leftSection={<IconSettings size={16} />}
+						leftSection={<IconLayoutGrid size={16} />}
 						variant={active === 'workspace' ? 'light' : 'subtle'}
 						color={active === 'workspace' ? undefined : 'gray'}
 						size="sm"
 						aria-current={active === 'workspace' ? 'page' : undefined}
 					>
 						Workspace
+					</Button>
+					<Button
+						component={Link}
+						to={`/w/${ws}/workspace`}
+						leftSection={<IconSettings size={16} />}
+						variant={active === 'admin' ? 'light' : 'subtle'}
+						color={active === 'admin' ? undefined : 'gray'}
+						size="sm"
+						aria-current={active === 'admin' ? 'page' : undefined}
+					>
+						Admin
 					</Button>
 				</>
 			)}

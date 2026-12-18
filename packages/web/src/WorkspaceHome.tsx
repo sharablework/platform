@@ -129,7 +129,7 @@ export function WorkspaceHome() {
 		</SimpleGrid>
 	);
 
-	const accountBarRight = <WorkspaceNav ws={ws} active="home" builder={builder} />;
+	const accountBarRight = <WorkspaceNav ws={ws} active="workspace" builder={builder} />;
 
 	// Non-builder members don't have AI build chats or the builder prompt: keep the same light canvas and rounded card.
 	if (!builder) {

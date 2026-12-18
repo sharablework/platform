@@ -33,6 +33,7 @@ import {
 	IconArrowsShuffle,
 	IconBooks,
 	IconKey,
+	IconLayoutDashboard,
 	IconLock,
 	IconMap2,
 	IconPalette,
@@ -53,6 +54,7 @@ import { useMe } from '../session.tsx';
 import { type Envelope, errorMessage, TablePage } from '../studio/TableEditor.tsx';
 import { EditableWorkspaceName, WorkspaceLogoLink, WorkspaceNav } from '../WorkspaceChrome.tsx';
 import { WORDS } from '../words.ts';
+import { AdminOverviewPage } from './AdminOverviewPage.tsx';
 
 const AppearancePage = lazy(() => import('./AppearancePage.tsx').then((m) => ({ default: m.AppearancePage })));
 const AdminRequestPage = lazy(() =>
@@ -121,13 +123,14 @@ const NAV_GROUPS: { title: string; items: NavItemDef[] }[] = [
 	},
 ];
 
-function currentSectionLabel(rel: string): string {
+function currentSectionLabel(rel: string): string | null {
+	if (rel === '/' || rel === '') return null;
 	for (const group of NAV_GROUPS) {
 		for (const item of group.items) {
 			if (item.matches ? item.matches(rel) : rel.startsWith(`/${item.slug}`)) return item.label;
 		}
 	}
-	return 'Workspace';
+	return null;
 }
 
 export function Workspace() {
@@ -177,6 +180,27 @@ export function Workspace() {
 					</Group>
 					<ScrollArea style={{ flex: 1, minHeight: 0 }} px="xs" pb="md">
 						<Stack gap="md" pt={4}>
+							<UnstyledButton
+								component={Link}
+								to={root}
+								className="sharable-nav-item"
+								data-active={rel === '/' || undefined}
+								aria-current={rel === '/' ? 'page' : undefined}
+							>
+								<Group gap="xs" wrap="nowrap">
+									<IconLayoutDashboard
+										size={16}
+										stroke={1.75}
+										style={{
+											flex: 'none',
+											color: rel === '/' ? 'var(--mantine-primary-color-filled)' : 'var(--mantine-color-dimmed)',
+										}}
+									/>
+									<Text size="sm" fw={rel === '/' ? 600 : 500} truncate>
+										Overview
+									</Text>
+								</Group>
+							</UnstyledButton>
 							{NAV_GROUPS.map((group) => (
 								<Stack key={group.title} gap={2}>
 									<Box px="xs" pb={4}>
@@ -226,11 +250,25 @@ export function Workspace() {
 							<Text size="sm" c="dimmed">
 								/
 							</Text>
-							<Text size="sm" c="dimmed" fw={500} truncate>
-								{section}
-							</Text>
+							{section ? (
+								<>
+									<Text size="sm" c="dimmed" fw={500} component={Link} to={root} style={{ textDecoration: 'none' }}>
+										Admin
+									</Text>
+									<Text size="sm" c="dimmed">
+										/
+									</Text>
+									<Text size="sm" c="dimmed" fw={500} truncate>
+										{section}
+									</Text>
+								</>
+							) : (
+								<Text size="sm" c="dimmed" fw={500} truncate>
+									Admin
+								</Text>
+							)}
 						</Group>
-						<WorkspaceNav ws={ws} active="workspace" builder />
+						<WorkspaceNav ws={ws} active="admin" builder />
 					</Group>
 					<Paper
 						withBorder
@@ -247,7 +285,12 @@ export function Workspace() {
 								}
 							>
 								<Routes>
-									<Route index element={<Navigate to={`${root}/tables`} replace />} />
+									<Route
+										index
+										element={
+											<AdminOverviewPage ws={ws} workspaceName={workspaceName} tableCount={tables.data.items.length} />
+										}
+									/>
 									<Route path="tables" element={<TablesPage ws={ws} items={tables.data.items} />} />
 									<Route path="t/:table" element={<WorkspaceTablePage ws={ws} />} />
 									<Route path="r/:rt/new" element={<WorkspaceRecord kind="new" />} />
@@ -266,7 +309,7 @@ export function Workspace() {
 									<Route path="sign-in" element={<SsoPage ws={ws} />} />
 									<Route path="members" element={<MembersPage ws={ws} />} />
 									<Route path="data-map" element={<DataMapPage ws={ws} />} />
-									<Route path="*" element={<Navigate to={`${root}/tables`} replace />} />
+									<Route path="*" element={<Navigate to={root} replace />} />
 								</Routes>
 							</Suspense>
 						</Box>

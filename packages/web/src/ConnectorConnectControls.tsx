@@ -141,38 +141,21 @@ export function OAuthConnectControls({
 						<Popover.Dropdown p="sm">
 							{isSalesforce ? (
 								<Stack gap="sm">
-									<Group justify="space-between" align="center">
-										<Text size="xs" fw={600}>
-											Salesforce connection options
-										</Text>
-										{customized && (
-											<Button
-												type="button"
-												size="compact-xs"
-												variant="subtle"
-												color="gray"
-												onClick={() => setSfConfig({ isSandbox: false, subdomain: '' })}
-											>
-												Reset
-											</Button>
-										)}
-									</Group>
+									<Text size="xs" fw={600}>
+										Salesforce connection options
+									</Text>
 									<Switch
 										size="sm"
 										label="Sandbox"
-										description="Connect to a Salesforce sandbox instead of production"
 										checked={sfConfig.isSandbox}
 										onChange={(e) => {
 											const nextSandbox = e.currentTarget.checked;
 											setSfConfig((prev) => ({ ...prev, isSandbox: nextSandbox }));
 										}}
 									/>
-									<Stack gap={4}>
+									<Stack gap={6}>
 										<Text size="xs" fw={500}>
 											Custom domain (optional)
-										</Text>
-										<Text size="xs" c="dimmed">
-											Leave blank for standard {sfConfig.isSandbox ? 'test.salesforce.com' : 'login.salesforce.com'}.
 										</Text>
 										<Box className="sharable-domain-input">
 											<span className="sharable-domain-addon sharable-domain-prefix">https://</span>
@@ -196,9 +179,6 @@ export function OAuthConnectControls({
 											/>
 											<span className="sharable-domain-addon sharable-domain-suffix">{suffix}</span>
 										</Box>
-										<Text size="xs" c="dimmed" truncate>
-											Sign-in address: {salesforceDisplayUrl(sfConfig)}
-										</Text>
 									</Stack>
 									<Group justify="flex-end">
 										<Button type="button" size="xs" variant="light" onClick={() => setAdvancedOpen(false)}>
