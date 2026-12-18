@@ -17,7 +17,7 @@
 		"@sharablework/platform": "workspace:*",
 		"esbuild": "0.28.2",
 		"exceljs": "4.4.0",
-		"fast-json-patch": "^3.1.1",
+		"fast-json-patch": "^3.1.3",
 		"hyparquet-writer": "0.18.9",
 		"kysely": "catalog:",
 		"papaparse": "^5.7.1",
