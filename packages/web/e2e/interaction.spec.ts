@@ -23,6 +23,45 @@ test('the header stays put while the rows scroll', async ({ page }) => {
 	await expect(page.getByRole('heading', { name: 'Bookings' })).toBeInViewport();
 });
 
+test('scrolling an embedded table chains to the page at the bottom and top', async ({ page }) => {
+	await open(page, '/pg/embedded_list', { rows: 40 });
+	const scroller = page.locator('[role="grid"]').locator('..');
+	const main = page.locator('main#main');
+
+	const overscroll = await scroller.evaluate((el) => {
+		const s = getComputedStyle(el);
+		return { x: s.overscrollBehaviorX, y: s.overscrollBehaviorY };
+	});
+	expect(overscroll).toEqual({ x: 'contain', y: 'auto' });
+
+	// Confirm the page itself can scroll down to bring the bottom of the embedded table into view.
+	const layout = await main.evaluate((el) => ({ scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }));
+	expect(layout.scrollHeight).toBeGreaterThan(layout.clientHeight);
+
+	// Position the pointer inside the visible portion of the table and scroll down past its end.
+	const box = await scroller.boundingBox();
+	if (!box) throw new Error('grid scroller not laid out');
+	await page.mouse.move(box.x + box.width / 2, box.y + 80);
+	for (let i = 0; i < 8; i++) {
+		await page.mouse.wheel(0, 600);
+		await page.waitForTimeout(50);
+	}
+	await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+	const atBottom = await scroller.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 2);
+	expect(atBottom).toBe(true);
+
+	// Now scroll back up from inside the table: once the table hits its top, the page scrolls back up too.
+	const boxAfter = await scroller.boundingBox();
+	if (!boxAfter) throw new Error('grid scroller not laid out');
+	await page.mouse.move(boxAfter.x + boxAfter.width / 2, boxAfter.y + 80);
+	for (let i = 0; i < 8; i++) {
+		await page.mouse.wheel(0, -600);
+		await page.waitForTimeout(50);
+	}
+	await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(0);
+	await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBe(0);
+});
+
 test('typing in a cell edits it; Enter saves and moves down', async ({ page }) => {
 	await open(page, '/v/booking_list');
 	await cell(page, 1, 'price').click();

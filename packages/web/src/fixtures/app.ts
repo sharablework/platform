@@ -128,6 +128,36 @@ const page: PageDef = {
 	},
 };
 
+const embeddedListPage: PageDef = {
+	id: 'pg_embedded_list',
+	name: 'embedded_list',
+	label: 'Bookings Dashboard',
+	path: '/embedded-list',
+	kind: 'dashboard',
+	layout: {
+		columns: 12,
+		rows: [
+			{
+				cells: [
+					{ block: { kind: 'metric', query: 'count', measure: 'n', title: 'Total Bookings' }, span: 4 },
+					{
+						block: {
+							kind: 'chart',
+							query: 'by_week',
+							chart: 'area',
+							x: 'week',
+							series: ['n'],
+							title: 'Bookings by week',
+						},
+						span: 8,
+					},
+				],
+			},
+			{ cells: [{ block: { kind: 'view', view: 'booking_list', title: 'Bookings Overview' }, span: 12 }] },
+		],
+	},
+};
+
 /** A small, repeatable random sequence, so screenshots are the same every run. */
 function prng(seed: number) {
 	let s = seed;
@@ -240,7 +270,7 @@ export function fixtureRuntime(theme?: AppTheme): AppRuntime {
 		roles: [],
 		recordTypes: { booking: rt },
 		views: { booking_list: v(views.list), booking_detail: v(views.detail), booking_form: v(views.form) },
-		pages: { overview: page },
+		pages: { overview: page, embedded_list: embeddedListPage },
 		members,
 		timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 		environment: 'production',
