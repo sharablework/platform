@@ -3,22 +3,33 @@
  * so moving between screens keeps the exact same clickable Sharable logo, top-level navigation (Workspace, Admin,
  * Notifications, Account), and inline-editable workspace name.
  */
-import { Avatar, Button, Group, Menu, Text, TextInput, Tooltip, UnstyledButton } from '@mantine/core';
+import {
+	Avatar,
+	Button,
+	Group,
+	Menu,
+	Text,
+	TextInput,
+	Tooltip,
+	UnstyledButton,
+	useComputedColorScheme,
+} from '@mantine/core';
 import { api } from '@sharablework/renderer';
 import { IconLayoutGrid, IconLogout, IconSettings } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { SchemeLogo } from './brand/Logo.tsx';
+import { LogoMark, SchemeLogo } from './brand/Logo.tsx';
 import { NotificationsBell } from './NotificationsBell.tsx';
 import { useMe, useSignOut } from './session.tsx';
 
 /** Sharable logo in workspace top bars: clicking it always returns to the workspace home. */
-export function WorkspaceLogoLink({ ws }: { ws: string }) {
+export function WorkspaceLogoLink({ ws, markOnly = false }: { ws: string; markOnly?: boolean }) {
+	const scheme = useComputedColorScheme('light');
 	return (
 		<Tooltip label="Workspace" openDelay={400}>
 			<Link to={`/w/${ws}`} aria-label="Sharable" className="sharable-logo-link">
-				<SchemeLogo layout="inline" height={24} />
+				{markOnly ? <LogoMark size={24} tone={scheme} /> : <SchemeLogo layout="inline" height={24} />}
 			</Link>
 		</Tooltip>
 	);

@@ -97,7 +97,17 @@ function slug(text: string): string {
 }
 
 /** "New dashboard": a page in the app's menu, opened straight away. */
-export function NewPageButton({ ws, app, onCreated }: { ws: string; app: string; onCreated: (page: string) => void }) {
+export function NewPageButton({
+	ws,
+	app,
+	onCreated,
+	onNavigate,
+}: {
+	ws: string;
+	app: string;
+	onCreated: (page: string) => void;
+	onNavigate?: (page: string) => void;
+}) {
 	const env = useRuntimeEnv();
 	const { def, save } = useDefinition<AppDef>(ws, app, 'app', app);
 	const refresh = useRefreshDraft(ws, app);
@@ -121,7 +131,8 @@ export function NewPageButton({ ws, app, onCreated }: { ws: string; app: string;
 			save({ assets: [...def.assets, `page:${name}`], navigation: [{ kind: 'page', page: name }, ...def.navigation] });
 			await refresh();
 			onCreated(name);
-			navigate(`/w/${ws}/p/${app}/pg/${name}`);
+			if (onNavigate) onNavigate(name);
+			else navigate(`/w/${ws}/p/${app}/pg/${name}`);
 		} finally {
 			setBusy(false);
 		}

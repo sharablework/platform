@@ -49,10 +49,9 @@ test('personalities: cards alike in size, a different menu each, and a quick col
 	page,
 }) => {
 	const ws = await openPreview(page);
-	await page.getByRole('radiogroup', { name: 'Preview mode' }).getByText('Edit', { exact: true }).click();
-	// The panel is for the whole app's settings, opened from the preview bar.
-	await page.getByRole('button', { name: 'App settings' }).click();
-	await page.getByRole('button', { name: 'Look and feel' }).click();
+	// App settings lives in the App options overflow menu and opens directly to theme / Look and feel.
+	await page.getByRole('button', { name: 'App options' }).click();
+	await page.getByRole('menuitem', { name: 'App settings' }).click();
 	const cards = ['Calm', 'Professional', 'Playful', 'Bold'].map((p) =>
 		page.getByRole('button', { name: new RegExp(`^${p}`) }),
 	);
@@ -123,7 +122,7 @@ test('a page in design mode: drag blocks, widen them from the corner, settings i
 
 	try {
 		await page.goto(`/w/${ws}/p/crm/pg/e2e_board`);
-		await page.getByRole('radiogroup', { name: 'Preview mode' }).getByText('Edit', { exact: true }).click();
+		await page.getByRole('radiogroup', { name: 'Preview mode' }).locator('label', { hasText: 'Edit' }).click();
 		// No Edit chips over every block, and no panel narrowing the page.
 		await expect(page.getByRole('button', { name: 'Move Alpha. Use the arrow keys to move it.' })).toBeAttached();
 		await expect(page.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
@@ -213,23 +212,30 @@ test('the build page: one Sharable bar above the app, driving the preview in its
 	const app = page.frameLocator('iframe[title="Preview"]');
 	await expect(app.getByRole('navigation', { name: 'App' }).first()).toBeVisible();
 	await expect(app.getByRole('toolbar', { name: 'Preview' })).toHaveCount(0);
-	// Edit in the bar turns on design mode in the frame; App settings opens its panel.
+	// Edit in the bar turns on design mode in the frame; App settings is in the overflow menu (no standalone button).
 	const modeGroup = bar.getByRole('radiogroup', { name: 'Preview mode' });
-	await modeGroup.getByText('Edit', { exact: true }).click();
+	await modeGroup.locator('label', { hasText: 'Edit' }).click();
 	await expect(app.getByRole('button', { name: 'Edit menu' })).toBeVisible();
-	await bar.getByRole('button', { name: 'App settings' }).click();
-	await expect(app.getByRole('button', { name: 'Look and feel' })).toBeVisible();
-	await modeGroup.getByText('View', { exact: true }).click();
+	await expect(bar.getByRole('button', { name: 'App settings' })).toHaveCount(0);
+	await modeGroup.locator('label', { hasText: 'View' }).click();
 	await expect(app.getByRole('button', { name: 'Edit menu' })).toHaveCount(0);
 
-	// App options menu shows Collaborate & Advanced (and Open live app without version), and closes when clicking outside (including the preview iframe).
+	// App options menu shows App settings, Collaborate & Advanced (and Open live app without version), and closes when clicking outside (including the preview iframe).
 	await bar.getByRole('button', { name: 'App options' }).click();
+	await expect(page.getByRole('menuitem', { name: 'App settings' })).toBeVisible();
 	await expect(page.getByRole('menuitem', { name: 'Collaborate' })).toBeVisible();
 	await expect(page.getByRole('menuitem', { name: 'Advanced' })).toBeVisible();
 	await expect(page.getByRole('menuitem', { name: /\(v\d+\)/ })).toHaveCount(0);
 	// Clicking inside the preview iframe closes the menu.
 	await app.getByRole('navigation', { name: 'App' }).first().click();
 	await expect(page.getByRole('menuitem', { name: 'Collaborate' })).toHaveCount(0);
+
+	// Clicking App settings opens Look & feel directly (even from View mode).
+	await bar.getByRole('button', { name: 'App options' }).click();
+	await page.getByRole('menuitem', { name: 'App settings' }).click();
+	await expect(app.getByText('Personality')).toBeVisible();
+	await app.getByRole('button', { name: 'Close the panel' }).click();
+	await expect(app.getByText('Personality')).toHaveCount(0);
 
 	// Clicking Collaborate opens the Collaborate dialog; clicking Advanced opens the Advanced drawer.
 	await bar.getByRole('button', { name: 'App options' }).click();
@@ -242,5 +248,11 @@ test('the build page: one Sharable bar above the app, driving the preview in its
 	await page.getByRole('menuitem', { name: 'Advanced' }).click();
 	await expect(page.getByRole('tab', { name: 'Versions' })).toBeVisible();
 	await expect(page.getByRole('tab', { name: 'Sharing & compliance' })).toBeVisible();
+	await page.getByRole('tab', { name: 'Roles & rules' }).click();
+	await expect(page.getByRole('heading', { name: 'Who can do what' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Checks before saving' })).toBeVisible();
+	await page.getByRole('tab', { name: 'General' }).click();
+	await expect(page.getByLabel("What it's for")).toBeVisible();
+	await expect(page.getByRole('button', { name: 'New dashboard' })).toBeVisible();
 	await page.keyboard.press('Escape');
 });

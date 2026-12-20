@@ -53,7 +53,7 @@ test('Build with AI: simplified 3D Inspect opens straight into the building, has
 	});
 
 	// Switch to Inspect mode → opens straight into the 3D building with minimal chrome!
-	await modeGroup.getByText('Inspect', { exact: true }).click();
+	await modeGroup.locator('label', { hasText: 'Inspect' }).click();
 	await expect(inspectRadio).toBeChecked();
 	await expect(page.getByText('Floor 2 · Engine Room')).toBeVisible();
 	await expect(page.getByText('Floor 3 · Data Vaults & External Docks')).toBeVisible();

@@ -7,8 +7,18 @@
  * On the build page the preview is in a frame: it tells the page its state, and the page sends back what the builder
  * chose (`PreviewCommand`).
  */
-import { Button, Divider, Group, SegmentedControl, Text, TextInput, Tooltip, UnstyledButton } from '@mantine/core';
-import { IconAdjustments } from '@tabler/icons-react';
+import {
+	Center,
+	Divider,
+	Group,
+	SegmentedControl,
+	Text,
+	TextInput,
+	Tooltip,
+	UnstyledButton,
+	VisuallyHidden,
+} from '@mantine/core';
+import { IconEye, IconPencil, IconRadar } from '@tabler/icons-react';
 import { useEffect, useRef, useState } from 'react';
 import { WorkspaceNav } from '../WorkspaceChrome.tsx';
 import { AppManageControls } from './AppManageControls.tsx';
@@ -171,20 +181,6 @@ export function BuilderBar({
 				)}
 			</Group>
 			<Group gap={6} wrap="nowrap" style={{ flex: 'none' }}>
-				{state.designing && (
-					<Tooltip label="The app's look, menu, roles and checks">
-						<Button
-							variant={state.panelOpen ? 'light' : 'subtle'}
-							color={state.panelOpen ? undefined : 'gray'}
-							size="sm"
-							aria-pressed={state.panelOpen}
-							leftSection={<IconAdjustments size={16} />}
-							onClick={() => onCommand({ kind: 'panel', open: !state.panelOpen })}
-						>
-							App settings
-						</Button>
-					</Tooltip>
-				)}
 				{state.canDesign && (
 					<SegmentedControl
 						size="sm"
@@ -192,13 +188,52 @@ export function BuilderBar({
 						value={mode}
 						onChange={setMode}
 						data={[
-							{ value: 'view', label: 'View' },
-							{ value: 'edit', label: 'Edit' },
-							{ value: 'inspect', label: 'Inspect' },
+							{
+								value: 'view',
+								label: (
+									<Tooltip label="View" openDelay={200}>
+										<Center>
+											<IconEye size={16} />
+											<VisuallyHidden>View</VisuallyHidden>
+										</Center>
+									</Tooltip>
+								),
+							},
+							{
+								value: 'edit',
+								label: (
+									<Tooltip label="Edit" openDelay={200}>
+										<Center>
+											<IconPencil size={16} />
+											<VisuallyHidden>Edit</VisuallyHidden>
+										</Center>
+									</Tooltip>
+								),
+							},
+							{
+								value: 'inspect',
+								label: (
+									<Tooltip label="Inspect" openDelay={200}>
+										<Center>
+											<IconRadar size={16} />
+											<VisuallyHidden>Inspect</VisuallyHidden>
+										</Center>
+									</Tooltip>
+								),
+							},
 						]}
 					/>
 				)}
-				{state.canBuild && <AppManageControls ws={ws} app={app} onAskAi={onAskAi} />}
+				{state.canBuild && (
+					<AppManageControls
+						ws={ws}
+						app={app}
+						onAskAi={onAskAi}
+						onOpenAppSettings={state.canDesign ? () => onCommand({ kind: 'panel', open: true }) : undefined}
+						onNavigatePage={(page) => onCommand({ kind: 'navigate', ref: `page:${page}` })}
+						onPreviewAs={(as) => onCommand({ kind: 'previewAs', as })}
+					/>
+				)}
 				<Divider orientation="vertical" my="sm" />
 				<WorkspaceNav ws={ws} builder={state.canBuild} />
 			</Group>
