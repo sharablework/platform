@@ -43,11 +43,13 @@ export function ResizeHandle({
 	width,
 	onWidth,
 	onDragging,
+	collapsed = false,
 	label = 'Resize the chat',
 }: {
 	width: number;
 	onWidth: (w: number) => void;
 	onDragging?: (dragging: boolean) => void;
+	collapsed?: boolean;
 	label?: string;
 }) {
 	const from = useRef<{ x: number; width: number } | null>(null);
@@ -60,7 +62,9 @@ export function ResizeHandle({
 			aria-valuenow={width}
 			aria-valuemin={MIN_WIDTH}
 			aria-valuemax={maxWidth()}
-			tabIndex={0}
+			aria-hidden={collapsed || undefined}
+			tabIndex={collapsed ? -1 : 0}
+			data-collapsed={collapsed || undefined}
 			className="sharable-resize"
 			onPointerDown={(e) => {
 				e.preventDefault();

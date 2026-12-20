@@ -28,6 +28,9 @@ test('the preview bar holds the preview tools; the app menu has no way out and c
 	await expect(bar.getByRole('link', { name: 'Admin' })).toHaveAttribute('href', `/w/${ws}/workspace`);
 	await expect(bar.getByRole('button', { name: 'Publish' })).toBeVisible();
 	await expect(bar.getByRole('button', { name: /Collaborate/ })).toHaveCount(0);
+	const modeBox = await bar.getByRole('radiogroup', { name: 'Preview mode' }).boundingBox();
+	const publishBox = await bar.getByRole('button', { name: 'Publish' }).boundingBox();
+	expect(Math.round(modeBox?.height ?? 0)).toBe(Math.round(publishBox?.height ?? -1));
 	// None of them is in the app's own header any more.
 	await expect(page.getByRole('banner').getByRole('switch')).toHaveCount(0);
 
