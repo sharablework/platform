@@ -7,7 +7,7 @@
  * On the build page the preview is in a frame: it tells the page its state, and the page sends back what the builder
  * chose (`PreviewCommand`).
  */
-import { Button, Group, Switch, Text, TextInput, Tooltip, UnstyledButton } from '@mantine/core';
+import { Button, Divider, Group, SegmentedControl, Text, TextInput, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconAdjustments } from '@tabler/icons-react';
 import { useEffect, useRef, useState } from 'react';
 import { WorkspaceNav } from '../WorkspaceChrome.tsx';
@@ -93,6 +93,16 @@ export function BuilderBar({
 		setDraftName(state.appLabel);
 	};
 
+	const mode = state.inspecting ? 'inspect' : state.designing ? 'edit' : 'view';
+	const setMode = (next: string) => {
+		if (next === 'edit') onCommand({ kind: 'designing', on: true });
+		else if (next === 'inspect') onCommand({ kind: 'inspecting', on: true });
+		else {
+			if (state.designing) onCommand({ kind: 'designing', on: false });
+			if (state.inspecting) onCommand({ kind: 'inspecting', on: false });
+		}
+	};
+
 	return (
 		<Group
 			role="toolbar"
@@ -176,28 +186,21 @@ export function BuilderBar({
 					</Tooltip>
 				)}
 				{state.canDesign && (
-					<>
-						<Switch
-							checked={state.designing}
-							onChange={(e) => onCommand({ kind: 'designing', on: e.currentTarget.checked })}
-							label="Edit"
-							aria-label="Edit the app"
-							px={6}
-						/>
-						<Tooltip label="Explore the 3D machinery and data flow under the live app">
-							<Switch
-								checked={state.inspecting}
-								color="cyan"
-								onChange={(e) => onCommand({ kind: 'inspecting', on: e.currentTarget.checked })}
-								label="Inspect"
-								aria-label="Inspect the app"
-								px={6}
-							/>
-						</Tooltip>
-					</>
+					<SegmentedControl
+						size="sm"
+						aria-label="Preview mode"
+						value={mode}
+						onChange={setMode}
+						data={[
+							{ value: 'view', label: 'View' },
+							{ value: 'edit', label: 'Edit' },
+							{ value: 'inspect', label: 'Inspect' },
+						]}
+					/>
 				)}
 				{state.canBuild && <AppManageControls ws={ws} app={app} onAskAi={onAskAi} />}
-				<WorkspaceNav ws={ws} builder={state.canBuild} compact />
+				<Divider orientation="vertical" my="sm" />
+				<WorkspaceNav ws={ws} builder={state.canBuild} />
 			</Group>
 		</Group>
 	);

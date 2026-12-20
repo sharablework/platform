@@ -18,12 +18,11 @@ import {
 	Textarea,
 	Tooltip,
 } from '@mantine/core';
-import { useDisclosure } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { ApiError, api } from '@sharablework/renderer';
-import { IconCheck, IconLink, IconTrash, IconUsers } from '@tabler/icons-react';
+import { IconCheck, IconLink, IconTrash } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface BuilderPerson {
 	id: string;
@@ -63,18 +62,29 @@ function problem(e: unknown): string {
 	return e instanceof Error ? e.message : String(e);
 }
 
-export function BuildersDialog({ ws, app }: { ws: string; app: string }) {
+export function BuildersDialog({
+	ws,
+	app,
+	opened,
+	onClose,
+}: {
+	ws: string;
+	app: string;
+	opened: boolean;
+	onClose: () => void;
+}) {
 	const qc = useQueryClient();
-	const [opened, modal] = useDisclosure();
 	const base = `/api/admin/v1/w/${ws}/apps/${app}`;
 
 	const def = useQuery({
 		queryKey: [`draft:${ws}`, 'app', app],
 		queryFn: () => api.get<{ definition: { name: string } }>(base),
+		enabled: opened,
 	});
 	const builders = useQuery({
 		queryKey: [`draft:${ws}`, 'builders', app],
 		queryFn: () => api.get<BuildersData>(`${base}/builders`),
+		enabled: opened,
 	});
 
 	const refresh = () => {
@@ -86,6 +96,10 @@ export function BuildersDialog({ ws, app }: { ws: string; app: string }) {
 	const [adding, setAdding] = useState<string[]>([]);
 	const [note, setNote] = useState('');
 	const [results, setResults] = useState<BuilderResult[]>([]);
+
+	useEffect(() => {
+		if (opened) setResults([]);
+	}, [opened]);
 
 	const invite = useMutation({
 		mutationFn: (people: string[]) =>
@@ -119,11 +133,6 @@ export function BuildersDialog({ ws, app }: { ws: string; app: string }) {
 		onError: (e) => notifications.show({ color: 'red', message: problem(e) }),
 	});
 
-	const open = () => {
-		setResults([]);
-		modal.open();
-	};
-
 	const list = builders.data?.builders ?? [];
 	const pending = builders.data?.pending ?? [];
 	const existingEmails = new Set([
@@ -136,206 +145,192 @@ export function BuildersDialog({ ws, app }: { ws: string; app: string }) {
 		.map((m) => m.email);
 
 	const notSent = results.filter((r) => r.inviteUrl && r.emailed === false && r.outcome !== 'blocked');
-	const totalBuilders = list.length + pending.length;
-	const buttonLabel = totalBuilders > 1 ? `Collaborate · ${totalBuilders}` : 'Collaborate';
 	const buildUrl = `${window.location.origin}/w/${ws}/build?app=${encodeURIComponent(app)}`;
 
 	return (
-		<>
-			<Tooltip label="Invite builders to work on this app with you">
-				<Button size="sm" variant="default" leftSection={<IconUsers size={14} />} onClick={open} disabled={!def.data}>
-					{buttonLabel}
-				</Button>
-			</Tooltip>
-			<Modal
-				opened={opened}
-				onClose={modal.close}
-				title={`Collaborate on ${def.data?.definition.name ?? ''}`}
-				size="lg"
-			>
-				<Stack>
-					<Text size="sm" c="dimmed">
-						Invite teammates to edit and publish this app with you. To share the finished app with users, publish it and
-						use the link menu inside the live app.
-					</Text>
+		<Modal opened={opened} onClose={onClose} title={`Collaborate on ${def.data?.definition.name ?? ''}`} size="lg">
+			<Stack>
+				<Text size="sm" c="dimmed">
+					Invite teammates to edit and publish this app with you. To share the finished app with users, publish it and
+					use the link menu inside the live app.
+				</Text>
 
-					<form
-						onSubmit={(e) => {
-							e.preventDefault();
-							if (adding.length) invite.mutate(adding);
-						}}
-					>
-						<Stack gap="xs">
-							<TagsInput
-								label="Invite builders"
-								placeholder={
-									adding.length
-										? ''
-										: builders.data?.canPromote
-											? 'Email addresses or teammates'
-											: 'Workspace builders by email'
-								}
-								data={suggestions}
-								value={adding}
-								onChange={setAdding}
-								splitChars={[',', ' ', ';']}
-								acceptValueOnBlur
-								clearable
+				<form
+					onSubmit={(e) => {
+						e.preventDefault();
+						if (adding.length) invite.mutate(adding);
+					}}
+				>
+					<Stack gap="xs">
+						<TagsInput
+							label="Invite builders"
+							placeholder={
+								adding.length
+									? ''
+									: builders.data?.canPromote
+										? 'Email addresses or teammates'
+										: 'Workspace builders by email'
+							}
+							data={suggestions}
+							value={adding}
+							onChange={setAdding}
+							splitChars={[',', ' ', ';']}
+							acceptValueOnBlur
+							clearable
+						/>
+						{adding.length > 0 && (
+							<Textarea
+								placeholder="Add a note (optional)"
+								autosize
+								minRows={1}
+								maxRows={4}
+								value={note}
+								onChange={(e) => setNote(e.currentTarget.value)}
 							/>
-							{adding.length > 0 && (
-								<Textarea
-									placeholder="Add a note (optional)"
-									autosize
-									minRows={1}
-									maxRows={4}
-									value={note}
-									onChange={(e) => setNote(e.currentTarget.value)}
-								/>
-							)}
-							{builders.data?.canPromote && (
-								<Text size="xs" c="dimmed">
-									Teammates who aren't builders yet will be promoted to builder; new email addresses receive an
-									invitation to join and build this app.
-								</Text>
-							)}
-							{invite.isError && <Alert color="red">{problem(invite.error)}</Alert>}
-							{results
-								.filter((r) => r.outcome === 'blocked' || r.outcome === 'invalid')
-								.map((r) => (
-									<Alert
-										key={r.person}
-										color="orange"
-										title={r.outcome === 'blocked' ? `Can't add ${r.name ?? r.email}` : undefined}
-									>
-										{r.reason}
-									</Alert>
-								))}
-							{notSent.length > 0 && (
-								<Alert color="yellow" title="The email didn't go out">
-									<Stack gap={4}>
-										{notSent.map((r) => (
-											<Group key={r.person} justify="space-between">
-												<Text size="sm">{r.email}</Text>
-												<CopyButton value={r.inviteUrl ?? ''}>
-													{({ copied, copy }) => (
-														<Button size="compact-xs" variant="light" onClick={copy}>
-															{copied ? 'Copied' : 'Copy their invitation link'}
-														</Button>
-													)}
-												</CopyButton>
-											</Group>
-										))}
-									</Stack>
-								</Alert>
-							)}
-							<Group justify="flex-end">
-								<Button type="submit" disabled={adding.length === 0} loading={invite.isPending}>
-									Invite to build
-								</Button>
-							</Group>
-						</Stack>
-					</form>
-
-					<Stack gap={6}>
-						<Text fw={600} size="sm">
-							People building this app
-						</Text>
-						{list.map((b) => (
-							<Group key={b.id} justify="space-between" wrap="nowrap">
-								<div style={{ minWidth: 0 }}>
-									<Group gap={6} wrap="nowrap">
-										<Text size="sm" truncate>
-											{b.name}
-										</Text>
-										{b.kind === 'owner' && (
-											<Badge size="xs" variant="light" color="grape">
-												Owner
-											</Badge>
-										)}
-										{b.kind === 'editor' && (
-											<Badge size="xs" variant="light" color="blue">
-												Builder
-											</Badge>
-										)}
-										{b.kind === 'admin' && (
-											<Badge size="xs" variant="light" color="gray">
-												Workspace admin
-											</Badge>
-										)}
-									</Group>
-									<Text size="xs" c="dimmed" truncate>
-										{b.email}
-									</Text>
-								</div>
-								{b.kind === 'editor' && (
-									<Tooltip label="Remove from this app">
-										<ActionIcon
-											variant="subtle"
-											color="red"
-											aria-label={`Remove ${b.name}`}
-											onClick={() => remove.mutate(b.id)}
-										>
-											<IconTrash size={14} />
-										</ActionIcon>
-									</Tooltip>
-								)}
-							</Group>
-						))}
-						{pending.map((p) => (
-							<Group key={p.id} justify="space-between" wrap="nowrap">
-								<div style={{ minWidth: 0 }}>
-									<Group gap={6} wrap="nowrap">
-										<Text size="sm" truncate>
-											{p.email}
-										</Text>
-										<Badge size="xs" variant="light" color={p.state === 'expired' ? 'orange' : 'blue'}>
-											{p.state === 'expired' ? 'Invitation expired' : 'Invited'}
-										</Badge>
-									</Group>
-									{p.invitedBy && (
-										<Text size="xs" c="dimmed" truncate>
-											Invited by {p.invitedBy}
-										</Text>
-									)}
-								</div>
-								<Group gap={4} wrap="nowrap">
-									<Button size="compact-xs" variant="subtle" onClick={() => invite.mutate([p.email])}>
-										Send again
-									</Button>
-									<Tooltip label="Cancel invitation">
-										<ActionIcon
-											variant="subtle"
-											color="red"
-											aria-label={`Cancel invitation for ${p.email}`}
-											onClick={() => remove.mutate(p.id)}
-										>
-											<IconTrash size={14} />
-										</ActionIcon>
-									</Tooltip>
-								</Group>
-							</Group>
-						))}
-					</Stack>
-
-					<Divider />
-					<Group justify="space-between">
-						<CopyButton value={buildUrl}>
-							{({ copied, copy }) => (
-								<Button
-									variant="default"
-									leftSection={copied ? <IconCheck size={14} /> : <IconLink size={14} />}
-									onClick={copy}
+						)}
+						{builders.data?.canPromote && (
+							<Text size="xs" c="dimmed">
+								Teammates who aren't builders yet will be promoted to builder; new email addresses receive an invitation
+								to join and build this app.
+							</Text>
+						)}
+						{invite.isError && <Alert color="red">{problem(invite.error)}</Alert>}
+						{results
+							.filter((r) => r.outcome === 'blocked' || r.outcome === 'invalid')
+							.map((r) => (
+								<Alert
+									key={r.person}
+									color="orange"
+									title={r.outcome === 'blocked' ? `Can't add ${r.name ?? r.email}` : undefined}
 								>
-									{copied ? 'Builder link copied' : 'Copy builder link'}
-								</Button>
+									{r.reason}
+								</Alert>
+							))}
+						{notSent.length > 0 && (
+							<Alert color="yellow" title="The email didn't go out">
+								<Stack gap={4}>
+									{notSent.map((r) => (
+										<Group key={r.person} justify="space-between">
+											<Text size="sm">{r.email}</Text>
+											<CopyButton value={r.inviteUrl ?? ''}>
+												{({ copied, copy }) => (
+													<Button size="compact-xs" variant="light" onClick={copy}>
+														{copied ? 'Copied' : 'Copy their invitation link'}
+													</Button>
+												)}
+											</CopyButton>
+										</Group>
+									))}
+								</Stack>
+							</Alert>
+						)}
+						<Group justify="flex-end">
+							<Button type="submit" disabled={adding.length === 0} loading={invite.isPending}>
+								Invite to build
+							</Button>
+						</Group>
+					</Stack>
+				</form>
+
+				<Stack gap={6}>
+					<Text fw={600} size="sm">
+						People building this app
+					</Text>
+					{list.map((b) => (
+						<Group key={b.id} justify="space-between" wrap="nowrap">
+							<div style={{ minWidth: 0 }}>
+								<Group gap={6} wrap="nowrap">
+									<Text size="sm" truncate>
+										{b.name}
+									</Text>
+									{b.kind === 'owner' && (
+										<Badge size="xs" variant="light" color="grape">
+											Owner
+										</Badge>
+									)}
+									{b.kind === 'editor' && (
+										<Badge size="xs" variant="light" color="blue">
+											Builder
+										</Badge>
+									)}
+									{b.kind === 'admin' && (
+										<Badge size="xs" variant="light" color="gray">
+											Workspace admin
+										</Badge>
+									)}
+								</Group>
+								<Text size="xs" c="dimmed" truncate>
+									{b.email}
+								</Text>
+							</div>
+							{b.kind === 'editor' && (
+								<Tooltip label="Remove from this app">
+									<ActionIcon
+										variant="subtle"
+										color="red"
+										aria-label={`Remove ${b.name}`}
+										onClick={() => remove.mutate(b.id)}
+									>
+										<IconTrash size={14} />
+									</ActionIcon>
+								</Tooltip>
 							)}
-						</CopyButton>
-						<Button variant="subtle" onClick={modal.close}>
-							Done
-						</Button>
-					</Group>
+						</Group>
+					))}
+					{pending.map((p) => (
+						<Group key={p.id} justify="space-between" wrap="nowrap">
+							<div style={{ minWidth: 0 }}>
+								<Group gap={6} wrap="nowrap">
+									<Text size="sm" truncate>
+										{p.email}
+									</Text>
+									<Badge size="xs" variant="light" color={p.state === 'expired' ? 'orange' : 'blue'}>
+										{p.state === 'expired' ? 'Invitation expired' : 'Invited'}
+									</Badge>
+								</Group>
+								{p.invitedBy && (
+									<Text size="xs" c="dimmed" truncate>
+										Invited by {p.invitedBy}
+									</Text>
+								)}
+							</div>
+							<Group gap={4} wrap="nowrap">
+								<Button size="compact-xs" variant="subtle" onClick={() => invite.mutate([p.email])}>
+									Send again
+								</Button>
+								<Tooltip label="Cancel invitation">
+									<ActionIcon
+										variant="subtle"
+										color="red"
+										aria-label={`Cancel invitation for ${p.email}`}
+										onClick={() => remove.mutate(p.id)}
+									>
+										<IconTrash size={14} />
+									</ActionIcon>
+								</Tooltip>
+							</Group>
+						</Group>
+					))}
 				</Stack>
-			</Modal>
-		</>
+
+				<Divider />
+				<Group justify="space-between">
+					<CopyButton value={buildUrl}>
+						{({ copied, copy }) => (
+							<Button
+								variant="default"
+								leftSection={copied ? <IconCheck size={14} /> : <IconLink size={14} />}
+								onClick={copy}
+							>
+								{copied ? 'Builder link copied' : 'Copy builder link'}
+							</Button>
+						)}
+					</CopyButton>
+					<Button variant="subtle" onClick={onClose}>
+						Done
+					</Button>
+				</Group>
+			</Stack>
+		</Modal>
 	);
 }

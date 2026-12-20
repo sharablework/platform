@@ -17,6 +17,7 @@ import {
 	Button,
 	Center,
 	Collapse,
+	Divider,
 	FileButton,
 	Group,
 	List,
@@ -24,9 +25,9 @@ import {
 	Paper,
 	PasswordInput,
 	Pill,
-	Popover,
 	ScrollArea,
 	Stack,
+	Tabs,
 	Text,
 	TextInput,
 	ThemeIcon,
@@ -42,7 +43,8 @@ import {
 	IconCheck,
 	IconChevronDown,
 	IconChevronRight,
-	IconHistory,
+	IconLayoutSidebarLeftCollapse,
+	IconLayoutSidebarLeftExpand,
 	IconMessageCircle,
 	IconPaperclip,
 	IconPlugConnected,
@@ -155,6 +157,18 @@ export function BuildPage() {
 	const [adminNeeded, setAdminNeeded] = useState<string>();
 	const [width, setWidth] = useBuildPaneWidth();
 	const [dragging, setDragging] = useState(false);
+	const [leftTab, setLeftTab] = useState<'active' | 'previous'>('active');
+	const [chatCollapsed, setChatCollapsed] = useState(false);
+
+	const projectChats = useQuery({
+		queryKey: ['assistant-conversations', ws, app],
+		enabled: Boolean(app),
+		queryFn: () =>
+			api.get<{ items: Conversation[] }>(
+				`/api/admin/v1/w/${ws}/assistant/conversations?app=${encodeURIComponent(app ?? '')}`,
+			),
+	});
+	const previousChats = projectChats.data?.items ?? [];
 
 	useEffect(() => {
 		if (routeApp) setApp(routeApp);
@@ -288,8 +302,10 @@ export function BuildPage() {
 	}, [ws, routeConversation]);
 
 	useEffect(() => {
-		viewport.current?.scrollTo({ top: viewport.current.scrollHeight, behavior: 'smooth' });
-	}, [items]);
+		if (leftTab === 'active') {
+			viewport.current?.scrollTo({ top: viewport.current.scrollHeight, behavior: 'smooth' });
+		}
+	}, [items, leftTab]);
 
 	const send = useCallback(
 		async (typed: string) => {
@@ -488,278 +504,384 @@ export function BuildPage() {
 		);
 
 	const available = Boolean(status.data?.available);
+	const startNewChat = () => {
+		if (!app) return;
+		conversationRef.current = undefined;
+		setConversation(undefined);
+		setItems([]);
+		setSuggestion(undefined);
+		setDraft('');
+		setAttachments([]);
+		setUploadError(undefined);
+		setLoadingTranscript(false);
+		setLeftTab('active');
+		navigate(`/w/${ws}/build?app=${encodeURIComponent(app)}`);
+		requestAnimationFrame(() => textarea.current?.focus());
+	};
+	const selectPreviousChat = (id: string) => {
+		if (!app) return;
+		setLeftTab('active');
+		if (id !== conversation) {
+			setDraft('');
+			navigate(`/w/${ws}/build/${id}?app=${encodeURIComponent(app)}`);
+		}
+	};
+
+	const collapsedLead = chatCollapsed && (
+		<Group gap="xs" wrap="nowrap" pr="xs" style={{ flex: 'none' }}>
+			<WorkspaceLogoLink ws={ws} />
+			<Tooltip label="Expand chat panel" openDelay={300}>
+				<ActionIcon
+					variant="subtle"
+					color="gray"
+					size="md"
+					aria-label="Expand chat"
+					onClick={() => setChatCollapsed(false)}
+				>
+					<IconLayoutSidebarLeftExpand size={18} />
+				</ActionIcon>
+			</Tooltip>
+			<Divider orientation="vertical" my="sm" />
+		</Group>
+	);
+
 	return (
 		<Group h="100vh" gap={0} wrap="nowrap" align="stretch" className="sharable-surround">
-			<Stack w={width} gap={0} style={{ flex: 'none' }}>
-				<Group px="md" h={60} justify="space-between" wrap="nowrap">
-					<WorkspaceLogoLink ws={ws} />
-					{app && (
-						<ProjectChatsMenu
-							ws={ws}
-							app={app}
-							activeConversation={conversation}
-							busy={busy}
-							onSelect={(id) => {
-								setDraft('');
-								navigate(`/w/${ws}/build/${id}?app=${encodeURIComponent(app)}`);
-							}}
-							onNewChat={() => {
-								conversationRef.current = undefined;
-								setConversation(undefined);
-								setItems([]);
-								setSuggestion(undefined);
-								setDraft('');
-								setAttachments([]);
-								setUploadError(undefined);
-								setLoadingTranscript(false);
-								navigate(`/w/${ws}/build?app=${encodeURIComponent(app)}`);
-								textarea.current?.focus();
-							}}
-						/>
-					)}
-				</Group>
-				<ScrollArea style={{ flex: 1 }} viewportRef={viewport} px="md" pb="md">
-					<Stack gap="md" pt="xs">
-						{!available && (
-							<Alert color="yellow" title="The assistant isn't connected yet">
-								This Sharable server has no AI model connected. Ask whoever runs it to connect one, or build with Claude
-								through the Sharable plugin.
-							</Alert>
-						)}
-						{loadingTranscript && (
-							<Center py="lg">
-								<Loader size="xs" />
-							</Center>
-						)}
-						{!loadingTranscript && items.length === 0 && available && (
-							<Text c="dimmed" size="sm">
-								{app
-									? 'Ask for a change to this project, or reopen one of its previous chats from the header.'
-									: 'Say what you want to build, or what to change. For example: “A booking page for my yoga studio with classes, teachers and bookings.”'}
-							</Text>
-						)}
-						{items.map((item, i) =>
-							item.role === 'user' ? (
-								<Paper
-									key={`u-${i}`}
-									px="md"
-									py="sm"
-									radius="lg"
-									withBorder
-									ml="xl"
-									style={{ alignSelf: 'flex-end', maxWidth: '85%' }}
-								>
-									<Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
-										{item.text}
-									</Text>
-								</Paper>
-							) : (
-								<Stack key={`a-${i}`} gap={8}>
-									{item.steps.length > 0 && (
-										<Stack gap={4}>
-											{item.steps.map((s) => (
-												<Group key={s.id} gap={8} wrap="nowrap">
-													{s.status === 'running' ? (
-														<Loader size={14} />
-													) : s.status === 'done' ? (
-														<ThemeIcon size={16} radius="xl" color="teal" variant="light">
-															<IconCheck size={11} />
-														</ThemeIcon>
-													) : (
-														<ThemeIcon size={16} radius="xl" color="orange" variant="light">
-															<IconAlertTriangle size={11} />
-														</ThemeIcon>
-													)}
-													<Text size="xs" c="dimmed" truncate>
-														{s.title}
-														{s.detail ? ` · ${s.detail}` : ''}
-														{s.status === 'error' && s.message ? ` · ${s.message}` : ''}
-													</Text>
-												</Group>
-											))}
-										</Stack>
-									)}
-									{item.text && <Markdown text={item.text} />}
-									{item.plan && (
-										<PlanCard
-											steps={item.plan}
-											waiting={!busy && i === items.length - 1}
-											onBuild={() => void send('Yes, build it.')}
-											onChange={() => textarea.current?.focus()}
-										/>
-									)}
-									{item.connects?.map((c) => (
-										<ConnectCard
-											key={`${c.connectorName}:${c.environment ?? 'production'}`}
-											ws={ws}
-											conversation={conversation}
-											app={app}
-											prompt={c}
-											waiting={!busy && i === items.length - 1}
-											onContinue={(label) => {
-												setConnectError(undefined);
-												setAdminNeeded(undefined);
-												void send(`I've connected ${label}. Please continue.`);
-											}}
-											onConnectError={(message) => setConnectError(message)}
-											onAdminNeeded={(connector) => setAdminNeeded(connector)}
-										/>
-									))}
-									{item.error && (
-										<Alert color="red" variant="light" p="xs">
-											{item.error}
-										</Alert>
-									)}
-									{busy && i === items.length - 1 && !item.text && item.steps.length === 0 && (
-										<Loader size="xs" type="dots" />
-									)}
-								</Stack>
-							),
-						)}
-						{connectError && (
-							<Alert
-								color="red"
-								variant="light"
-								title="Connecting didn't work"
-								withCloseButton
-								onClose={() => setConnectError(undefined)}
-							>
-								<Stack gap="xs">
-									<Text size="sm">{connectError}</Text>
-									<Group gap="xs">
-										<Button
-											size="xs"
-											variant="default"
-											disabled={busy}
-											onClick={() => {
-												const err = connectError;
-												setConnectError(undefined);
-												void send(`Connecting didn't work: ${err}. Can you help fix this or suggest another way?`);
-											}}
-										>
-											Ask assistant to help
-										</Button>
-									</Group>
-								</Stack>
-							</Alert>
-						)}
-						{adminNeeded && (
-							<Alert
-								color="orange"
-								variant="light"
-								title="Admin approval needed"
-								withCloseButton
-								onClose={() => setAdminNeeded(undefined)}
-							>
-								<Stack gap="xs">
-									<Text size="sm">
-										Your organization only lets apps an admin has approved connect. Ask your admin to approve Sharable,
-										or carry on with sample data meanwhile.
-									</Text>
-									<Group gap="xs">
-										<Button
-											size="xs"
-											component={Link}
-											to={`/w/${ws}/workspace/connections?adminNeeded=${encodeURIComponent(adminNeeded)}`}
-										>
-											Ask my admin
-										</Button>
-										<Button
-											size="xs"
-											variant="default"
-											disabled={busy}
-											onClick={() => {
-												const system = adminNeeded;
-												setAdminNeeded(undefined);
-												void send(
-													`Connecting ${system} requires admin approval. Can we ask my admin or use sample data?`,
-												);
-											}}
-										>
-											Continue with assistant
-										</Button>
-									</Group>
-								</Stack>
-							</Alert>
-						)}
-					</Stack>
-				</ScrollArea>
-				{conversation && (
-					<ChangesPanel
-						ws={ws}
-						conversation={conversation}
-						busy={busy}
-						onUndone={() => {
-							setPreviewKey((k) => k + 1);
-							qc.invalidateQueries({ queryKey: [`draft:${ws}`] });
-						}}
-					/>
-				)}
-				<Box px="md" pb="md" pt="xs">
-					{(attachments.length > 0 || uploading || uploadError) && (
-						<Group gap="xs" mb="xs">
-							{attachments.map((a) => (
-								<Pill
-									key={a.id}
-									withRemoveButton
-									onRemove={() => setAttachments((xs) => xs.filter((x) => x.id !== a.id))}
-								>
-									📎 {a.filename}
-								</Pill>
-							))}
-							{uploading && <Loader size="xs" />}
-							{uploadError && (
-								<Text size="xs" c="red">
-									{uploadError}
-								</Text>
-							)}
+			{!chatCollapsed && (
+				<>
+					<Stack w={width} gap={0} style={{ flex: 'none', minHeight: 0 }}>
+						<Group px="md" h={60} justify="space-between" wrap="nowrap">
+							<WorkspaceLogoLink ws={ws} />
 						</Group>
-					)}
-					<PromptInput
-						textareaRef={textarea}
-						label="Message to Sharable"
-						placeholder={
-							app
-								? 'Ask for a change…'
-								: items.length
-									? 'Reply, or add more detail…'
-									: 'Describe the app you want to build…'
-						}
-						suggestion={busy ? undefined : suggestion}
-						value={draft}
-						onChange={setDraft}
-						onSubmit={() => void send(draft)}
-						canSubmit={available && Boolean(draft.trim() || attachments.length)}
-						disabled={!available}
-						busy={busy}
-						onStop={() => abort.current?.abort()}
-						left={
-							<FileButton onChange={(files) => void attach(files)} accept=".csv,.tsv,.xlsx,.txt,.md,.json" multiple>
-								{(props) => (
-									<Tooltip label="Attach a spreadsheet or a text file">
-										<ActionIcon
-											{...props}
-											size={34}
-											radius="xl"
-											variant="subtle"
-											color="gray"
-											disabled={!available || busy || uploading}
-											aria-label="Attach files"
-										>
-											<IconPaperclip size={18} />
-										</ActionIcon>
-									</Tooltip>
+						{app && (
+							<Box px="md" pb="xs">
+								<Tooltip
+									label="Start a new chat for this project — opens a fresh conversation while keeping your current app"
+									multiline
+									maw={240}
+									position="right"
+									openDelay={250}
+								>
+									<Button
+										size="xs"
+										variant="default"
+										leftSection={<IconPlus size={14} />}
+										disabled={busy || (!conversation && leftTab === 'active')}
+										onClick={startNewChat}
+									>
+										New
+									</Button>
+								</Tooltip>
+							</Box>
+						)}
+						<Tabs
+							value={leftTab}
+							onChange={(v) => v && setLeftTab(v as 'active' | 'previous')}
+							keepMounted={false}
+							style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
+						>
+							<Tabs.List px="md" style={{ alignItems: 'center', flexWrap: 'nowrap' }}>
+								<Tabs.Tab value="active" px="xs" py={8}>
+									Active chat
+								</Tabs.Tab>
+								{app && (
+									<Tabs.Tab
+										value="previous"
+										px="xs"
+										py={8}
+										rightSection={
+											previousChats.length > 0 ? (
+												<Badge size="xs" variant="light" color="gray" radius="xl">
+													{previousChats.length}
+												</Badge>
+											) : undefined
+										}
+									>
+										Previous chats
+									</Tabs.Tab>
 								)}
-							</FileButton>
-						}
-					/>
-				</Box>
-			</Stack>
-			<ResizeHandle width={width} onWidth={setWidth} onDragging={setDragging} />
-			<Stack style={{ flex: 1, minWidth: 0 }} gap={0} pr={12} pb={12}>
+								<Tooltip label="Collapse chat panel" openDelay={300}>
+									<ActionIcon
+										variant="subtle"
+										color="gray"
+										size="sm"
+										aria-label="Collapse chat"
+										ml="auto"
+										mb={2}
+										onClick={() => setChatCollapsed(true)}
+									>
+										<IconLayoutSidebarLeftCollapse size={16} />
+									</ActionIcon>
+								</Tooltip>
+							</Tabs.List>
+							<Tabs.Panel value="active" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+								<ScrollArea style={{ flex: 1, minHeight: 0 }} viewportRef={viewport} px="md" pb="md">
+									<Stack gap="md" pt="xs">
+										{!available && (
+											<Alert color="yellow" title="The assistant isn't connected yet">
+												This Sharable server has no AI model connected. Ask whoever runs it to connect one, or build
+												with Claude through the Sharable plugin.
+											</Alert>
+										)}
+										{loadingTranscript && (
+											<Center py="lg">
+												<Loader size="xs" />
+											</Center>
+										)}
+										{!loadingTranscript && items.length === 0 && available && (
+											<Text c="dimmed" size="sm">
+												{app
+													? 'Ask for a change to this project, or reopen one from Previous chats.'
+													: 'Say what you want to build, or what to change. For example: “A booking page for my yoga studio with classes, teachers and bookings.”'}
+											</Text>
+										)}
+										{items.map((item, i) =>
+											item.role === 'user' ? (
+												<Paper
+													key={`u-${i}`}
+													px="md"
+													py="sm"
+													radius="lg"
+													withBorder
+													ml="xl"
+													style={{ alignSelf: 'flex-end', maxWidth: '85%' }}
+												>
+													<Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
+														{item.text}
+													</Text>
+												</Paper>
+											) : (
+												<Stack key={`a-${i}`} gap={8}>
+													{item.steps.length > 0 && (
+														<Stack gap={4}>
+															{item.steps.map((s) => (
+																<Group key={s.id} gap={8} wrap="nowrap">
+																	{s.status === 'running' ? (
+																		<Loader size={14} />
+																	) : s.status === 'done' ? (
+																		<ThemeIcon size={16} radius="xl" color="teal" variant="light">
+																			<IconCheck size={11} />
+																		</ThemeIcon>
+																	) : (
+																		<ThemeIcon size={16} radius="xl" color="orange" variant="light">
+																			<IconAlertTriangle size={11} />
+																		</ThemeIcon>
+																	)}
+																	<Text size="xs" c="dimmed" truncate>
+																		{s.title}
+																		{s.detail ? ` · ${s.detail}` : ''}
+																		{s.status === 'error' && s.message ? ` · ${s.message}` : ''}
+																	</Text>
+																</Group>
+															))}
+														</Stack>
+													)}
+													{item.text && <Markdown text={item.text} />}
+													{item.plan && (
+														<PlanCard
+															steps={item.plan}
+															waiting={!busy && i === items.length - 1}
+															onBuild={() => void send('Yes, build it.')}
+															onChange={() => textarea.current?.focus()}
+														/>
+													)}
+													{item.connects?.map((c) => (
+														<ConnectCard
+															key={`${c.connectorName}:${c.environment ?? 'production'}`}
+															ws={ws}
+															conversation={conversation}
+															app={app}
+															prompt={c}
+															waiting={!busy && i === items.length - 1}
+															onContinue={(label) => {
+																setConnectError(undefined);
+																setAdminNeeded(undefined);
+																void send(`I've connected ${label}. Please continue.`);
+															}}
+															onConnectError={(message) => setConnectError(message)}
+															onAdminNeeded={(connector) => setAdminNeeded(connector)}
+														/>
+													))}
+													{item.error && (
+														<Alert color="red" variant="light" p="xs">
+															{item.error}
+														</Alert>
+													)}
+													{busy && i === items.length - 1 && !item.text && item.steps.length === 0 && (
+														<Loader size="xs" type="dots" />
+													)}
+												</Stack>
+											),
+										)}
+										{connectError && (
+											<Alert
+												color="red"
+												variant="light"
+												title="Connecting didn't work"
+												withCloseButton
+												onClose={() => setConnectError(undefined)}
+											>
+												<Stack gap="xs">
+													<Text size="sm">{connectError}</Text>
+													<Group gap="xs">
+														<Button
+															size="xs"
+															variant="default"
+															disabled={busy}
+															onClick={() => {
+																const err = connectError;
+																setConnectError(undefined);
+																void send(
+																	`Connecting didn't work: ${err}. Can you help fix this or suggest another way?`,
+																);
+															}}
+														>
+															Ask assistant to help
+														</Button>
+													</Group>
+												</Stack>
+											</Alert>
+										)}
+										{adminNeeded && (
+											<Alert
+												color="orange"
+												variant="light"
+												title="Admin approval needed"
+												withCloseButton
+												onClose={() => setAdminNeeded(undefined)}
+											>
+												<Stack gap="xs">
+													<Text size="sm">
+														Your organization only lets apps an admin has approved connect. Ask your admin to approve
+														Sharable, or carry on with sample data meanwhile.
+													</Text>
+													<Group gap="xs">
+														<Button
+															size="xs"
+															component={Link}
+															to={`/w/${ws}/workspace/connections?adminNeeded=${encodeURIComponent(adminNeeded)}`}
+														>
+															Ask my admin
+														</Button>
+														<Button
+															size="xs"
+															variant="default"
+															disabled={busy}
+															onClick={() => {
+																const system = adminNeeded;
+																setAdminNeeded(undefined);
+																void send(
+																	`Connecting ${system} requires admin approval. Can we ask my admin or use sample data?`,
+																);
+															}}
+														>
+															Continue with assistant
+														</Button>
+													</Group>
+												</Stack>
+											</Alert>
+										)}
+									</Stack>
+								</ScrollArea>
+								{conversation && (
+									<ChangesPanel
+										ws={ws}
+										conversation={conversation}
+										busy={busy}
+										onUndone={() => {
+											setPreviewKey((k) => k + 1);
+											qc.invalidateQueries({ queryKey: [`draft:${ws}`] });
+										}}
+									/>
+								)}
+								<Box px="md" pb="md" pt="xs">
+									{(attachments.length > 0 || uploading || uploadError) && (
+										<Group gap="xs" mb="xs">
+											{attachments.map((a) => (
+												<Pill
+													key={a.id}
+													withRemoveButton
+													onRemove={() => setAttachments((xs) => xs.filter((x) => x.id !== a.id))}
+												>
+													📎 {a.filename}
+												</Pill>
+											))}
+											{uploading && <Loader size="xs" />}
+											{uploadError && (
+												<Text size="xs" c="red">
+													{uploadError}
+												</Text>
+											)}
+										</Group>
+									)}
+									<PromptInput
+										textareaRef={textarea}
+										label="Message to Sharable"
+										placeholder={
+											app
+												? 'Ask for a change…'
+												: items.length
+													? 'Reply, or add more detail…'
+													: 'Describe the app you want to build…'
+										}
+										suggestion={busy ? undefined : suggestion}
+										value={draft}
+										onChange={setDraft}
+										onSubmit={() => void send(draft)}
+										canSubmit={available && Boolean(draft.trim() || attachments.length)}
+										disabled={!available}
+										busy={busy}
+										onStop={() => abort.current?.abort()}
+										left={
+											<FileButton
+												onChange={(files) => void attach(files)}
+												accept=".csv,.tsv,.xlsx,.txt,.md,.json"
+												multiple
+											>
+												{(props) => (
+													<Tooltip label="Attach a spreadsheet or a text file">
+														<ActionIcon
+															{...props}
+															size={34}
+															radius="xl"
+															variant="subtle"
+															color="gray"
+															disabled={!available || busy || uploading}
+															aria-label="Attach files"
+														>
+															<IconPaperclip size={18} />
+														</ActionIcon>
+													</Tooltip>
+												)}
+											</FileButton>
+										}
+									/>
+								</Box>
+							</Tabs.Panel>
+							{app && (
+								<Tabs.Panel
+									value="previous"
+									style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
+								>
+									<PreviousChatsList
+										items={previousChats}
+										loading={projectChats.isPending}
+										activeConversation={conversation}
+										busy={busy}
+										onSelect={selectPreviousChat}
+									/>
+								</Tabs.Panel>
+							)}
+						</Tabs>
+					</Stack>
+					<ResizeHandle width={width} onWidth={setWidth} onDragging={setDragging} />
+				</>
+			)}
+			<Stack style={{ flex: 1, minWidth: 0 }} gap={0} pl={chatCollapsed ? 12 : 0} pr={12} pb={12}>
 				{/* The builder's bar: Sharable's, on the canvas in line with the chat's header, above the app's card. */}
 				{app && preview ? (
-					<Group h={60} wrap="nowrap">
+					<Group h={60} wrap="nowrap" gap="sm">
+						{collapsedLead}
 						<BuilderBar
 							ws={ws}
 							app={app}
@@ -767,12 +889,19 @@ export function BuildPage() {
 							onCommand={(command) =>
 								frame.current?.contentWindow?.postMessage({ type: PREVIEW_COMMAND, command }, window.location.origin)
 							}
-							onAskAi={(prompt) => void send(prompt)}
+							onAskAi={(prompt) => {
+								setChatCollapsed(false);
+								setLeftTab('active');
+								void send(prompt);
+							}}
 						/>
 					</Group>
 				) : (
 					<Group h={60} justify="space-between" wrap="nowrap" px={4}>
-						<EditableWorkspaceName ws={ws} name={workspaceName} canEdit={canRename} />
+						<Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
+							{collapsedLead}
+							<EditableWorkspaceName ws={ws} name={workspaceName} canEdit={canRename} />
+						</Group>
 						<WorkspaceNav ws={ws} builder={builder} />
 					</Group>
 				)}
@@ -841,144 +970,72 @@ export function BuildPage() {
 	);
 }
 
-/** Previous build chats scoped to the current project, plus a quick button to start a fresh chat for it. */
-function ProjectChatsMenu({
-	ws,
-	app,
+/** Previous build chats scoped to the current project, rendered inside the Previous chats tab of the left nav. */
+function PreviousChatsList({
+	items,
+	loading,
 	activeConversation,
 	busy,
 	onSelect,
-	onNewChat,
 }: {
-	ws: string;
-	app: string;
+	items: Conversation[];
+	loading: boolean;
 	activeConversation?: string;
 	busy: boolean;
 	onSelect: (id: string) => void;
-	onNewChat: () => void;
 }) {
-	const [open, setOpen] = useState(false);
-	const chats = useQuery({
-		queryKey: ['assistant-conversations', ws, app],
-		queryFn: () =>
-			api.get<{ items: Conversation[] }>(
-				`/api/admin/v1/w/${ws}/assistant/conversations?app=${encodeURIComponent(app)}`,
-			),
-	});
-	const items = chats.data?.items ?? [];
-
+	if (loading) {
+		return (
+			<Center py="xl">
+				<Loader size="xs" />
+			</Center>
+		);
+	}
+	if (items.length === 0) {
+		return (
+			<Text size="sm" c="dimmed" px="md" py="md">
+				No previous chats for this project yet.
+			</Text>
+		);
+	}
 	return (
-		<Group gap={4} wrap="nowrap">
-			<Popover opened={open} onChange={setOpen} position="bottom-end" width={320} shadow="md">
-				<Popover.Target>
-					<Tooltip label="Previous chats for this project">
-						<Button
-							variant={open ? 'light' : 'subtle'}
-							color={open ? undefined : 'gray'}
-							size="compact-sm"
-							leftSection={<IconHistory size={15} />}
-							rightSection={
-								items.length > 0 ? (
-									<Badge size="xs" variant="light" color="gray" radius="xl">
-										{items.length}
-									</Badge>
-								) : undefined
-							}
-							aria-label="Project chats"
-							onClick={() => setOpen((o) => !o)}
+		<ScrollArea style={{ flex: 1, minHeight: 0 }} px="xs" py="xs">
+			<Stack gap={2}>
+				{items.map((c) => {
+					const isCurrent = c.id === activeConversation;
+					return (
+						<UnstyledButton
+							key={c.id}
+							className="sharable-chat-item"
+							data-active={isCurrent || undefined}
+							disabled={busy && !isCurrent}
+							onClick={() => onSelect(c.id)}
 						>
-							Chats
-						</Button>
-					</Tooltip>
-				</Popover.Target>
-				<Popover.Dropdown p={0}>
-					<Group
-						justify="space-between"
-						px="sm"
-						py={8}
-						style={{ borderBottom: '1px solid var(--mantine-color-default-border)' }}
-					>
-						<Text size="sm" fw={600}>
-							Project chats
-						</Text>
-						<Button
-							size="compact-xs"
-							variant="subtle"
-							leftSection={<IconPlus size={13} />}
-							disabled={busy}
-							onClick={() => {
-								setOpen(false);
-								onNewChat();
-							}}
-						>
-							New chat
-						</Button>
-					</Group>
-					{chats.isPending ? (
-						<Center py="md">
-							<Loader size="xs" />
-						</Center>
-					) : items.length === 0 ? (
-						<Text size="sm" c="dimmed" ta="center" py="lg" px="sm">
-							No previous chats for this project yet.
-						</Text>
-					) : (
-						<ScrollArea.Autosize mah={360}>
-							<Stack gap={2} p={6}>
-								{items.map((c) => {
-									const isCurrent = c.id === activeConversation;
-									return (
-										<UnstyledButton
-											key={c.id}
-											className="sharable-chat-item"
-											data-active={isCurrent || undefined}
-											disabled={busy && !isCurrent}
-											onClick={() => {
-												setOpen(false);
-												if (!isCurrent) onSelect(c.id);
-											}}
-										>
-											<Group gap="xs" wrap="nowrap" align="flex-start">
-												<IconMessageCircle
-													size={15}
-													stroke={1.6}
-													style={{
-														flex: 'none',
-														marginTop: 3,
-														color: isCurrent ? 'var(--mantine-primary-color-filled)' : 'var(--mantine-color-dimmed)',
-													}}
-												/>
-												<Stack gap={2} style={{ minWidth: 0, flex: 1 }}>
-													<Text size="sm" fw={isCurrent ? 600 : 500} lineClamp={2} lh={1.35}>
-														{c.title}
-													</Text>
-													<Text size="xs" c="dimmed">
-														{isCurrent ? 'Current · ' : ''}
-														{relativeTime(c.updated_at)}
-													</Text>
-												</Stack>
-											</Group>
-										</UnstyledButton>
-									);
-								})}
-							</Stack>
-						</ScrollArea.Autosize>
-					)}
-				</Popover.Dropdown>
-			</Popover>
-			<Tooltip label="Start a new chat for this project">
-				<ActionIcon
-					variant="subtle"
-					color="gray"
-					size="md"
-					aria-label="New chat"
-					disabled={busy || !activeConversation}
-					onClick={onNewChat}
-				>
-					<IconPlus size={17} />
-				</ActionIcon>
-			</Tooltip>
-		</Group>
+							<Group gap="xs" wrap="nowrap" align="flex-start">
+								<IconMessageCircle
+									size={15}
+									stroke={1.6}
+									style={{
+										flex: 'none',
+										marginTop: 3,
+										color: isCurrent ? 'var(--mantine-primary-color-filled)' : 'var(--mantine-color-dimmed)',
+									}}
+								/>
+								<Stack gap={2} style={{ minWidth: 0, flex: 1 }}>
+									<Text size="sm" fw={isCurrent ? 600 : 500} lineClamp={2} lh={1.35}>
+										{c.title}
+									</Text>
+									<Text size="xs" c="dimmed">
+										{isCurrent ? 'Current · ' : ''}
+										{relativeTime(c.updated_at)}
+									</Text>
+								</Stack>
+							</Group>
+						</UnstyledButton>
+					);
+				})}
+			</Stack>
+		</ScrollArea>
 	);
 }
 

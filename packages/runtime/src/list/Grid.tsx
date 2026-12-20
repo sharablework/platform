@@ -542,7 +542,7 @@ export function Grid({
 				<div
 					ref={scroller}
 					className={cn(
-						'relative overflow-auto overscroll-contain',
+						'relative overflow-auto overscroll-x-contain',
 						list.isRefreshing && 'opacity-80 transition-opacity',
 					)}
 					style={{ maxHeight: height }}

@@ -3,18 +3,7 @@
  * so moving between screens keeps the exact same clickable Sharable logo, top-level navigation (Workspace, Admin,
  * Notifications, Account), and inline-editable workspace name.
  */
-import {
-	ActionIcon,
-	Avatar,
-	Button,
-	Divider,
-	Group,
-	Menu,
-	Text,
-	TextInput,
-	Tooltip,
-	UnstyledButton,
-} from '@mantine/core';
+import { Avatar, Button, Group, Menu, Text, TextInput, Tooltip, UnstyledButton } from '@mantine/core';
 import { api } from '@sharablework/renderer';
 import { IconLayoutGrid, IconLogout, IconSettings } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -37,57 +26,17 @@ export function WorkspaceLogoLink({ ws }: { ws: string }) {
 
 /**
  * Consistent top-right navigation across all screens: Workspace, Admin (for builders), notifications,
- * and account menu. `compact` renders icon buttons with a subtle leading divider for toolbars like BuilderBar.
+ * and account menu.
  */
 export function WorkspaceNav({
 	ws,
 	active,
 	builder = true,
-	compact = false,
 }: {
 	ws: string;
 	active?: 'workspace' | 'admin';
 	builder?: boolean;
-	compact?: boolean;
 }) {
-	if (compact) {
-		return (
-			<Group gap={6} wrap="nowrap" style={{ flex: 'none' }}>
-				<Divider orientation="vertical" my="sm" />
-				<Tooltip label="Workspace">
-					<ActionIcon
-						variant={active === 'workspace' ? 'light' : 'subtle'}
-						color={active === 'workspace' ? undefined : 'gray'}
-						size="lg"
-						component={Link}
-						to={`/w/${ws}`}
-						aria-label="Workspace"
-						aria-current={active === 'workspace' ? 'page' : undefined}
-					>
-						<IconLayoutGrid size={17} />
-					</ActionIcon>
-				</Tooltip>
-				{builder && (
-					<Tooltip label="Admin">
-						<ActionIcon
-							variant={active === 'admin' ? 'light' : 'subtle'}
-							color={active === 'admin' ? undefined : 'gray'}
-							size="lg"
-							component={Link}
-							to={`/w/${ws}/workspace`}
-							aria-label="Admin"
-							aria-current={active === 'admin' ? 'page' : undefined}
-						>
-							<IconSettings size={17} />
-						</ActionIcon>
-					</Tooltip>
-				)}
-				<NotificationsBell ws={ws} />
-				<AccountMenu />
-			</Group>
-		);
-	}
-
 	return (
 		<Group gap="xs" wrap="nowrap" style={{ flex: 'none' }}>
 			{builder && (

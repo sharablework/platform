@@ -36,19 +36,15 @@ import { notifications } from '@mantine/notifications';
 import { api } from '@sharablework/renderer';
 import { relativeTime } from '@sharablework/runtime';
 import {
-	IconAlertCircle,
+	IconAdjustmentsHorizontal,
 	IconCheck,
 	IconCloudUpload,
-	IconCode,
 	IconDots,
 	IconExternalLink,
-	IconHistory,
 	IconLink,
-	IconLockAccess,
-	IconPlugConnected,
 	IconRestore,
-	IconShieldCheck,
 	IconSparkles,
+	IconUsers,
 } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
@@ -145,7 +141,17 @@ export function AppManageControls({
 	const qc = useQueryClient();
 	const [search, setSearch] = useSearchParams();
 	const [publishOpened, publishModal] = useDisclosure();
+	const [collaborateOpened, collaborateModal] = useDisclosure();
+	const [menuOpened, setMenuOpened] = useState(false);
 	const [drawerTab, setDrawerTab] = useState<AppManageTab | null>(null);
+
+	// Close the overflow menu when focus moves outside the parent window (e.g. clicking inside the preview iframe).
+	useEffect(() => {
+		if (!menuOpened) return;
+		const close = () => setMenuOpened(false);
+		window.addEventListener('blur', close);
+		return () => window.removeEventListener('blur', close);
+	}, [menuOpened]);
 
 	const base = `/api/admin/v1/w/${ws}/apps/${app}`;
 	const versions = useQuery({
@@ -207,83 +213,57 @@ export function AppManageControls({
 	const live = versions.data?.items.find((v) => v.live);
 	const openNotices = notices.data?.items ?? [];
 	const pendingRequestCount = requests.data?.items.length ?? 0;
+	const advancedBadgeCount = openNotices.length + pendingRequestCount;
 
 	return (
 		<>
-			<BuildersDialog ws={ws} app={app} />
 			<Button size="sm" leftSection={<IconCloudUpload size={15} />} onClick={publishModal.open}>
 				Publish
 			</Button>
-			<Menu position="bottom-end" width={240}>
-				<Menu.Target>
-					<Tooltip label="App settings & tools">
-						<Indicator
-							disabled={openNotices.length === 0 && pendingRequestCount === 0}
-							color="orange"
-							size={8}
-							offset={5}
-						>
+			<Menu opened={menuOpened} onChange={setMenuOpened} position="bottom-end" width={200}>
+				<Tooltip label="App settings & tools" disabled={menuOpened}>
+					<Indicator disabled={advancedBadgeCount === 0} color="orange" size={8} offset={5}>
+						<Menu.Target>
 							<ActionIcon variant="subtle" color="gray" size="lg" aria-label="App options">
 								<IconDots size={18} />
 							</ActionIcon>
-						</Indicator>
-					</Tooltip>
-				</Menu.Target>
+						</Menu.Target>
+					</Indicator>
+				</Tooltip>
 				<Menu.Dropdown>
 					{live && (
-						<>
-							<Menu.Item
-								component={Link}
-								to={`/w/${ws}/a/${app}`}
-								target="_blank"
-								rel="noopener noreferrer"
-								leftSection={<IconExternalLink size={15} />}
-							>
-								Open live app (v{live.number})
-							</Menu.Item>
-							<Menu.Divider />
-						</>
-					)}
-					{openNotices.length > 0 && (
 						<Menu.Item
-							leftSection={<IconAlertCircle size={15} color="var(--mantine-color-orange-6)" />}
-							rightSection={
-								<Badge size="xs" color="orange" variant="filled">
-									{openNotices.length}
-								</Badge>
-							}
-							onClick={() => setDrawerTab('updates')}
+							component={Link}
+							to={`/w/${ws}/a/${app}`}
+							target="_blank"
+							rel="noopener noreferrer"
+							leftSection={<IconExternalLink size={15} />}
 						>
-							Updates available
+							Open live app
 						</Menu.Item>
 					)}
-					<Menu.Item leftSection={<IconHistory size={15} />} onClick={() => setDrawerTab('versions')}>
-						Versions{live ? ` (v${live.number})` : ''}
+					<Menu.Item leftSection={<IconUsers size={15} />} onClick={collaborateModal.open}>
+						Collaborate
 					</Menu.Item>
 					<Menu.Item
-						leftSection={<IconLockAccess size={15} />}
+						leftSection={<IconAdjustmentsHorizontal size={15} />}
 						rightSection={
-							pendingRequestCount > 0 ? (
+							advancedBadgeCount > 0 ? (
 								<Badge size="xs" color="orange" variant="filled">
-									{pendingRequestCount}
+									{advancedBadgeCount}
 								</Badge>
 							) : undefined
 						}
-						onClick={() => setDrawerTab('sharing')}
+						onClick={() =>
+							setDrawerTab(openNotices.length > 0 ? 'updates' : pendingRequestCount > 0 ? 'sharing' : 'versions')
+						}
 					>
-						Sharing &amp; compliance
-					</Menu.Item>
-					<Menu.Item leftSection={<IconPlugConnected size={15} />} onClick={() => setDrawerTab('connect')}>
-						Connect &amp; API
-					</Menu.Item>
-					<Menu.Item leftSection={<IconShieldCheck size={15} />} onClick={() => setDrawerTab('explain')}>
-						How this app works
-					</Menu.Item>
-					<Menu.Item leftSection={<IconCode size={15} />} onClick={() => setDrawerTab('files')}>
-						Files &amp; GitHub
+						Advanced
 					</Menu.Item>
 				</Menu.Dropdown>
 			</Menu>
+
+			<BuildersDialog ws={ws} app={app} opened={collaborateOpened} onClose={collaborateModal.close} />
 
 			<PublishModal
 				ws={ws}
