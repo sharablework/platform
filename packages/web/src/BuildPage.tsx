@@ -12,7 +12,6 @@
 import {
 	ActionIcon,
 	Alert,
-	Badge,
 	Box,
 	Button,
 	Center,
@@ -534,70 +533,89 @@ export function BuildPage() {
 
 	return (
 		<Group h="100vh" gap={0} wrap="nowrap" align="stretch" className="sharable-surround">
-			{chatCollapsed ? (
-				<Stack w={52} gap={6} align="center" pb="sm" style={{ flex: 'none' }} aria-label="Chat navigation">
-					<Center h={60} w="100%">
-						<WorkspaceLogoLink ws={ws} markOnly />
-					</Center>
-					<Tooltip label="Expand chat panel" position="right" openDelay={250}>
-						<ActionIcon
-							variant="subtle"
-							color="gray"
-							size="lg"
-							aria-label="Expand chat"
-							onClick={() => setChatCollapsed(false)}
-						>
-							<IconLayoutSidebarLeftExpand size={18} />
-						</ActionIcon>
-					</Tooltip>
-					{app && (
-						<Tooltip label={newChatTooltip} multiline maw={240} position="right" openDelay={250}>
+			<div
+				className="sharable-chat-pane"
+				data-collapsed={chatCollapsed || undefined}
+				data-dragging={dragging || undefined}
+				style={{ width: chatCollapsed ? 52 : width }}
+			>
+				{chatCollapsed ? (
+					<Stack
+						key="rail"
+						w={52}
+						gap={6}
+						align="center"
+						pb="sm"
+						className="sharable-chat-pane-body"
+						aria-label="Chat navigation"
+					>
+						<Center h={60} w="100%">
+							<WorkspaceLogoLink ws={ws} markOnly />
+						</Center>
+						<Tooltip label="Expand chat panel" position="right" openDelay={250}>
 							<ActionIcon
 								variant="subtle"
 								color="gray"
 								size="lg"
-								aria-label="New chat"
-								disabled={busy}
-								onClick={startNewChat}
+								aria-label="Expand chat"
+								onClick={() => setChatCollapsed(false)}
 							>
-								<IconPlus size={18} />
+								<IconLayoutSidebarLeftExpand size={18} />
 							</ActionIcon>
 						</Tooltip>
-					)}
-					<Tooltip label="Active chat" position="right" openDelay={250}>
-						<ActionIcon
-							variant={leftTab === 'active' ? 'light' : 'subtle'}
-							color={leftTab === 'active' ? undefined : 'gray'}
-							size="lg"
-							aria-label="Active"
-							onClick={() => {
-								setLeftTab('active');
-								setChatCollapsed(false);
-							}}
-						>
-							<IconMessageCircle size={18} />
-						</ActionIcon>
-					</Tooltip>
-					{app && (
-						<Tooltip label="Previous chats" position="right" openDelay={250}>
+						{app && (
+							<Tooltip label={newChatTooltip} multiline maw={240} position="right" openDelay={250}>
+								<ActionIcon
+									variant="subtle"
+									color="gray"
+									size="lg"
+									aria-label="New chat"
+									disabled={busy}
+									onClick={startNewChat}
+								>
+									<IconPlus size={18} />
+								</ActionIcon>
+							</Tooltip>
+						)}
+						<Tooltip label="Active chat" position="right" openDelay={250}>
 							<ActionIcon
-								variant={leftTab === 'previous' ? 'light' : 'subtle'}
-								color={leftTab === 'previous' ? undefined : 'gray'}
+								variant={leftTab === 'active' ? 'light' : 'subtle'}
+								color={leftTab === 'active' ? undefined : 'gray'}
 								size="lg"
-								aria-label="Previous"
+								aria-label="Active"
 								onClick={() => {
-									setLeftTab('previous');
+									setLeftTab('active');
 									setChatCollapsed(false);
 								}}
 							>
-								<IconHistory size={18} />
+								<IconMessageCircle size={18} />
 							</ActionIcon>
 						</Tooltip>
-					)}
-				</Stack>
-			) : (
-				<>
-					<Stack w={width} gap={0} style={{ flex: 'none', minHeight: 0 }}>
+						{app && (
+							<Tooltip label="Previous chats" position="right" openDelay={250}>
+								<ActionIcon
+									variant={leftTab === 'previous' ? 'light' : 'subtle'}
+									color={leftTab === 'previous' ? undefined : 'gray'}
+									size="lg"
+									aria-label="Previous"
+									onClick={() => {
+										setLeftTab('previous');
+										setChatCollapsed(false);
+									}}
+								>
+									<IconHistory size={18} />
+								</ActionIcon>
+							</Tooltip>
+						)}
+					</Stack>
+				) : (
+					<Stack
+						key="expanded"
+						w={width}
+						gap={0}
+						className="sharable-chat-pane-body"
+						style={{ minWidth: width, minHeight: 0 }}
+					>
 						<Group px="md" h={60} justify="space-between" wrap="nowrap">
 							<WorkspaceLogoLink ws={ws} />
 						</Group>
@@ -612,19 +630,7 @@ export function BuildPage() {
 									Active
 								</Tabs.Tab>
 								{app && (
-									<Tabs.Tab
-										value="previous"
-										px="xs"
-										py={8}
-										leftSection={<IconHistory size={15} />}
-										rightSection={
-											previousChats.length > 0 ? (
-												<Badge size="xs" variant="light" color="gray" radius="xl">
-													{previousChats.length}
-												</Badge>
-											) : undefined
-										}
-									>
+									<Tabs.Tab value="previous" px="xs" py={8} leftSection={<IconHistory size={15} />}>
 										Previous
 									</Tabs.Tab>
 								)}
@@ -916,9 +922,9 @@ export function BuildPage() {
 							)}
 						</Tabs>
 					</Stack>
-					<ResizeHandle width={width} onWidth={setWidth} onDragging={setDragging} />
-				</>
-			)}
+				)}
+			</div>
+			<ResizeHandle width={width} onWidth={setWidth} onDragging={setDragging} collapsed={chatCollapsed} />
 			<Stack style={{ flex: 1, minWidth: 0 }} gap={0} pr={12} pb={12}>
 				{/* The builder's bar: Sharable's, on the canvas in line with the chat's header, above the app's card. */}
 				{app && preview ? (

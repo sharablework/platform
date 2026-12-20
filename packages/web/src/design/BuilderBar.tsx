@@ -187,6 +187,17 @@ export function BuilderBar({
 						aria-label="Preview mode"
 						value={mode}
 						onChange={setMode}
+						styles={{
+							root: { height: 'calc(2.25rem * var(--mantine-scale))', alignItems: 'center' },
+							control: { height: '100%' },
+							label: {
+								height: '100%',
+								display: 'flex',
+								alignItems: 'center',
+								justifyContent: 'center',
+								paddingBlock: 0,
+							},
+						}}
 						data={[
 							{
 								value: 'view',
