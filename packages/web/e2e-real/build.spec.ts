@@ -120,31 +120,38 @@ test('workspace home shows all chats, projects below the fold open Build with AI
 	await page.waitForURL(/\/build\/run_.*\?app=crm/);
 	await expect(page.locator('b', { hasText: 'Who will use it?' })).toBeVisible();
 
-	// Start a fresh second chat for CRM from the top of the left nav.
-	await page.getByRole('button', { name: 'New', exact: true }).click();
+	// Start a fresh second chat for CRM from the plus icon next to collapse in the left nav.
+	await page.getByRole('button', { name: 'New chat' }).click();
 	await expect(page).toHaveURL(new RegExp(`/w/${ws}/build\\?app=crm$`));
 	await box.fill('Show open deals on the dashboard');
 	await page.keyboard.press('Enter');
 	await page.waitForURL(/\/build\/run_.*\?app=crm/);
 	await expect(page.getByText('Show open deals on the dashboard')).toBeVisible();
 
-	// Previous chats tab in the left nav shows both CRM chats, and does NOT show the non-CRM chat.
-	await page.getByRole('tab', { name: /Previous chats/ }).click();
+	// Previous tab in the left nav shows both CRM chats, and does NOT show the non-CRM chat.
+	await page.getByRole('tab', { name: /Previous/ }).click();
 	await expect(page.getByText('Add a priority field to deals')).toBeVisible();
 	await expect(page.getByText('Show open deals on the dashboard')).toBeVisible();
 	await expect(page.getByText('Standalone booking app idea')).toHaveCount(0);
 
-	// Switching to the earlier CRM chat activates the Active chat tab and loads its transcript.
+	// Switching to the earlier CRM chat activates the Active tab and loads its transcript.
 	await page.getByText('Add a priority field to deals').click();
-	await expect(page.getByRole('tab', { name: 'Active chat' })).toHaveAttribute('aria-selected', 'true');
+	await expect(page.getByRole('tab', { name: 'Active' })).toHaveAttribute('aria-selected', 'true');
 	await expect(page.getByText('Add a priority field to deals')).toBeVisible();
 	await expect(page.getByText('Show open deals on the dashboard')).toHaveCount(0);
 
-	// Collapsing and expanding the chat pane works cleanly.
+	// Collapsing turns the left nav into an icon rail (Expand, New chat, Active, Previous) that expands directly to the chosen view.
 	await page.getByRole('button', { name: 'Collapse chat' }).click();
-	await expect(page.getByRole('tab', { name: 'Active chat' })).toHaveCount(0);
-	await page.getByRole('button', { name: 'Expand chat' }).click();
-	await expect(page.getByRole('tab', { name: 'Active chat' })).toBeVisible();
+	await expect(page.getByRole('tab', { name: 'Active' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Expand chat' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'New chat' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Active', exact: true })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Previous', exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Previous', exact: true }).click();
+	await expect(page.getByRole('tab', { name: /Previous/ })).toHaveAttribute('aria-selected', 'true');
+	await page.getByRole('button', { name: 'Collapse chat' }).click();
+	await page.getByRole('button', { name: 'Active', exact: true }).click();
+	await expect(page.getByRole('tab', { name: 'Active' })).toHaveAttribute('aria-selected', 'true');
 
 	// Returning to Workspace Home shows ALL build chats in the left pane (CRM + standalone).
 	await page.getByRole('link', { name: 'Workspace' }).click();

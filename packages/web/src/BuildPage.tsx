@@ -17,7 +17,6 @@ import {
 	Button,
 	Center,
 	Collapse,
-	Divider,
 	FileButton,
 	Group,
 	List,
@@ -43,6 +42,7 @@ import {
 	IconCheck,
 	IconChevronDown,
 	IconChevronRight,
+	IconHistory,
 	IconLayoutSidebarLeftCollapse,
 	IconLayoutSidebarLeftExpand,
 	IconMessageCircle,
@@ -514,12 +514,14 @@ export function BuildPage() {
 		setAttachments([]);
 		setUploadError(undefined);
 		setLoadingTranscript(false);
+		setChatCollapsed(false);
 		setLeftTab('active');
 		navigate(`/w/${ws}/build?app=${encodeURIComponent(app)}`);
 		requestAnimationFrame(() => textarea.current?.focus());
 	};
 	const selectPreviousChat = (id: string) => {
 		if (!app) return;
+		setChatCollapsed(false);
 		setLeftTab('active');
 		if (id !== conversation) {
 			setDraft('');
@@ -527,53 +529,78 @@ export function BuildPage() {
 		}
 	};
 
-	const collapsedLead = chatCollapsed && (
-		<Group gap="xs" wrap="nowrap" pr="xs" style={{ flex: 'none' }}>
-			<WorkspaceLogoLink ws={ws} />
-			<Tooltip label="Expand chat panel" openDelay={300}>
-				<ActionIcon
-					variant="subtle"
-					color="gray"
-					size="md"
-					aria-label="Expand chat"
-					onClick={() => setChatCollapsed(false)}
-				>
-					<IconLayoutSidebarLeftExpand size={18} />
-				</ActionIcon>
-			</Tooltip>
-			<Divider orientation="vertical" my="sm" />
-		</Group>
-	);
+	const newChatTooltip =
+		'Start a new chat for this project — opens a fresh conversation while keeping your current app';
 
 	return (
 		<Group h="100vh" gap={0} wrap="nowrap" align="stretch" className="sharable-surround">
-			{!chatCollapsed && (
+			{chatCollapsed ? (
+				<Stack w={52} gap={6} align="center" pb="sm" style={{ flex: 'none' }} aria-label="Chat navigation">
+					<Center h={60} w="100%">
+						<WorkspaceLogoLink ws={ws} markOnly />
+					</Center>
+					<Tooltip label="Expand chat panel" position="right" openDelay={250}>
+						<ActionIcon
+							variant="subtle"
+							color="gray"
+							size="lg"
+							aria-label="Expand chat"
+							onClick={() => setChatCollapsed(false)}
+						>
+							<IconLayoutSidebarLeftExpand size={18} />
+						</ActionIcon>
+					</Tooltip>
+					{app && (
+						<Tooltip label={newChatTooltip} multiline maw={240} position="right" openDelay={250}>
+							<ActionIcon
+								variant="subtle"
+								color="gray"
+								size="lg"
+								aria-label="New chat"
+								disabled={busy}
+								onClick={startNewChat}
+							>
+								<IconPlus size={18} />
+							</ActionIcon>
+						</Tooltip>
+					)}
+					<Tooltip label="Active chat" position="right" openDelay={250}>
+						<ActionIcon
+							variant={leftTab === 'active' ? 'light' : 'subtle'}
+							color={leftTab === 'active' ? undefined : 'gray'}
+							size="lg"
+							aria-label="Active"
+							onClick={() => {
+								setLeftTab('active');
+								setChatCollapsed(false);
+							}}
+						>
+							<IconMessageCircle size={18} />
+						</ActionIcon>
+					</Tooltip>
+					{app && (
+						<Tooltip label="Previous chats" position="right" openDelay={250}>
+							<ActionIcon
+								variant={leftTab === 'previous' ? 'light' : 'subtle'}
+								color={leftTab === 'previous' ? undefined : 'gray'}
+								size="lg"
+								aria-label="Previous"
+								onClick={() => {
+									setLeftTab('previous');
+									setChatCollapsed(false);
+								}}
+							>
+								<IconHistory size={18} />
+							</ActionIcon>
+						</Tooltip>
+					)}
+				</Stack>
+			) : (
 				<>
 					<Stack w={width} gap={0} style={{ flex: 'none', minHeight: 0 }}>
 						<Group px="md" h={60} justify="space-between" wrap="nowrap">
 							<WorkspaceLogoLink ws={ws} />
 						</Group>
-						{app && (
-							<Box px="md" pb="xs">
-								<Tooltip
-									label="Start a new chat for this project — opens a fresh conversation while keeping your current app"
-									multiline
-									maw={240}
-									position="right"
-									openDelay={250}
-								>
-									<Button
-										size="xs"
-										variant="default"
-										leftSection={<IconPlus size={14} />}
-										disabled={busy || (!conversation && leftTab === 'active')}
-										onClick={startNewChat}
-									>
-										New
-									</Button>
-								</Tooltip>
-							</Box>
-						)}
 						<Tabs
 							value={leftTab}
 							onChange={(v) => v && setLeftTab(v as 'active' | 'previous')}
@@ -581,14 +608,15 @@ export function BuildPage() {
 							style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
 						>
 							<Tabs.List px="md" style={{ alignItems: 'center', flexWrap: 'nowrap' }}>
-								<Tabs.Tab value="active" px="xs" py={8}>
-									Active chat
+								<Tabs.Tab value="active" px="xs" py={8} leftSection={<IconMessageCircle size={15} />}>
+									Active
 								</Tabs.Tab>
 								{app && (
 									<Tabs.Tab
 										value="previous"
 										px="xs"
 										py={8}
+										leftSection={<IconHistory size={15} />}
 										rightSection={
 											previousChats.length > 0 ? (
 												<Badge size="xs" variant="light" color="gray" radius="xl">
@@ -597,22 +625,36 @@ export function BuildPage() {
 											) : undefined
 										}
 									>
-										Previous chats
+										Previous
 									</Tabs.Tab>
 								)}
-								<Tooltip label="Collapse chat panel" openDelay={300}>
-									<ActionIcon
-										variant="subtle"
-										color="gray"
-										size="sm"
-										aria-label="Collapse chat"
-										ml="auto"
-										mb={2}
-										onClick={() => setChatCollapsed(true)}
-									>
-										<IconLayoutSidebarLeftCollapse size={16} />
-									</ActionIcon>
-								</Tooltip>
+								<Group gap={2} wrap="nowrap" ml="auto" mb={2}>
+									{app && (
+										<Tooltip label={newChatTooltip} multiline maw={240} openDelay={250}>
+											<ActionIcon
+												variant="subtle"
+												color="gray"
+												size="sm"
+												aria-label="New chat"
+												disabled={busy || (!conversation && leftTab === 'active')}
+												onClick={startNewChat}
+											>
+												<IconPlus size={16} />
+											</ActionIcon>
+										</Tooltip>
+									)}
+									<Tooltip label="Collapse chat panel" openDelay={300}>
+										<ActionIcon
+											variant="subtle"
+											color="gray"
+											size="sm"
+											aria-label="Collapse chat"
+											onClick={() => setChatCollapsed(true)}
+										>
+											<IconLayoutSidebarLeftCollapse size={16} />
+										</ActionIcon>
+									</Tooltip>
+								</Group>
 							</Tabs.List>
 							<Tabs.Panel value="active" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
 								<ScrollArea style={{ flex: 1, minHeight: 0 }} viewportRef={viewport} px="md" pb="md">
@@ -631,7 +673,7 @@ export function BuildPage() {
 										{!loadingTranscript && items.length === 0 && available && (
 											<Text c="dimmed" size="sm">
 												{app
-													? 'Ask for a change to this project, or reopen one from Previous chats.'
+													? 'Ask for a change to this project, or reopen one from Previous.'
 													: 'Say what you want to build, or what to change. For example: “A booking page for my yoga studio with classes, teachers and bookings.”'}
 											</Text>
 										)}
@@ -877,11 +919,10 @@ export function BuildPage() {
 					<ResizeHandle width={width} onWidth={setWidth} onDragging={setDragging} />
 				</>
 			)}
-			<Stack style={{ flex: 1, minWidth: 0 }} gap={0} pl={chatCollapsed ? 12 : 0} pr={12} pb={12}>
+			<Stack style={{ flex: 1, minWidth: 0 }} gap={0} pr={12} pb={12}>
 				{/* The builder's bar: Sharable's, on the canvas in line with the chat's header, above the app's card. */}
 				{app && preview ? (
-					<Group h={60} wrap="nowrap" gap="sm">
-						{collapsedLead}
+					<Group h={60} wrap="nowrap">
 						<BuilderBar
 							ws={ws}
 							app={app}
@@ -898,10 +939,7 @@ export function BuildPage() {
 					</Group>
 				) : (
 					<Group h={60} justify="space-between" wrap="nowrap" px={4}>
-						<Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
-							{collapsedLead}
-							<EditableWorkspaceName ws={ws} name={workspaceName} canEdit={canRename} />
-						</Group>
+						<EditableWorkspaceName ws={ws} name={workspaceName} canEdit={canRename} />
 						<WorkspaceNav ws={ws} builder={builder} />
 					</Group>
 				)}

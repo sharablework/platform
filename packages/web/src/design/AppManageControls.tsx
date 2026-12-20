@@ -22,6 +22,7 @@ import {
 	Paper,
 	Radio,
 	ScrollArea,
+	Select,
 	Stack,
 	Table,
 	Tabs,
@@ -33,8 +34,8 @@ import {
 } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
-import { api } from '@sharablework/renderer';
-import { relativeTime } from '@sharablework/runtime';
+import { type AppRuntime, api, previewSource, useAppRuntime } from '@sharablework/renderer';
+import { makeEnv, RuntimeProvider, relativeTime } from '@sharablework/runtime';
 import {
 	IconAdjustmentsHorizontal,
 	IconCheck,
@@ -42,12 +43,13 @@ import {
 	IconDots,
 	IconExternalLink,
 	IconLink,
+	IconPalette,
 	IconRestore,
 	IconSparkles,
 	IconUsers,
 } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useMe } from '../session.tsx';
 import {
@@ -67,9 +69,22 @@ import { problemLines, useAssetLabel } from '../studio/problem.ts';
 import { SharingComplianceView } from '../studio/SharingComplianceView.tsx';
 import { SiteDomainsView } from '../studio/SiteDomainsView.tsx';
 import { WebhooksView } from '../studio/WebhooksView.tsx';
+import { AppLookPanel } from './AppPanels.tsx';
+import { NewPageButton } from './PagePanels.tsx';
+import { RolesPanel } from './RolesPanel.tsx';
+import { RulesPanel } from './RulesPanel.tsx';
 
-export type AppManageTab = 'versions' | 'sharing' | 'connect' | 'explain' | 'files' | 'updates';
-const VALID_TABS = new Set<string>(['versions', 'sharing', 'connect', 'explain', 'files', 'updates']);
+export type AppManageTab = 'versions' | 'sharing' | 'roles' | 'connect' | 'explain' | 'files' | 'general' | 'updates';
+const VALID_TABS = new Set<string>([
+	'versions',
+	'sharing',
+	'roles',
+	'connect',
+	'explain',
+	'files',
+	'general',
+	'updates',
+]);
 
 interface AudienceOutcome {
 	requested: string;
@@ -133,10 +148,16 @@ export function AppManageControls({
 	ws,
 	app,
 	onAskAi,
+	onOpenAppSettings,
+	onNavigatePage,
+	onPreviewAs,
 }: {
 	ws: string;
 	app: string;
 	onAskAi?: (prompt: string) => void;
+	onOpenAppSettings?: () => void;
+	onNavigatePage?: (page: string) => void;
+	onPreviewAs?: (as: string) => void;
 }) {
 	const qc = useQueryClient();
 	const [search, setSearch] = useSearchParams();
@@ -242,6 +263,11 @@ export function AppManageControls({
 							Open live app
 						</Menu.Item>
 					)}
+					{onOpenAppSettings && (
+						<Menu.Item leftSection={<IconPalette size={15} />} onClick={onOpenAppSettings}>
+							App settings
+						</Menu.Item>
+					)}
 					<Menu.Item leftSection={<IconUsers size={15} />} onClick={collaborateModal.open}>
 						Collaborate
 					</Menu.Item>
@@ -289,15 +315,19 @@ export function AppManageControls({
 						? 'Versions'
 						: drawerTab === 'sharing'
 							? 'Sharing & compliance'
-							: drawerTab === 'connect'
-								? 'Connect & API'
-								: drawerTab === 'explain'
-									? 'How this app works'
-									: drawerTab === 'files'
-										? 'Files & GitHub'
-										: drawerTab === 'updates'
-											? 'Updates'
-											: ''
+							: drawerTab === 'roles'
+								? 'Roles & rules'
+								: drawerTab === 'connect'
+									? 'Connect & API'
+									: drawerTab === 'explain'
+										? 'How this app works'
+										: drawerTab === 'files'
+											? 'Files & GitHub'
+											: drawerTab === 'general'
+												? 'General'
+												: drawerTab === 'updates'
+													? 'Updates'
+													: ''
 				}
 			>
 				{drawerTab && (
@@ -316,9 +346,11 @@ export function AppManageControls({
 							>
 								Sharing &amp; compliance
 							</Tabs.Tab>
+							<Tabs.Tab value="roles">Roles &amp; rules</Tabs.Tab>
 							<Tabs.Tab value="connect">Connect &amp; API</Tabs.Tab>
 							<Tabs.Tab value="explain">How this app works</Tabs.Tab>
 							<Tabs.Tab value="files">Files &amp; GitHub</Tabs.Tab>
+							<Tabs.Tab value="general">General</Tabs.Tab>
 							{openNotices.length > 0 && (
 								<Tabs.Tab
 									value="updates"
@@ -345,6 +377,22 @@ export function AppManageControls({
 
 						<Tabs.Panel value="sharing">
 							<SharingComplianceView ws={ws} app={app} hasLive={Boolean(live)} onPublished={refresh} />
+						</Tabs.Panel>
+
+						<Tabs.Panel value="roles">
+							<DrawerRuntimeScope ws={ws} app={app}>
+								{(runtime) => (
+									<RolesAndRulesView
+										ws={ws}
+										app={app}
+										runtime={runtime}
+										onPreviewAs={(as) => {
+											setDrawerTab(null);
+											onPreviewAs?.(as);
+										}}
+									/>
+								)}
+							</DrawerRuntimeScope>
 						</Tabs.Panel>
 
 						<Tabs.Panel value="connect">
@@ -382,6 +430,29 @@ export function AppManageControls({
 							</Stack>
 						</Tabs.Panel>
 
+						<Tabs.Panel value="general">
+							<DrawerRuntimeScope ws={ws} app={app}>
+								{() => (
+									<Stack gap="xl">
+										<AppLookPanel ws={ws} app={app} />
+										<Divider />
+										<Stack gap="xs" align="flex-start">
+											<Title order={5}>Pages</Title>
+											<Text size="sm" c="dimmed">
+												Add a blank dashboard page to this app's menu and start placing blocks on it.
+											</Text>
+											<NewPageButton
+												ws={ws}
+												app={app}
+												onCreated={() => setDrawerTab(null)}
+												onNavigate={onNavigatePage}
+											/>
+										</Stack>
+									</Stack>
+								)}
+							</DrawerRuntimeScope>
+						</Tabs.Panel>
+
 						<Tabs.Panel value="updates">
 							<Notices
 								ws={ws}
@@ -402,6 +473,67 @@ export function AppManageControls({
 				)}
 			</Drawer>
 		</>
+	);
+}
+
+/** Loads the app's preview runtime so design panels (Roles, Rules, New dashboard) work inside the Advanced drawer. */
+function DrawerRuntimeScope({
+	ws,
+	app,
+	children,
+}: {
+	ws: string;
+	app: string;
+	children: (runtime: AppRuntime) => ReactNode;
+}) {
+	const q = useAppRuntime(ws, app, true);
+	const env = useMemo(
+		() => (q.data ? makeEnv(q.data, previewSource(ws, q.data.app.slug), `/w/${ws}/p/${q.data.app.slug}`) : undefined),
+		[q.data, ws],
+	);
+	if (q.isPending) return <Loader size="sm" />;
+	if (!q.data || !env) return <Text c="dimmed">Couldn't load app details here.</Text>;
+	return <RuntimeProvider value={env}>{children(q.data)}</RuntimeProvider>;
+}
+
+function RolesAndRulesView({
+	ws,
+	app,
+	runtime,
+	onPreviewAs,
+}: {
+	ws: string;
+	app: string;
+	runtime: AppRuntime;
+	onPreviewAs: (as: string) => void;
+}) {
+	const recordTypes = Object.values(runtime.recordTypes);
+	const [selectedRt, setSelectedRt] = useState<string | null>(recordTypes[0]?.name ?? null);
+	const activeRt = recordTypes.find((rt) => rt.name === selectedRt)?.name ?? recordTypes[0]?.name ?? undefined;
+
+	return (
+		<Stack gap="xl">
+			<RolesPanel ws={ws} app={app} onPreviewAs={onPreviewAs} />
+			{recordTypes.length > 0 && activeRt && (
+				<>
+					<Divider />
+					<Stack gap="md">
+						{recordTypes.length > 1 && (
+							<Select
+								label="Data type"
+								size="xs"
+								maw={260}
+								allowDeselect={false}
+								value={activeRt}
+								onChange={setSelectedRt}
+								data={recordTypes.map((rt) => ({ value: rt.name, label: rt.pluralLabel }))}
+							/>
+						)}
+						<RulesPanel key={activeRt} ws={ws} app={app} recordType={activeRt} />
+					</Stack>
+				</>
+			)}
+		</Stack>
 	);
 }
 

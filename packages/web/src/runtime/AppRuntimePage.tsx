@@ -268,7 +268,10 @@ export function AppRuntimePage({ preview = false, visitor = false }: { preview?:
 	const setDesigning = (on: boolean) => {
 		setDesignOn(on);
 		if (on) setInspectOn(false);
-		if (!on) select(undefined);
+		if (!on) {
+			if (target) setPanelOpen(false);
+			select(undefined);
+		}
 	};
 	const setInspecting = (on: boolean) => {
 		setInspectOn(on);
@@ -352,8 +355,10 @@ export function AppRuntimePage({ preview = false, visitor = false }: { preview?:
 		else if (c.kind === 'rename') saveAppDefinition<AppDef>(slug, { name: c.name });
 		else {
 			setPanelOpen(c.open);
-			// The panel shows what's selected in it; a part's popover closes as the panel opens.
-			if (c.open && anchor) select(undefined);
+			if (c.open) {
+				setInspectOn(false);
+				select(undefined);
+			}
 		}
 	};
 	const view = (
@@ -371,18 +376,16 @@ export function AppRuntimePage({ preview = false, visitor = false }: { preview?:
 			framed={preview && !inBuildFrame}
 			overlay={popover}
 			aside={
-				designing && panelOpen ? (
+				canDesign && !inspecting && panelOpen ? (
 					<DesignPanel
 						ws={ws}
 						app={runtime.app.slug}
 						target={anchor ? undefined : target}
-						onSelect={(t) => select(t)}
 						onClose={() => {
 							setPanelOpen(false);
 							if (!anchor) select(undefined);
 						}}
 						onPreviewAs={setPreviewAs}
-						workspaceUrl={`/w/${ws}/workspace/tables`}
 					/>
 				) : undefined
 			}
