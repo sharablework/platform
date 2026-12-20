@@ -13,6 +13,7 @@ import {
 	newId,
 	type Principal,
 	ProblemError,
+	RESERVED_FIELD_NAMES,
 	suggestClassification,
 	type TableDef,
 	toApiName,
@@ -188,13 +189,13 @@ export class CatalogService {
 		});
 	}
 
-	/** Objects on a connection, or one object's fields. */
+	/** Objects on a connection, or one object's fields (sanitized to valid Sharable table field definitions). */
 	async browse(p: Principal, connectionId: string, object?: string): Promise<CatalogObject[]> {
 		const conn = await this.connections.byId(p, connectionId);
 		const r = await this.connections.call(p, conn, () =>
 			conn.handle.connector.catalog(conn.ctx, object ? { object } : {}),
 		);
-		return r.objects;
+		return r.objects.map(sanitizeCatalogObject);
 	}
 
 	/** Make a live or synced table for one object, with its data type and views. */
@@ -205,10 +206,15 @@ export class CatalogService {
 	): Promise<{ table: string; created: boolean; linked: string[]; storage: 'live' | 'synced'; drift?: Drift }> {
 		const summaries = await this.connections.list(p);
 		const summary = summaries.find((c) => c.id === a.connection || c.name === a.connection);
-		if (!summary) throw new ProblemError('notFound', `There is no connection '${a.connection}'.`);
+		if (!summary)
+			throw new ProblemError('notFound', `There is no connection '${a.connection}'.`, undefined, {
+				nextTool: 'list_connections',
+			});
 		const [obj] = await this.browse(p, summary.id, a.object);
 		if (!obj?.fields?.length)
-			throw new ProblemError('notFound', `${summary.connectorLabel} has no object '${a.object}'.`);
+			throw new ProblemError('notFound', `${summary.connectorLabel} has no object '${a.object}'.`, undefined, {
+				nextTool: 'browse_catalog',
+			});
 		const snap = await this.definitions.snapshot(p);
 		const installed = connectedTables(snap, summary.name);
 		const existing = installed.find((t) => t.connection?.object === a.object);
@@ -220,7 +226,7 @@ export class CatalogService {
 				`${summary.connectorLabel} can't be copied into Sharable yet. Read it live instead.`,
 			);
 		let name = existing?.name ?? a.name ?? toApiName(obj.label);
-		if (!existing) for (let i = 2; snap.table(name); i++) name = `${toApiName(obj.label)}_${i}`;
+		if (!existing) for (let i = 2; snap.table(name); i++) name = withSuffix(toApiName(obj.label), `_${i}`);
 		// A synced copy is in Postgres: every field can be filtered and sorted like a native one.
 		const fields = obj.fields.map((f) => {
 			const field = toTableField(f, installed);
@@ -340,19 +346,103 @@ export function connectedTables(snap: Snapshot, connection: string): TableDef[] 
 	});
 }
 
+const RESERVED = new Set(RESERVED_FIELD_NAMES);
+const MAX_API_NAME = 63;
+
+function withSuffix(base: string, suffix: string): string {
+	const clean = base.slice(0, Math.max(1, MAX_API_NAME - suffix.length)).replace(/_+$/, '') || 'field';
+	return `${clean}${suffix}`;
+}
+
+function uniqueSafeFieldName(rawName: string, nativeName: string | undefined, taken: Set<string>): string {
+	let base = toApiName(rawName || nativeName || 'field');
+	if (RESERVED.has(base)) {
+		// Prefer the native name when it yields a distinct, non-reserved name (e.g. Salesforce CreatedById → created_by_id).
+		const fromNative = nativeName ? toApiName(nativeName) : '';
+		base = fromNative && !RESERVED.has(fromNative) ? fromNative : withSuffix(base, '_field');
+	}
+	let name = base;
+	for (let i = 2; taken.has(name) || RESERVED.has(name); i++) {
+		name = withSuffix(base, `_${i}`);
+	}
+	taken.add(name);
+	return name;
+}
+
+/**
+ * Normalize connector catalog fields so any real vendor schema installs cleanly: de-collide reserved API names
+ * (`created_by`, `id`, `version`, …) and duplicates within 63 chars, dedupe/clean picklist options (allowing custom
+ * values when a vendor picklist has no active choices), and clamp constraints to valid bounds.
+ */
+export function sanitizeCatalogObject(obj: CatalogObject): CatalogObject {
+	if (!obj.fields?.length) return obj;
+	const taken = new Set<string>();
+	const fields: CatalogField[] = obj.fields.map((f) => {
+		const name = uniqueSafeFieldName(f.name, f.source?.nativeName, taken);
+		const label = f.label?.trim() || f.source?.nativeName || name;
+		let constraints = f.constraints ? { ...f.constraints } : undefined;
+		if (constraints) {
+			if (constraints.maxLength !== undefined) {
+				if (
+					typeof constraints.maxLength !== 'number' ||
+					!Number.isFinite(constraints.maxLength) ||
+					constraints.maxLength < 1
+				) {
+					delete constraints.maxLength;
+				} else {
+					constraints.maxLength = Math.trunc(constraints.maxLength);
+				}
+			}
+			if (constraints.scale !== undefined) {
+				if (typeof constraints.scale !== 'number' || !Number.isFinite(constraints.scale)) {
+					delete constraints.scale;
+				} else {
+					constraints.scale = Math.max(0, Math.min(10, Math.trunc(constraints.scale)));
+				}
+			}
+		}
+		let options = f.options;
+		if (f.type === 'select' || f.type === 'multiSelect') {
+			const seen = new Set<string>();
+			const cleaned = (f.options ?? []).flatMap((o) => {
+				const value = o.value?.trim();
+				if (!value || seen.has(value)) return [];
+				seen.add(value);
+				return [{ ...o, value, label: o.label?.trim() || value }];
+			});
+			options = cleaned.length ? cleaned : undefined;
+			if (!options?.length) {
+				constraints = { ...(constraints ?? {}), allowCustom: true };
+			}
+		}
+		const hasConstraints = Boolean(constraints && Object.keys(constraints).length > 0);
+		const out: CatalogField = {
+			...f,
+			name,
+			label,
+		};
+		if (hasConstraints) out.constraints = constraints;
+		else delete out.constraints;
+		if (options) out.options = options;
+		else delete out.options;
+		return out;
+	});
+	return { ...obj, fields };
+}
+
 /** A catalog field as a table field: links to installed objects become links; others keep the id as text. */
 function toTableField(f: CatalogField, installed: TableDef[]): Record<string, unknown> {
 	// Connector hints first, then name and type patterns (§12.1 automatic detection).
 	const base = { ...f, classification: f.classification ?? suggestClassification(f.name, f.type) };
 	if (f.type !== 'reference') return base;
 	const target = f.reference?.targets[0];
-	const table = installed.find((t) => t.connection?.object === target);
+	const table = target ? installed.find((t) => t.connection?.object === target) : undefined;
 	if (table) return { ...base, reference: { targets: [table.name], cardinality: 'one' } };
 	const { reference: _r, ...rest } = base;
 	return {
 		...rest,
 		type: 'text',
-		source: { ...f.source, nativeType: `reference(${target})` },
+		source: { ...f.source, nativeType: target ? `reference(${target})` : f.source.nativeType },
 		capabilities: { ...f.capabilities, filter: ['eq', 'neq', 'in', 'notIn', 'isEmpty', 'isNotEmpty'], search: false },
 	};
 }
@@ -403,12 +493,7 @@ function mergeFields(
 	const drift: Drift = { added: [], removed: [], retyped: [], restored: [], changed: [] };
 	const freshByNative = new Map(fresh.map((f) => [(f.source as { nativeName: string }).nativeName, f]));
 	const taken = new Set(current.map((f) => f.name));
-	const unique = (base: string) => {
-		let n = base;
-		for (let i = 2; taken.has(n); i++) n = `${base}_${i}`;
-		taken.add(n);
-		return n;
-	};
+	const unique = (base: string, nativeName?: string) => uniqueSafeFieldName(base, nativeName, taken);
 	const out: Record<string, unknown>[] = [];
 	const newcomers: Record<string, unknown>[] = [];
 	for (const prev of current) {
@@ -431,7 +516,7 @@ function mergeFields(
 		if (kindOf(fs.nativeType) !== kindOf(prev.source.nativeType)) {
 			if (!prev.source.unavailable) drift.retyped.push(prev.label);
 			out.push(gone(`Its type changed in ${system}`));
-			newcomers.push({ ...f, name: unique(prev.name), label: prev.label });
+			newcomers.push({ ...f, name: unique(prev.name, fs.nativeName), label: prev.label });
 			continue;
 		}
 		if (prev.source.unavailable) drift.restored.push(prev.label);
@@ -451,7 +536,10 @@ function mergeFields(
 	}
 	for (const f of freshByNative.values()) {
 		drift.added.push(String(f.label));
-		newcomers.push({ ...f, name: unique(String(f.name)) });
+		newcomers.push({
+			...f,
+			name: unique(String(f.name), (f.source as { nativeName?: string } | undefined)?.nativeName),
+		});
 	}
 	return { fields: [...out, ...newcomers], drift };
 }

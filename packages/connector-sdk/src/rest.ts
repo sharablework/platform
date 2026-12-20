@@ -16,7 +16,7 @@ import {
 	type RestObject,
 	toApiName,
 } from '@sharablework/metadata';
-import { defineConnector, filterFields } from './index.ts';
+import { defineConnector, filterFields, safeFieldName } from './index.ts';
 import {
 	type CallContext,
 	type CatalogField,
@@ -241,22 +241,40 @@ export function restConnector(raw: RestConnectorDef, opts: RestConnectorOptions 
 			? (() => {
 					const a = def.auth;
 					const token = async (fetchImpl: typeof fetch, form: Record<string, string>): Promise<Credential> => {
-						const res = await fetchImpl(a.tokenUrl, {
-							method: 'POST',
-							headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
-							body: new URLSearchParams({ ...form, client_id: a.clientId, client_secret: opts.clientSecret ?? '' }),
-						});
-						const j = (await res.json()) as {
+						let res: Response;
+						try {
+							res = await fetchImpl(a.tokenUrl, {
+								method: 'POST',
+								headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+								body: new URLSearchParams({ ...form, client_id: a.clientId, client_secret: opts.clientSecret ?? '' }),
+							});
+						} catch (e) {
+							if (e instanceof ConnectorError) throw e;
+							throw new ConnectorError(
+								'vendor_error',
+								e instanceof Error ? e.message : `Could not reach ${def.label} to finish signing in.`,
+							);
+						}
+						const rawText = await res.text();
+						let j: {
 							access_token?: string;
 							refresh_token?: string;
 							expires_in?: number;
 							error?: string;
+							error_description?: string;
 						};
-						if (!res.ok || !j.access_token)
+						try {
+							j = rawText ? (JSON.parse(rawText) as typeof j) : {};
+						} catch {
 							throw new ConnectorError(
-								j.error === 'invalid_grant' ? 'credentials_expired' : 'bad_request',
-								j.error ?? `${def.label} refused the sign-in.`,
+								'vendor_error',
+								`${def.label} returned HTTP ${res.status} instead of an OAuth token response.`,
 							);
+						}
+						if (!res.ok || !j.access_token) {
+							const detail = j.error_description ?? j.error ?? `${def.label} refused the sign-in (HTTP ${res.status}).`;
+							throw new ConnectorError(j.error === 'invalid_grant' ? 'credentials_expired' : 'bad_request', detail);
+						}
 						return {
 							accessToken: j.access_token,
 							...(j.refresh_token ? { refreshToken: j.refresh_token } : {}),
@@ -330,15 +348,28 @@ export function restConnector(raw: RestConnectorDef, opts: RestConnectorOptions 
 						aggregate: false,
 					},
 					...(req.object
-						? {
-								fields: o.fields.map(
-									(f): CatalogField =>
-										({
-											name:
-												f.name === o.idField ? `${toApiName(def.label)}_id` : toApiName(f.label) || toApiName(f.name),
+						? (() => {
+								const taken = new Set<string>();
+								return {
+									fields: o.fields.map((f): CatalogField => {
+										const preferred = f.name === o.idField ? `${toApiName(def.label)}_id` : f.label || f.name;
+										const name = safeFieldName(preferred, f.name, taken);
+										const isChoice = f.type === 'select' || f.type === 'multiSelect';
+										const seenOpts = new Set<string>();
+										const options = isChoice
+											? (f.options ?? []).flatMap((v) => {
+													const trimmed = v.trim();
+													if (!trimmed || seenOpts.has(trimmed)) return [];
+													seenOpts.add(trimmed);
+													return [{ value: trimmed, label: trimmed }];
+												})
+											: undefined;
+										return {
+											name,
 											label: f.label,
 											type: f.type,
-											...(f.options?.length ? { options: f.options.map((v) => ({ value: v, label: v })) } : {}),
+											...(options?.length ? { options } : {}),
+											...(isChoice && !options?.length ? { constraints: { allowCustom: true } } : {}),
 											required: Boolean(f.required),
 											createable: !f.readOnly && f.name !== o.idField && Boolean(o.create),
 											updateable: !f.readOnly && f.name !== o.idField && Boolean(o.update),
@@ -349,9 +380,10 @@ export function restConnector(raw: RestConnectorDef, opts: RestConnectorOptions 
 													: {}),
 											capabilities: defaultCapabilities(f.type),
 											source: { connector: restConnectorName(def.name), nativeName: f.name, nativeType: f.type },
-										}) as CatalogField,
-								),
-							}
+										} as CatalogField;
+									}),
+								};
+							})()
 						: {}),
 				})),
 			};

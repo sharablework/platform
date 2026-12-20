@@ -32,6 +32,9 @@ const context = (workspaceId: string, environment: string, name: string) => ({
 });
 
 export class SecretsService {
+	/** Told when a secret is set or removed, so custom connector handles reload fresh credentials. */
+	onChange?: (workspaceId: string) => void;
+
 	constructor(
 		private readonly db: Db,
 		private readonly host: Host,
@@ -84,6 +87,7 @@ export class SecretsService {
 				.execute();
 			await audit(tx, p, { action: 'secret.set', targetKind: 'secret', targetId: name });
 		});
+		this.onChange?.(p.workspaceId);
 	}
 
 	async remove(p: Principal, name: string): Promise<void> {
@@ -92,6 +96,7 @@ export class SecretsService {
 			await tx.deleteFrom('secrets').where('name', '=', name).execute();
 			await audit(tx, p, { action: 'secret.remove', targetKind: 'secret', targetId: name });
 		});
+		this.onChange?.(p.workspaceId);
 	}
 
 	/** The values a run needs, decrypted (the platform only). Names not set are returned as `missing`. */

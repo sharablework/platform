@@ -2,7 +2,17 @@
  * The contract test kit (§4.5, §4.8): every connector passes the same suite, against a sandbox account or a recorded
  * fake, before it ships. A connector that passes works with the catalog wizard, live tables, summaries and MCP.
  */
-import { ApiName, FieldType } from '@sharablework/metadata';
+import {
+	ApiName,
+	type FieldDef,
+	FieldType,
+	newId,
+	RESERVED_FIELD_NAMES,
+	suggestClassification,
+	type TableDef,
+	toApiName,
+	validateTable,
+} from '@sharablework/metadata';
 import { describe, expect, it } from 'vitest';
 import { type CallContext, CONTRACT_VERSION, type Connector, ConnectorError, pages } from './index.ts';
 
@@ -63,13 +73,36 @@ export function runContractSuite(setup: ContractSetup): void {
 			const names = new Set<string>();
 			for (const f of obj?.fields ?? []) {
 				expect(ApiName.safeParse(f.name).success, `field name ${f.name}`).toBe(true);
+				expect(RESERVED_FIELD_NAMES.includes(f.name), `reserved field name ${f.name}`).toBe(false);
 				expect(FieldType.safeParse(f.type).success, `${f.name} type ${f.type}`).toBe(true);
 				expect(f.source.nativeName, f.name).toBeTruthy();
 				expect(names.has(f.name), `duplicate ${f.name}`).toBe(false);
 				names.add(f.name);
-				if (f.type === 'select') expect(f.options?.length, `${f.name} options`).toBeGreaterThan(0);
+				if (f.type === 'select' || f.type === 'multiSelect')
+					expect(Boolean(f.options?.length || f.constraints?.allowCustom), `${f.name} options`).toBe(true);
 				if (f.type === 'reference') expect(f.reference?.targets.length, `${f.name} targets`).toBeGreaterThan(0);
 			}
+			// Every described object must pass Sharable's table validator once unlinked references degrade to text.
+			const table: TableDef = {
+				id: newId('tbl'),
+				name: toApiName(obj.label || obj.name),
+				label: obj.label,
+				pluralLabel: obj.pluralLabel ?? `${obj.label}s`,
+				storage: 'live',
+				connection: { connection: c.manifest.name, object: obj.name },
+				capabilities: obj.capabilities,
+				fields: (obj.fields ?? []).map((f): FieldDef => {
+					const base = {
+						...f,
+						id: newId('fld'),
+						classification: f.classification ?? suggestClassification(f.name, f.type),
+					};
+					if (base.type !== 'reference') return base as FieldDef;
+					const { reference: _r, ...rest } = base;
+					return { ...rest, type: 'text' } as FieldDef;
+				}),
+			};
+			expect(validateTable(table), 'catalog object must pass validateTable').toEqual([]);
 		});
 
 		it.runIf(c.manifest.capabilities.query)('reads in pages, and every record has an id', async () => {

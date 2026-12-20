@@ -138,4 +138,87 @@ describe('custom connectors', () => {
 		expect(made.status, JSON.stringify(made.body)).toBe(201);
 		expect(tickets.at(-1)).toMatchObject({ subject: 'New laptop' });
 	});
+
+	it('requires the OAuth2 workspace secret before connecting and unblocks as soon as it is set', async () => {
+		const created = await call('upsert_connector', {
+			name: 'partner_crm',
+			label: 'Partner CRM',
+			baseUrl: 'https://api.partner.example',
+			auth: {
+				kind: 'oauth2',
+				authorizeUrl: 'https://auth.partner.example/oauth/authorize',
+				tokenUrl: 'https://auth.partner.example/oauth/token',
+				clientId: 'partner-client',
+				clientSecret: 'PARTNER_OAUTH_SECRET',
+				scopes: ['read'],
+			},
+			objects: [
+				{
+					name: 'deal',
+					label: 'Deal',
+					idField: 'id',
+					titleField: 'name',
+					fields: [
+						{ name: 'id', label: 'Id', type: 'text', readOnly: true },
+						{ name: 'name', label: 'Name', type: 'text' },
+					],
+					list: { path: '/v1/deals', itemsPath: 'data' },
+				},
+			],
+		});
+		expect(created.missingSecret).toBe('PARTNER_OAUTH_SECRET');
+		expect(created.secretsLink).toMatch(/\/workspace\/secrets$/);
+		expect(created.next).toMatch(/PARTNER_OAUTH_SECRET/);
+
+		// Calling connect before the secret exists fails cleanly with a validation error instead of opening a broken popup.
+		const blocked = await builder.callTool({ name: 'connect', arguments: { connector: 'partner-crm' } });
+		expect(blocked.isError).toBe(true);
+		expect((blocked.content as { text: string }[])[0].text).toMatch(/PARTNER_OAUTH_SECRET/);
+
+		// Setting the secret invalidates the custom-connector cache immediately so connect succeeds.
+		const setSecret = await maker.request('PUT', admin('/secrets/PARTNER_OAUTH_SECRET'), { value: 'super-secret' });
+		expect(setSecret.status).toBe(204);
+		const started = await call('connect', { connector: 'partner-crm' });
+		expect(started.connectUrl).toMatch(/^https:\/\/auth\.partner\.example\/oauth\/authorize\?/);
+	});
+
+	it('refuses to build a custom connector for a system that already has a built-in connector', async () => {
+		const { connectorsPort, fakeSalesforceHandle } = await import('@sharablework/api/connectors');
+		const sfEnv = await startTestEnv({
+			host: { connectors: connectorsPort(new Map([['salesforce', fakeSalesforceHandle('https://login.fake')]])) },
+		});
+		const sfMaker = await signUp(sfEnv, 'sfguard@example.com', 'SF Guard');
+		const sfBuilder = new Client({ name: 'claude-sf-guard', version: '1.0.0' });
+		await sfBuilder.connect(
+			new StreamableHTTPClientTransport(new URL('http://sharable.test/mcp/builder'), {
+				fetch: async (url, init) => sfEnv.server.app.request(String(url), init as RequestInit),
+				requestInit: { headers: { authorization: `Bearer ${sfMaker.token}` } },
+			}),
+		);
+		try {
+			const res = await sfBuilder.callTool({
+				name: 'upsert_connector',
+				arguments: {
+					name: 'salesforce_pipeline',
+					label: 'Salesforce Pipeline',
+					baseUrl: 'https://login.salesforce.com',
+					auth: { kind: 'none' },
+					objects: [
+						{
+							name: 'opportunity',
+							label: 'Opportunity',
+							idField: 'id',
+							fields: [{ name: 'id', label: 'Id', type: 'text' }],
+							list: { path: '/v1/opportunities' },
+						},
+					],
+				},
+			});
+			expect(res.isError).toBe(true);
+			expect((res.content as { text: string }[])[0].text).toMatch(/already has a built-in Salesforce connector/);
+		} finally {
+			await sfBuilder.close();
+			await sfEnv.stop();
+		}
+	});
 });

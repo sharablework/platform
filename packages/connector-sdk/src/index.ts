@@ -2,7 +2,7 @@
  * `@sharablework/connector-sdk` (§4.5): build a connector once, run it in process (local, tests) or as the stateless
  * HTTP service the contract describes (§4.2). Connectors store nothing: every call brings its credential.
  */
-import { walkConditions } from '@sharablework/metadata';
+import { RESERVED_FIELD_NAMES, toApiName, walkConditions } from '@sharablework/metadata';
 import { Hono } from 'hono';
 import {
 	type CallContext,
@@ -38,6 +38,32 @@ export function defineConnector(c: Connector): Connector {
 	if (c.manifest.auth.kind === 'oauth2' && !c.auth)
 		throw new Error(`${c.manifest.name} uses OAuth without auth handlers.`);
 	return c;
+}
+
+const RESERVED_FIELDS = new Set(RESERVED_FIELD_NAMES);
+const MAX_API_NAME = 63;
+
+function withSuffix(base: string, suffix: string): string {
+	const clean = base.slice(0, Math.max(1, MAX_API_NAME - suffix.length)).replace(/_+$/, '') || 'field';
+	return `${clean}${suffix}`;
+}
+
+/**
+ * Produce a valid, unique, non-reserved Sharable field API name (≤ 63 chars) from a connector field's preferred
+ * name and native column name, recording it in `taken`.
+ */
+export function safeFieldName(preferred: string, nativeName: string | undefined, taken: Set<string>): string {
+	let base = toApiName(preferred || nativeName || 'field');
+	if (RESERVED_FIELDS.has(base)) {
+		const fromNative = nativeName ? toApiName(nativeName) : '';
+		base = fromNative && !RESERVED_FIELDS.has(fromNative) ? fromNative : withSuffix(base, '_field');
+	}
+	let name = base;
+	for (let i = 2; taken.has(name) || RESERVED_FIELDS.has(name); i++) {
+		name = withSuffix(base, `_${i}`);
+	}
+	taken.add(name);
+	return name;
 }
 
 /** Native field names a filter uses, to check them against the object's fields (an unknown one is an error). */

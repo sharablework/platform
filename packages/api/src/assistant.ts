@@ -120,6 +120,17 @@ const SUGGEST_SCHEMA: ModelTool = {
 };
 const SuggestInput = z.object({ reply: z.string().trim().min(1).max(300) });
 
+/** Join assistant text from separate tool rounds with a clean paragraph break instead of gluing sentences together. */
+function appendRoundText(existing: string, incoming: string): string {
+	if (!incoming) return existing;
+	if (!existing) return incoming;
+	const left = existing.trimEnd();
+	const right = incoming.replace(/^\s+/, '');
+	if (!left) return incoming;
+	if (!right) return existing;
+	return `${left}\n\n${right}`;
+}
+
 /** What a tool call is about, in a few words, for the activity list ("Create a table · Bookings"). */
 function detailOf(input: Record<string, unknown>): string | undefined {
 	for (const k of ['label', 'name', 'slug', 'app', 'table', 'recordType', 'asset', 'connector']) {
@@ -193,15 +204,15 @@ export class Assistant {
 				? `The person has the app "${app}" open; requests are about it unless they say otherwise.`
 				: 'No app is open yet.',
 			'The person sees a live preview of the app beside this chat, so do not paste app or preview links; say when the preview is ready.',
-			'When you call `connect`, the chat shows a Connect card and button for the person — tell them to click it to sign in, and stop your turn without calling `get_connection` until they return.',
+			'When you call `connect`, the chat shows a Connect card and button for the person — tell them to click the Connect button below to sign in (never say "open this link", as there is no link in your text), and stop your turn without calling `get_connection` until they return.',
 			'For other links the person needs to open (such as Workspace secrets or an admin setup page), include them as clickable Markdown links `[label](url)`.',
-			'Keep replies short: a sentence or two between steps, and a plain summary at the end.',
+			'Do read-only discovery (`get_workspace`, `list_connections`) silently before replying. Keep replies concise: do not narrate every individual tool call ("Let me check…", "Great! Now let me browse…") — give a brief plain-language summary once a group of steps finishes.',
 			`Before you change anything, call ${PLAN_TOOL} with the steps in plain words, and stop: the person agrees or ` +
 				'changes the plan in their next message. Then build it without asking again. Skip the plan only for one small ' +
 				'change the person asked for exactly (a label, a colour, one field), or for questions that change nothing.',
 			'The person can undo each change you make from the chat, so never ask them to confirm individual steps.',
-			`When you end a reply with a question, ask one or two at most, then call ${SUGGEST_TOOL} with the answer you ` +
-				`expect. Not after ${PLAN_TOOL}: the plan has its own Build it button.`,
+			`Either ask one or two short questions and stop with ${SUGGEST_TOOL}, OR go straight to ${PLAN_TOOL} when the request is already clear. Never write interview questions and then call ${PLAN_TOOL} in the same turn without waiting for answers.`,
+			'Never build a custom connector (`upsert_connector`) for a system that already has a built-in connector in `list_connections` → `canConnect` (such as Salesforce, Google Sheets, Airtable, Snowflake, or Supabase), or to work around an `install_table` error. If a built-in tool returns an unexpected error, explain it plainly in one sentence and ask how they want to proceed.',
 			'Replies are shown as Markdown: short paragraphs, **bold** and lists are fine; no tables or headings.',
 			'The guide below names references for detailed topics; read the one you need with get_builder_guide (reference) before using its tools, e.g. `automations` before upsert_function.',
 			'',
@@ -287,7 +298,7 @@ export class Assistant {
 				.filter((x): x is ConnectPrompt => Boolean(x));
 			const last = items.at(-1);
 			if (last?.role === 'assistant') {
-				last.text += text;
+				last.text = appendRoundText(last.text, text);
 				last.tools.push(...tools);
 				if (plan) last.plan = plan;
 				if (connects.length) {
@@ -512,11 +523,12 @@ export class Assistant {
 						(use.name === 'create_app' ? (parsed.data as { slug?: string }).slug : undefined);
 					if (touched) announce(touched);
 				} catch (e) {
+					const nextTool = isProblemError(e) ? (e.problem.nextTool ?? tool.next) : undefined;
 					const lines = isProblemError(e)
 						? [
 								e.problem.detail ?? e.problem.title,
 								...(e.problem.errors ?? []).map((x) => `- ${x.path}: ${x.message}`),
-								...(tool.next ? [`Next: call ${tool.next}.`] : []),
+								...(nextTool ? [`Next: call ${nextTool}.`] : []),
 							]
 						: ['Something went wrong on our side running this step.'];
 					if (!isProblemError(e)) console.error(e);

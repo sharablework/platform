@@ -315,6 +315,7 @@ export function BuildPage() {
 					next[next.length - 1] = last;
 					return next;
 				});
+			let breakBeforeText = false;
 			const onEvent = (e: AssistantEvent) => {
 				if (e.type === 'conversation') {
 					conversationRef.current = e.id;
@@ -322,9 +323,18 @@ export function BuildPage() {
 					navigate(`/w/${ws}/build/${e.id}${app ? `?app=${app}` : ''}`, { replace: true });
 				} else if (e.type === 'text')
 					update((a) => {
-						a.text += e.delta;
+						if (breakBeforeText && a.text.trim()) {
+							const trimmed = e.delta.replace(/^\s+/, '');
+							if (!trimmed) return;
+							a.text = `${a.text.trimEnd()}\n\n${trimmed}`;
+							breakBeforeText = false;
+						} else {
+							a.text += e.delta;
+							if (e.delta.trim()) breakBeforeText = false;
+						}
 					});
-				else if (e.type === 'tool')
+				else if (e.type === 'tool') {
+					breakBeforeText = true;
 					update((a) => {
 						const i = a.steps.findIndex((s) => s.id === e.id);
 						const step = { id: e.id, title: e.title, detail: e.detail, status: e.status, message: e.message };
@@ -332,7 +342,7 @@ export function BuildPage() {
 						else a.steps.push(step);
 						if (e.status === 'done') setPreviewKey((k) => k + 1);
 					});
-				else if (e.type === 'app') setApp(e.app);
+				} else if (e.type === 'app') setApp(e.app);
 				else if (e.type === 'plan')
 					update((a) => {
 						a.plan = e.steps;
@@ -614,7 +624,23 @@ export function BuildPage() {
 								withCloseButton
 								onClose={() => setConnectError(undefined)}
 							>
-								{connectError}
+								<Stack gap="xs">
+									<Text size="sm">{connectError}</Text>
+									<Group gap="xs">
+										<Button
+											size="xs"
+											variant="default"
+											disabled={busy}
+											onClick={() => {
+												const err = connectError;
+												setConnectError(undefined);
+												void send(`Connecting didn't work: ${err}. Can you help fix this or suggest another way?`);
+											}}
+										>
+											Ask assistant to help
+										</Button>
+									</Group>
+								</Stack>
 							</Alert>
 						)}
 						{adminNeeded && (

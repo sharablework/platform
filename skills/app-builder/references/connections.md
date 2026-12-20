@@ -9,12 +9,14 @@ People keep their data where it is. There are two ways to use it:
   when the person wants speed, big dashboards, filters the system can't do, or to share with people who have no
   login there. Say plainly that the records are copied.
 
-1. `list_connections`. If the system isn't connected, ask for Salesforce the address they open it at (e.g.
-   `acme.my.salesforce.com`; "sandbox" for a sandbox; nothing for login.salesforce.com). Many orgs only accept their
-   own address. Then `connect` with the system (e.g. `salesforce`) and that `site`, and give the
-   person its `connectUrl` in one line: it opens the system's own sign-in, so you never handle passwords or tokens.
-   Then `get_connection` every few seconds (or when they say they're done) until it is `connected`. In a workspace
-   of one, that first connection serves everyone who uses the app.
+1. `list_connections`. If the system isn't connected, call `connect` with the system (e.g. `salesforce`, passing
+   `options` / `site` when the person named a sandbox or custom domain such as `acme.my.salesforce.com`).
+   - In **Studio chat**, a Connect button/card appears automatically (including Advanced options for Sandbox or My
+     Domain): tell the person to click the Connect button below to sign in, and stop to wait until they return.
+   - In **external MCP hosts** (e.g. Claude), give the person its `connectUrl` in one line, then call `get_connection`
+     when they say they're done until it is `connected`.
+   Sign-in opens the system's own page, so you never handle passwords or tokens. In a workspace of one, that first
+   connection serves everyone who uses the app.
 2. `browse_catalog` with the connection to see its objects (for Salesforce: Account, Opportunity, Case…), then with
    `object` to see one object's fields.
 3. `install_table` for each object the app needs, **the linked ones too** (install Account with Opportunity), so

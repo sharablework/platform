@@ -69,7 +69,10 @@ export class ConnectionsService {
 	shares?: Pick<SharesService, 'handle'>;
 	/** What each connector's code declares, by its source. */
 	private described = new Map<string, Promise<CodeDescription>>();
-	private customs = new Map<string, { at: number; defs: ConnectorDef[]; handles: Map<string, ConnectorHandle> }>();
+	private customs = new Map<
+		string,
+		{ at: number; defs: ConnectorDef[]; handles: Map<string, ConnectorHandle>; missingSecrets: Map<string, string> }
+	>();
 
 	private handle(connector: string): ConnectorHandle {
 		const h = this.host.connectors?.get(connector);
@@ -98,14 +101,16 @@ export class ConnectionsService {
 			);
 		const defs = rows.map((r) => r.body as unknown as ConnectorDef);
 		const handles = new Map<string, ConnectorHandle>();
+		const missingSecrets = new Map<string, string>();
 		for (const def of defs) {
-			if (this.host.connectors?.get(restConnectorName(def.name))) continue; // built-in names come first
+			const slug = restConnectorName(def.name);
+			if (this.host.connectors?.get(slug)) continue; // built-in names come first
 			if (def.kind === 'code') {
 				const h = await this.codeHandle(workspaceId, environment, def).catch((e) => {
 					console.error(`The connector ${def.name} could not start`, e);
 					return undefined;
 				});
-				if (h) handles.set(restConnectorName(def.name), h);
+				if (h) handles.set(slug, h);
 				continue;
 			}
 			const hosts = [new URL(def.baseUrl).hostname];
@@ -115,13 +120,14 @@ export class ConnectionsService {
 				clientSecret = (await this.secrets?.valuesFor(workspaceId, environment, [def.auth.clientSecret]))?.values[
 					def.auth.clientSecret
 				];
+				if (!clientSecret) missingSecrets.set(slug, def.auth.clientSecret);
 			}
-			handles.set(restConnectorName(def.name), {
+			handles.set(slug, {
 				connector: restConnector(def, clientSecret ? { clientSecret } : {}),
 				fetch: guardedFetch(this.host, hosts),
 			});
 		}
-		const entry = { at: Date.now(), defs, handles };
+		const entry = { at: Date.now(), defs, handles, missingSecrets };
 		this.customs.set(key, entry);
 		return entry;
 	}
@@ -316,6 +322,15 @@ export class ConnectionsService {
 		if (!p.memberId) throw new ProblemError('forbidden', 'Sign in to connect an account.');
 		const h = await this.resolve(p.workspaceId, p.environment, connector);
 		if (!h.connector.auth) throw new ProblemError('badRequest', `${h.connector.manifest.label} doesn't use a sign-in.`);
+		const missingSecret = this.host.connectors?.get(connector)
+			? undefined
+			: (await this.custom(p.workspaceId, p.environment)).missingSecrets.get(connector);
+		if (missingSecret) {
+			throw new ProblemError(
+				'validation',
+				`Add the workspace secret '${missingSecret}' in Workspace → Secrets before connecting ${h.connector.manifest.label}.`,
+			);
+		}
 		// Structured SDK options first, falling back to legacy `site` normalization.
 		let site: string | undefined;
 		let resolvedOptions: Record<string, string | boolean> | undefined;
@@ -577,6 +592,35 @@ export class ConnectionsService {
 		);
 	}
 
+	/** Connect a custom connector that needs no credentials (`auth.kind === 'none'`): one small read, then save. */
+	async connectWithoutAuth(p: Principal, connector: string): Promise<string> {
+		if (!p.memberId) throw new ProblemError('forbidden', 'Sign in to connect an account.');
+		const h = await this.resolve(p.workspaceId, p.environment, connector);
+		const m = h.connector.manifest;
+		if (m.auth.kind !== 'none') throw new ProblemError('validation', `${m.label} requires authentication to connect.`);
+		const credential: Credential = {};
+		const ctx = { credential, fetch: h.fetch };
+		try {
+			const [first] = (await h.connector.catalog(ctx, {})).objects;
+			if (first && h.connector.records.query) {
+				const [obj] = (await h.connector.catalog(ctx, { object: first.name })).objects;
+				await h.connector.records.query(ctx, {
+					object: first.name,
+					fields: (obj?.fields ?? []).slice(0, 1).map((f) => f.source.nativeName),
+					pageSize: 1,
+				});
+			}
+		} catch (e) {
+			throw asProblem(e, m.label);
+		}
+		return this.save(
+			{ workspace_id: p.workspaceId, environment: p.environment, member_id: p.memberId, connector },
+			credential,
+			null,
+			m.label,
+		);
+	}
+
 	/**
 	 * Connect to a table another workspace shares with this one (§13.4): one connection for the whole workspace,
 	 * named after it. Its credential only says which share; access is checked on every call.
@@ -755,7 +799,10 @@ function expiry(c: Credential): Date | null {
 /** A connector's problem, in the platform's words. */
 export function asProblem(e: unknown, label: string): ProblemError {
 	if (e instanceof ProblemError) return e;
-	if (!isConnectorError(e)) return new ProblemError('unavailable', `${label} didn't answer as expected.`);
+	if (!isConnectorError(e)) {
+		console.error(`Connector '${label}' failed unexpectedly`, e);
+		return new ProblemError('unavailable', `${label} didn't answer as expected.`);
+	}
 	switch (e.problem) {
 		case 'credentials_expired':
 			return new ProblemError('unavailable', `Connect ${label} again to see this. The sign-in has ended.`);

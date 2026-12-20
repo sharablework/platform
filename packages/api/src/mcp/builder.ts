@@ -278,7 +278,7 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'connect',
 			title: 'Connect a system',
 			description:
-				'Start connecting a system such as Salesforce (list_connections → canConnect). Returns a connectUrl: give it to the person to open and sign in to that system themselves (you never see their password). Then call get_connection every few seconds until it says connected.',
+				'Start connecting a system such as Salesforce (list_connections → canConnect). In Studio chat this renders a Connect card/button — tell the person to click it and stop to wait. In external MCP hosts, give the returned connectUrl for them to open and sign in, then call get_connection once they return.',
 			servers: ['builder'],
 			input: {
 				workspace: ws,
@@ -338,6 +338,17 @@ export function builderTools(core: Core): ToolDef[] {
 							? `A Connect ${connector.label} card is shown in the chat. Tell the person to connect there${connector.help ? ` (${connector.help})` : ''} — never ask them to paste a key in chat — and stop so they can connect.`
 							: `Open this link and paste your ${connector.label} API key there${connector.help ? ` (${connector.help})` : ''}. Don't paste it here.`,
 					};
+				// Custom connectors with `auth.kind === 'none'` connect immediately with one test read.
+				if (connector.auth === 'none') {
+					const connection = await core.connections.connectWithoutAuth(p, connector.name);
+					return {
+						connector: connector.label,
+						connectorName: connector.name,
+						connection,
+						status: 'connected' as const,
+						say: `${connector.label} is connected.`,
+					};
+				}
 				const connectUrl = await core.connections.start(p, connector.name, {
 					redirectUri: `${ctx.apiUrl ?? ctx.webUrl}/api/connections/callback`,
 					returnTo,
@@ -358,7 +369,7 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'upsert_connector',
 			title: 'Add or change a custom connector',
 			description:
-				"Connect a system Sharable has no connector for, when it has a plain REST API: describe it, no code. Read its API documentation or OpenAPI document first. `baseUrl` (https); `auth`: {kind:'apiKey', in:'header'|'query', name, prefix?, help?} (the person pastes the key in Studio), {kind:'oauth2', authorizeUrl, tokenUrl, clientId, clientSecret: SECRET_NAME, scopes} (the client secret is a workspace secret), or {kind:'none'}. `objects`: each {name, label, idField, titleField, fields: [{name (the JSON key), label, type, path? (dot path when nested), options?, readOnly?, required?}], list: {path, itemsPath (where the array is, e.g. 'data')}, get?/create?/update? ({path with {id}, itemsPath, method, bodyPath (when the body is wrapped, e.g. 'contact')}), delete?: {path}, pagination: {style:'cursor', param, nextPath, limitParam?} | {style:'offset', param, limitParam} | {style:'page', param} | {style:'link'} | {style:'none'}, updatedSince?: {param}}. Then `connect` it, `test_connector`, and fix the definition until every object reads; then install_table as for any system.\n\nWhen a description can't capture the API (signed requests, several calls per record, odd paging), write it as code instead: `kind: 'code'`, `network` (the hosts it calls, e.g. ['api.acme.com']), `auth` {kind:'apiKey', help?} or {kind:'none'}, `source`: `import { defineConnector, ConnectorError } from '@sharablework/extension-sdk/connector'; export default defineConnector({ objects: [{ name, label, fields: [{ name, label, type, key?: true, title?: true, options?, readOnly?, required? }] }], async list(ctx, { object, cursor, pageSize }) { … return { records: [{ id, values }], cursor? } }, get?, create?(ctx, {object, values}) → {id, values}, update?(ctx, {object, id, values}), delete?(ctx, {object, id}), changedSince?(ctx, {object, since, cursor?}), check?(ctx) → {account?} })`. `ctx.credential.apiKey` is the person's key; `ctx.fetch` reaches only `network`; throw `new ConnectorError('credentials_expired', …)` on a 401. Write `test` too (`testContext({ credential, fetch })` stands in for the API). Sharable filters, sorts and pages what `list` returns. Returns type errors and test results.",
+				"Connect a system Sharable has NO built-in connector for (check list_connections → canConnect first), when it has a plain REST API: describe it, no code. NEVER use this for a system Sharable already connects to (such as Salesforce, Google Sheets, Airtable, Snowflake, or Supabase) or to work around an install_table error. Read the API documentation or OpenAPI document first. `baseUrl` (https); `auth`: {kind:'apiKey', in:'header'|'query', name, prefix?, help?} (the person pastes the key in Studio), {kind:'oauth2', authorizeUrl, tokenUrl, clientId, clientSecret: SECRET_NAME, scopes} (the client secret must be added as a workspace secret before connecting; never invent placeholder OAuth credentials), or {kind:'none'}. `objects`: each {name (lower_snake_case, e.g. 'opportunity'), label, idField, titleField, fields: [{name (the JSON key), label, type, path? (dot path when nested), options?, readOnly?, required?}], list: {path, itemsPath (where the array is, e.g. 'data')}, get?/create?/update? ({path with {id}, itemsPath, method, bodyPath (when the body is wrapped, e.g. 'contact')}), delete?: {path}, pagination: {style:'cursor', param, nextPath, limitParam?} | {style:'offset', param, limitParam} | {style:'page', param} | {style:'link'} | {style:'none'}, updatedSince?: {param}}. Then `connect` it, `test_connector`, and fix the definition until every object reads; then install_table as for any system.\n\nWhen a description can't capture the API (signed requests, several calls per record, odd paging), write it as code instead: `kind: 'code'`, `network` (the hosts it calls, e.g. ['api.acme.com']), `auth` {kind:'apiKey', help?} or {kind:'none'}, `source`: `import { defineConnector, ConnectorError } from '@sharablework/extension-sdk/connector'; export default defineConnector({ objects: [{ name, label, fields: [{ name, label, type, key?: true, title?: true, options?, readOnly?, required? }] }], async list(ctx, { object, cursor, pageSize }) { … return { records: [{ id, values }], cursor? } }, get?, create?(ctx, {object, values}) → {id, values}, update?(ctx, {object, id, values}), delete?(ctx, {object, id}), changedSince?(ctx, {object, since, cursor?}), check?(ctx) → {account?} })`. `ctx.credential.apiKey` is the person's key; `ctx.fetch` reaches only `network`; throw `new ConnectorError('credentials_expired', …)` on a 401. Write `test` too (`testContext({ credential, fetch })` stands in for the API). Sharable filters, sorts and pages what `list` returns. Returns type errors and test results.",
 			servers: ['builder'],
 			input: {
 				workspace: ws,
@@ -377,6 +388,40 @@ export function builderTools(core: Core): ToolDef[] {
 			next: 'connect',
 			async run(ctx, a) {
 				const { workspace: _w, name, kind = 'rest', ...body } = a;
+				// Guard against creating a custom connector for a system that already has a built-in connector.
+				const builtIns = core.connections.available();
+				const slug = name.toLowerCase().replace(/_/g, '-');
+				const labelLower = a.label.toLowerCase();
+				const hosts: string[] = [];
+				if (typeof a.baseUrl === 'string') {
+					try {
+						hosts.push(new URL(a.baseUrl).hostname.toLowerCase());
+					} catch {
+						// Validated below by definitionWrite.
+					}
+				}
+				if (Array.isArray(a.network)) hosts.push(...a.network.map((h) => h.toLowerCase()));
+				const BUILTIN_HOST_SUFFIXES: Record<string, string[]> = {
+					salesforce: ['salesforce.com', 'force.com'],
+					'google-sheets': ['sheets.googleapis.com'],
+					airtable: ['api.airtable.com'],
+					snowflake: ['snowflakecomputing.com'],
+					supabase: ['supabase.co'],
+				};
+				const duplicate = builtIns.find((b) => {
+					if (slug === b.name || slug.startsWith(`${b.name}-`)) return true;
+					if (labelLower === b.label.toLowerCase() || labelLower.startsWith(`${b.label.toLowerCase()} `)) return true;
+					const suffixes = BUILTIN_HOST_SUFFIXES[b.name] ?? [];
+					return hosts.some((h) => suffixes.some((s) => h === s || h.endsWith(`.${s}`)));
+				});
+				if (duplicate) {
+					throw new ProblemError(
+						'validation',
+						`Sharable already has a built-in ${duplicate.label} connector. Use connect({connector: '${duplicate.name}'}) and install_table instead of building a custom connector.`,
+						undefined,
+						{ nextTool: 'list_connections' },
+					);
+				}
 				const r = await definitionWrite(core, ctx, 'connector', name, {
 					...body,
 					kind,
@@ -391,13 +436,24 @@ export function builderTools(core: Core): ToolDef[] {
 							)
 						: undefined;
 				const connector = name.replace(/_/g, '-');
+				let missingSecret: string | undefined;
+				if (def.kind === 'rest' && def.auth.kind === 'oauth2') {
+					const found = await core.secrets.valuesFor(ctx.principal.workspaceId, ctx.principal.environment, [
+						def.auth.clientSecret,
+					]);
+					if (found.missing.length) missingSecret = def.auth.clientSecret;
+				}
+				const secretsLink = `${ctx.webUrl}/w/${ctx.principal.workspaceSlug}/workspace/secrets`;
 				return {
 					connector,
 					revision: r.revision,
 					...(check ? { check } : {}),
+					...(missingSecret ? { missingSecret, secretsLink } : {}),
 					next: check?.errors.length
 						? 'Fix these errors in the code and call upsert_connector again.'
-						: `connect({connector: '${connector}'}), then test_connector`,
+						: missingSecret
+							? `Before calling connect, ask the person to add the workspace secret '${missingSecret}' at ${secretsLink} and stop to wait.`
+							: `connect({connector: '${connector}'}), then test_connector`,
 				};
 			},
 		}),
@@ -595,7 +651,6 @@ export function builderTools(core: Core): ToolDef[] {
 				label: z.string().optional(),
 				storage: z.enum(['live', 'synced']).optional(),
 			},
-			next: 'browse_catalog',
 			async run(ctx, a) {
 				const r = await core.catalog.install(ctx.principal, a, opts(ctx));
 				return r.storage === 'synced'

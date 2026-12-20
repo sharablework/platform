@@ -184,4 +184,72 @@ describe('the rest connector kind', () => {
 			),
 		).rejects.toThrow(/outside its own address/);
 	});
+
+	it('de-collides reserved field names, duplicate labels and empty choice fields in its catalog', async () => {
+		const messy = restConnector({
+			...def,
+			objects: [
+				{
+					...def.objects[0],
+					fields: [
+						{ name: 'id', label: 'Id', type: 'text', readOnly: true },
+						{ name: 'name', label: 'Name', type: 'text', required: true },
+						{ name: 'created_by', label: 'Created By', type: 'text', readOnly: true },
+						{ name: 'version', label: 'Version', type: 'number' },
+						{ name: 'note_a', label: 'Note', type: 'text' },
+						{ name: 'note_b', label: 'Note', type: 'text' },
+						{ name: 'empty_stage', label: 'Stage', type: 'select' },
+					],
+				},
+			],
+		});
+		const [o] = (await messy.catalog(ctx(), { object: 'contact' })).objects;
+		const byNative = Object.fromEntries((o.fields ?? []).map((f) => [f.source.nativeName, f]));
+		expect(byNative.created_by.name).toBe('created_by_field');
+		expect(byNative.version.name).toBe('version_field');
+		expect(byNative.note_a.name).toBe('note');
+		expect(byNative.note_b.name).toBe('note_2');
+		expect(byNative.empty_stage.constraints?.allowCustom).toBe(true);
+	});
+
+	it('turns non-JSON, error_description and network failures during OAuth token exchange into ConnectorError', async () => {
+		const oauthConn = restConnector(
+			{
+				...def,
+				auth: {
+					kind: 'oauth2',
+					authorizeUrl: 'https://auth.acme.example/authorize',
+					tokenUrl: 'https://auth.acme.example/token',
+					clientId: 'cid',
+					clientSecret: 'ACME_SECRET',
+					scopes: ['read'],
+				},
+			},
+			{ clientSecret: 'shh' },
+		);
+		const htmlFetch = (async () =>
+			new Response('<html>Not Found</html>', {
+				status: 404,
+				headers: { 'content-type': 'text/html' },
+			})) as unknown as typeof fetch;
+		await expect(
+			oauthConn.auth?.exchange({ code: 'abc', redirectUri: 'https://app.example/cb' }, htmlFetch),
+		).rejects.toMatchObject({ problem: 'vendor_error', message: expect.stringMatching(/HTTP 404/) });
+
+		const oauthErrFetch = (async () =>
+			new Response(JSON.stringify({ error: 'invalid_client', error_description: 'Client authentication failed.' }), {
+				status: 401,
+				headers: { 'content-type': 'application/json' },
+			})) as unknown as typeof fetch;
+		await expect(
+			oauthConn.auth?.exchange({ code: 'abc', redirectUri: 'https://app.example/cb' }, oauthErrFetch),
+		).rejects.toMatchObject({ problem: 'bad_request', message: 'Client authentication failed.' });
+
+		const netErrFetch = (async () => {
+			throw new TypeError('fetch failed');
+		}) as unknown as typeof fetch;
+		await expect(
+			oauthConn.auth?.exchange({ code: 'abc', redirectUri: 'https://app.example/cb' }, netErrFetch),
+		).rejects.toMatchObject({ problem: 'vendor_error', message: 'fetch failed' });
+	});
 });

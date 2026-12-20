@@ -3,6 +3,11 @@
 When the person wants data from a system that isn't in `list_connections` → `canConnect`, and it has a plain REST
 API, describe the API as a connector: no code.
 
+**Never** build a custom connector for a system Sharable already connects to (such as Salesforce, Google Sheets,
+Airtable, Snowflake or Supabase — check `list_connections` → `canConnect` first), or to work around an error from
+`install_table`. Built-in connectors handle per-org OAuth, query push-down and schema mapping that a custom REST
+connector cannot replace.
+
 1. Ask for the API documentation (a link or the OpenAPI document), or find it. Read how it signs in, the objects the
    person needs (only those), their list and single-record endpoints, how lists page, the JSON shape of a record,
    and whether lists can be asked for "changed since".
@@ -10,8 +15,8 @@ API, describe the API as a connector: no code.
    - `baseUrl`: the https address the paths start from. Calls go nowhere else.
    - `auth`: `apiKey` (where the key goes: a header such as `Authorization` with `prefix: 'Bearer '`, or a query
      parameter; `help` says where the person finds it), or `oauth2` (the client secret is a workspace secret the person
-     adds in Workspace → Secrets; never ask for it in the conversation).
-   - each object: `fields` with the JSON key as `name`, a `label`, the uniform `type`, `path` for nested values
+     adds in Workspace → Secrets before connecting; never ask for it in the conversation or invent placeholder credentials).
+   - each object: `name` in `lower_snake_case` (e.g. `ticket`, not `Ticket`), `fields` with the JSON key as `name`, a `label`, the uniform `type`, `path` for nested values
      (`address.city`), `options` for choice lists, `readOnly` for what the API works out; `idField`, `titleField`;
      `list` (`itemsPath`: where the array is in the answer), `get`, `create`, `update` (`bodyPath` when the API wants
      `{ "ticket": {...} }`), `delete`; `pagination`; `updatedSince` when lists filter by change time.

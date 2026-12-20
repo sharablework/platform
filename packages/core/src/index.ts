@@ -201,6 +201,7 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 		})();
 	const functions = new FunctionsService(db, host, records, versions, fnConfig);
 	const secrets = new SecretsService(db, host, definitions);
+	secrets.onChange = (ws) => connections.forget(ws);
 	functions.secrets = secrets;
 	connections.secrets = secrets;
 	connections.code = functions;

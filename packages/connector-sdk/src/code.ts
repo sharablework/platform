@@ -12,7 +12,7 @@ import {
 	matchesFilter,
 	toApiName,
 } from '@sharablework/metadata';
-import { defineConnector, filterFields } from './index.ts';
+import { defineConnector, filterFields, safeFieldName } from './index.ts';
 import { restConnectorName } from './rest.ts';
 import {
 	type CatalogField,
@@ -174,23 +174,38 @@ export function codeConnector(def: CodeConnectorDef, described: CodeDescription,
 						aggregate: false,
 					},
 					...(req.object
-						? {
-								fields: o.fields.map(
-									(f): CatalogField =>
-										({
-											name: f.key ? `${toApiName(def.label)}_id` : toApiName(f.label) || toApiName(f.name),
+						? (() => {
+								const taken = new Set<string>();
+								return {
+									fields: o.fields.map((f): CatalogField => {
+										const preferred = f.key ? `${toApiName(def.label)}_id` : f.label || f.name;
+										const name = safeFieldName(preferred, f.name, taken);
+										const isChoice = f.type === 'select' || f.type === 'multiSelect';
+										const seenOpts = new Set<string>();
+										const options = isChoice
+											? (f.options ?? []).flatMap((v) => {
+													const trimmed = v.trim();
+													if (!trimmed || seenOpts.has(trimmed)) return [];
+													seenOpts.add(trimmed);
+													return [{ value: trimmed, label: trimmed }];
+												})
+											: undefined;
+										return {
+											name,
 											label: f.label,
 											type: f.type,
-											...(f.options?.length ? { options: f.options.map((v) => ({ value: v, label: v })) } : {}),
+											...(options?.length ? { options } : {}),
+											...(isChoice && !options?.length ? { constraints: { allowCustom: true } } : {}),
 											required: Boolean(f.required),
 											createable: !f.readOnly && !f.key && has('create'),
 											updateable: !f.readOnly && !f.key && has('update'),
 											...(f.key ? { role: 'key' as const } : f.title ? { role: 'title' as const } : {}),
 											capabilities: defaultCapabilities(f.type),
 											source: { connector: restConnectorName(def.name), nativeName: f.name, nativeType: f.type },
-										}) as CatalogField,
-								),
-							}
+										} as CatalogField;
+									}),
+								};
+							})()
 						: {}),
 				})),
 			};

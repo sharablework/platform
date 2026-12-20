@@ -249,3 +249,117 @@ describe('connections and live tables', () => {
 		expect((await rita.request('DELETE', data('/opportunity/006D'))).status).not.toBe(204);
 	});
 });
+
+describe('catalog sanitization for real vendor schemas (reserved names, empty picklists)', () => {
+	it('installs and queries live when a connector returns reserved field names like created_by and empty picklists', async () => {
+		const sf = fakeSalesforceHandle('https://login.fake');
+		const baseCatalog = sf.connector.catalog.bind(sf.connector);
+		const baseQuery = sf.connector.records.query?.bind(sf.connector.records);
+		// Wrap the Salesforce connector to inject the exact real-org fields fakeOrg omits:
+		// CreatedById (relationshipName 'CreatedBy' → 'created_by') and an empty picklist.
+		const realish: typeof sf = {
+			...sf,
+			connector: {
+				...sf.connector,
+				async catalog(ctx, req) {
+					const res = await baseCatalog(ctx, req);
+					if (req.object !== 'Opportunity') return res;
+					return {
+						objects: res.objects.map((o) => ({
+							...o,
+							fields: [
+								...(o.fields ?? []),
+								{
+									name: 'created_by',
+									label: 'Created By ID',
+									type: 'reference',
+									reference: { targets: ['User'], cardinality: 'one' },
+									required: false,
+									createable: false,
+									updateable: false,
+									capabilities: {
+										filter: ['eq', 'neq', 'in', 'notIn', 'isEmpty', 'isNotEmpty'],
+										sort: true,
+										search: false,
+										aggregate: false,
+									},
+									source: { connector: 'salesforce', nativeName: 'CreatedById', nativeType: 'reference' },
+								},
+								{
+									name: 'legacy_source',
+									label: 'Legacy Source',
+									type: 'select',
+									required: false,
+									createable: true,
+									updateable: true,
+									capabilities: {
+										filter: ['eq', 'neq', 'in', 'notIn', 'isEmpty', 'isNotEmpty'],
+										sort: true,
+										search: false,
+										aggregate: true,
+									},
+									source: { connector: 'salesforce', nativeName: 'Legacy_Source__c', nativeType: 'picklist' },
+								},
+							],
+						})),
+					};
+				},
+				records: {
+					...sf.connector.records,
+					async query(ctx, req) {
+						// Strip our injected native fields before delegating to fakeOrg, then decorate returned rows.
+						const filtered = req.fields.filter((f) => f !== 'CreatedById' && f !== 'Legacy_Source__c');
+						if (!baseQuery) throw new Error('Expected query handler');
+						const page = await baseQuery(ctx, { ...req, fields: filtered });
+						return {
+							...page,
+							items: page.items.map((item) => ({
+								...item,
+								values: {
+									...item.values,
+									...(req.fields.includes('CreatedById') ? { CreatedById: { id: '005USER1' } } : {}),
+									...(req.fields.includes('Legacy_Source__c') ? { Legacy_Source__c: null } : {}),
+								},
+							})),
+						};
+					},
+				},
+			},
+		};
+		const testEnv = await startTestEnv({
+			host: { connectors: connectorsPort(new Map([['salesforce', realish]])) },
+		});
+		try {
+			const user = await signUp(testEnv, 'realsf@example.com', 'Real SF');
+			const slug = (await user.request('GET', '/api/me')).body.workspaces[0].slug;
+			const a = (p = '') => `/api/admin/v1/w/${slug}${p}`;
+			const start = await user.request('POST', a('/connections/start'), {
+				connector: 'salesforce',
+				returnTo: '/studio',
+			});
+			const state = new URL(start.body.url).searchParams.get('state') as string;
+			await testEnv.server.app.request(`/api/connections/callback?state=${state}&code=good-code`);
+			const connId = (await user.request('GET', a('/connections'))).body.items[0].id;
+
+			// browse_catalog reports the sanitized field name (`created_by_id`), never `created_by`.
+			const browsed = (await user.request('GET', a(`/connections/${connId}/catalog?object=Opportunity`))).body
+				.objects[0];
+			expect(browsed.fields.some((f: any) => f.name === 'created_by')).toBe(false);
+			expect(browsed.fields.find((f: any) => f.source.nativeName === 'CreatedById').name).toBe('created_by_id');
+			expect(browsed.fields.find((f: any) => f.source.nativeName === 'Legacy_Source__c').constraints?.allowCustom).toBe(
+				true,
+			);
+
+			// install_table succeeds instead of failing with `'created_by' is reserved`.
+			const installed = await user.request('POST', a(`/connections/${connId}/install`), { object: 'Opportunity' });
+			expect(installed.status, JSON.stringify(installed.body)).toBe(201);
+
+			// Live query maps CreatedById → created_by_id cleanly.
+			const rows = await user.request('GET', a('/records/opportunity?limit=2'));
+			expect(rows.status, JSON.stringify(rows.body)).toBe(200);
+			expect(rows.body.items[0].created_by_id).toEqual({ id: '005USER1' });
+		} finally {
+			await testEnv.stop();
+		}
+	});
+});

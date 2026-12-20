@@ -105,9 +105,12 @@ describe('Studio assistant connecting a system', () => {
 		expect(seen[0].system).toContain('do not paste app or preview links');
 		expect(seen[0].system).toContain('Connect card');
 
-		// Reloading the conversation exposes the connect prompt in the transcript.
+		// Reloading the conversation exposes the connect prompt and keeps paragraph breaks between tool rounds.
 		const transcript = await maker.request('GET', admin(`/assistant/conversations/${conversation}`));
 		expect(transcript.status).toBe(200);
+		expect(transcript.body.items[1].text).toBe(
+			'Let me connect to Salesforce first.\n\nClick Connect Salesforce below to sign in.',
+		);
 		expect(transcript.body.items[1].connects).toEqual([
 			{
 				connector: 'Salesforce',
