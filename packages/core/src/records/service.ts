@@ -422,7 +422,12 @@ export class RecordsService {
 			channel: opts.channel ?? 'api',
 			draft: Boolean(opts.draft),
 			shapedBy: shaping.because,
-			filterCtx: { currentUser: p.previewAs?.memberId ?? p.memberId, now, today: dateInZone(now, timeZone) },
+			filterCtx: {
+				currentUser: p.previewAs?.memberId ?? p.memberId,
+				currentUserGroups: p.groups ?? [],
+				now,
+				today: dateInZone(now, timeZone),
+			},
 		};
 	}
 
@@ -703,13 +708,70 @@ export class RecordsService {
 			this.requireOp(ctx, 'read');
 			const visible = new Map(ctx.resolved.fields.map((f) => [f.name, f]));
 			const stored = new Map(ctx.table.fields.map((f) => [f.name, f]));
-			const field = (name: string) => {
+
+			// Resolve optional cross-table joins (Phase 12b) with full data-rule governance checks per joined table.
+			const joins: {
+				alias: string;
+				sqlAlias: string;
+				viaField: FieldDef;
+				targetTable: TableDef;
+				byName: Map<string, FieldDef>;
+				excluded: Set<string>;
+				masks: Record<string, string>;
+			}[] = [];
+			const joinByAlias = new Map<string, (typeof joins)[number]>();
+			for (const [idx, j] of (query.joins ?? []).entries()) {
+				const alias = j.as ?? j.via;
+				const viaField = stored.get(j.via);
+				const targetName = viaField?.reference?.targets[0];
+				const targetTable = targetName ? snap.table(targetName) : undefined;
+				if (!viaField || !targetTable || targetTable.storage === 'live') {
+					throw new ProblemError('validation', `Join '${j.via}' cannot be resolved.`);
+				}
+				const shapedJoin = shapeFields(snap.policies, targetTable.fields, {
+					channel: opts.channel ?? 'api',
+					principal: principalVars(p),
+					operation: 'read',
+				});
+				const entry = {
+					alias,
+					sqlAlias: `j${idx}`,
+					viaField,
+					targetTable,
+					byName: new Map(targetTable.fields.map((f) => [f.name, f])),
+					excluded: new Set(shapedJoin.excluded),
+					masks: shapedJoin.masks,
+				};
+				joins.push(entry);
+				joinByAlias.set(alias, entry);
+			}
+
+			const hasJoins = joins.length > 0;
+			const baseAlias = hasJoins ? 'r' : undefined;
+
+			const field = (
+				name: string,
+			): {
+				f: { label: string; type: FieldDef['type']; reference?: FieldDef['reference'] };
+				def: FieldDef;
+				alias?: string;
+			} => {
+				const dot = name.indexOf('.');
+				if (dot > 0) {
+					const alias = name.slice(0, dot);
+					const fname = name.slice(dot + 1);
+					const j = joinByAlias.get(alias);
+					const def = j?.byName.get(fname);
+					if (!j || !def || j.excluded.has(fname) || j.masks[fname])
+						throw new ProblemError('forbidden', "This uses a joined field you can't see.");
+					return { f: { label: def.label, type: def.type, reference: def.reference }, def, alias: j.sqlAlias };
+				}
 				const f = visible.get(name);
 				const def = stored.get(name);
 				if (!f || !def || f.mask) throw new ProblemError('forbidden', "This uses a field you can't see.");
 				if (f.volatile)
 					throw new ProblemError('validation', `'${f.label}' changes over time, so it can't be summarised.`);
-				return { f, def };
+				return { f, def, alias: baseAlias };
 			};
 			const params = {
 				...Object.fromEntries(
@@ -718,7 +780,10 @@ export class RecordsService {
 				...(opts.params ?? {}),
 			};
 			const groups = (query.groupBy ?? []).map((g) => ({ ...g, ...field(g.field) }));
-			const measures = query.measures.map((m) => ({ ...m, ...(m.field ? field(m.field) : {}) }));
+			const measures = query.measures.map((m) => ({
+				...m,
+				...(m.field ? field(m.field) : { f: undefined, def: undefined, alias: baseAlias }),
+			}));
 			const columns: QueryResult['columns'] = [
 				...groups.map((g) => ({
 					name: g.field,
@@ -758,10 +823,10 @@ export class RecordsService {
 				await usage(tx, p.workspaceId, 'query.run', 1, { query: queryName, live: true });
 				return { recordType: query.recordType, columns, ...r };
 			}
-			const where = this.readWhere(ctx, { filter, params });
+			const where = this.readWhere(ctx, { filter, params }, 'read', baseAlias);
 			const select = [
-				...groups.map((g, i) => sql`${groupExpr(g.def, g.bucket)} as ${sql.ref(`g${i}`)}`),
-				...measures.map((m, i) => sql`${measureExpr(m.fn, m.def)} as ${sql.ref(`m${i}`)}`),
+				...groups.map((g, i) => sql`${groupExpr(g.def, g.bucket, g.alias)} as ${sql.ref(`g${i}`)}`),
+				...measures.map((m, i) => sql`${measureExpr(m.fn, m.def, m.alias)} as ${sql.ref(`m${i}`)}`),
 			];
 			const groupBy = groups.length ? sql`group by ${sql.join(groups.map((_, i) => sql.lit(i + 1)))}` : sql``;
 			const sortCol = (name: string) => {
@@ -781,8 +846,17 @@ export class RecordsService {
 					? sql`order by ${sql.join(groups.map((_, i) => sql`${sql.lit(i + 1)} asc nulls last`))}`
 					: sql``;
 			const limit = Math.min(query.limit ?? 1000, 10_000);
+			const fromClause = hasJoins
+				? sql`from records as r ${sql.join(
+						joins.map(
+							(j) =>
+								sql`left join records as ${sql.ref(j.sqlAlias)} on ${sql.ref(j.sqlAlias)}.table_id = ${j.targetTable.id} and ${sql.ref(j.sqlAlias)}.archived_at is null and ${sql.ref(j.sqlAlias)}.id = (r.values -> ${sql.lit(j.viaField.id)} ->> 'id')`,
+						),
+						sql` `,
+					)} where r.table_id = ${ctx.table.id} and ${where}`
+				: sql`from records where table_id = ${ctx.table.id} and ${where}`;
 			const r = await sql<Record<string, unknown>>`
-				select ${sql.join(select)} from records where table_id = ${ctx.table.id} and ${where}
+				select ${sql.join(select)} ${fromClause}
 				${groupBy} ${order} limit ${limit}
 			`.execute(tx);
 			const rows = r.rows.map((row) => {
@@ -890,14 +964,25 @@ export class RecordsService {
 	}
 
 	/** The WHERE clause for reads: not archived, scope, role row filter, then the caller's filter and search. */
-	private readWhere(ctx: RecordContext, opts: ListOptions, op: 'read' | 'update' | 'delete' = 'read') {
+	private readWhere(
+		ctx: RecordContext,
+		opts: ListOptions,
+		op: 'read' | 'update' | 'delete' = 'read',
+		tableAlias?: string,
+	) {
 		const fieldsByName = new Map(ctx.table.fields.map((f) => [f.name, f]));
 		const visible = new Map(ctx.resolved.fields.map((f) => [f.name, f]));
 		// Scope and row filters may reference any field of the table; the caller's filter only visible, filterable ones.
-		const internal: CompileContext = { ...ctx.filterCtx, params: opts.params, field: (n) => fieldsByName.get(n) };
+		const internal: CompileContext = {
+			...ctx.filterCtx,
+			params: opts.params,
+			tableAlias,
+			field: (n) => fieldsByName.get(n),
+		};
 		const external: CompileContext = {
 			...ctx.filterCtx,
 			params: opts.params,
+			tableAlias,
 			field: (n) => {
 				const f = visible.get(n);
 				if (!f) return undefined;
@@ -907,7 +992,8 @@ export class RecordsService {
 				return fieldsByName.get(n);
 			},
 		};
-		const archived = opts.includeArchived ? sql`true` : sql`archived_at is null`;
+		const archivedCol = tableAlias ? sql`${sql.ref(tableAlias)}.archived_at` : sql`archived_at`;
+		const archived = opts.includeArchived ? sql`true` : sql`${archivedCol} is null`;
 		return sql`${archived}
 			and ${this.rowsReached(ctx, internal, op)}
 			and ${compileFilter(opts.filter, external)}

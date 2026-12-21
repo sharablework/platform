@@ -565,6 +565,77 @@ export function validateQuery(q: QueryDef, ctx: DefinitionContext): PathError[] 
 	const byName = new Map(table.fields.map((f) => [f.name, f]));
 	const vol = volatileFields(table);
 	const live = table.storage === 'live';
+
+	// Validate optional cross-table joins (Phase 12b) and index joined tables by alias.
+	const joinedTables = new Map<string, { table: TableDef; vol: Set<string>; byName: Map<string, FieldDef> }>();
+	for (const [i, j] of (q.joins ?? []).entries()) {
+		const alias = j.as ?? j.via;
+		if (joinedTables.has(alias)) {
+			errors.push({ path: `joins.${i}`, code: 'duplicate', message: `Join alias '${alias}' is used twice.` });
+			continue;
+		}
+		const refField = byName.get(j.via);
+		if (!refField) {
+			errors.push({ path: `joins.${i}.via`, code: 'unknown_field', message: `Unknown field '${j.via}'.` });
+			continue;
+		}
+		if (
+			refField.type !== 'reference' ||
+			refField.reference?.cardinality !== 'one' ||
+			refField.reference.targets.length !== 1
+		) {
+			errors.push({
+				path: `joins.${i}.via`,
+				code: 'invalid',
+				message: `Join '${j.via}' must be a single link to one table.`,
+			});
+			continue;
+		}
+		const targetName = refField.reference.targets[0];
+		if (targetName === MEMBER_TARGET) {
+			errors.push({ path: `joins.${i}.via`, code: 'invalid', message: `Cannot join on a people (@member) field.` });
+			continue;
+		}
+		const target = ctx.table(targetName);
+		if (!target) {
+			errors.push({ path: `joins.${i}.via`, code: 'unknown_table', message: `Unknown table '${targetName}'.` });
+			continue;
+		}
+		if (target.storage === 'live') {
+			errors.push({
+				path: `joins.${i}.via`,
+				code: 'live_source',
+				message: `'${target.label}' is read live, so it can't be joined yet. Switch it to copied (synced) first.`,
+			});
+			continue;
+		}
+		joinedTables.set(alias, {
+			table: target,
+			vol: volatileFields(target),
+			byName: new Map(target.fields.map((f) => [f.name, f])),
+		});
+	}
+	if (live && q.joins?.length) {
+		errors.push({
+			path: 'joins',
+			code: 'not_pushable',
+			message: `Live tables can't join across tables. Switch '${table.label}' to copied (synced) first.`,
+		});
+	}
+
+	const resolveQueryField = (ref: string): { field: FieldDef; volatile: boolean } | undefined => {
+		const dot = ref.indexOf('.');
+		if (dot > 0) {
+			const alias = ref.slice(0, dot);
+			const fname = ref.slice(dot + 1);
+			const j = joinedTables.get(alias);
+			const f = j?.byName.get(fname);
+			return f && j ? { field: f, volatile: j.vol.has(f.name) } : undefined;
+		}
+		const f = byName.get(ref);
+		return f ? { field: f, volatile: vol.has(f.name) } : undefined;
+	};
+
 	if (q.filter) {
 		errors.push(
 			...validateFilter(q.filter, table.fields, { path: 'filter', live, params: q.parameters?.map((p) => p.name) }),
@@ -572,15 +643,16 @@ export function validateQuery(q: QueryDef, ctx: DefinitionContext): PathError[] 
 		errors.push(...volatileInFilter(q.filter, table, 'filter'));
 	}
 	q.groupBy?.forEach((g, i) => {
-		const f = byName.get(g.field);
-		if (!f) errors.push({ path: `groupBy.${i}.field`, code: 'unknown_field', message: `Unknown field '${g.field}'.` });
-		else if (vol.has(f.name))
+		const found = resolveQueryField(g.field);
+		if (!found)
+			errors.push({ path: `groupBy.${i}.field`, code: 'unknown_field', message: `Unknown field '${g.field}'.` });
+		else if (found.volatile)
 			errors.push({
 				path: `groupBy.${i}.field`,
 				code: 'volatile_formula',
-				message: `'${f.label}' changes every day, so it can't be grouped.`,
+				message: `'${found.field.label}' changes every day, so it can't be grouped.`,
 			});
-		else if (g.bucket && !['date', 'datetime'].includes(f.type)) {
+		else if (g.bucket && !['date', 'datetime'].includes(found.field.type)) {
 			errors.push({
 				path: `groupBy.${i}.bucket`,
 				code: 'invalid',
@@ -594,19 +666,20 @@ export function validateQuery(q: QueryDef, ctx: DefinitionContext): PathError[] 
 			errors.push({ path: `measures.${i}.field`, code: 'missing', message: `'${m.fn}' needs a field.` });
 			return;
 		}
-		const f = byName.get(m.field);
-		if (!f) errors.push({ path: `measures.${i}.field`, code: 'unknown_field', message: `Unknown field '${m.field}'.` });
-		else if (vol.has(f.name))
+		const found = resolveQueryField(m.field);
+		if (!found)
+			errors.push({ path: `measures.${i}.field`, code: 'unknown_field', message: `Unknown field '${m.field}'.` });
+		else if (found.volatile)
 			errors.push({
 				path: `measures.${i}.field`,
 				code: 'volatile_formula',
-				message: `'${f.label}' changes every day, so it can't be summarised.`,
+				message: `'${found.field.label}' changes every day, so it can't be summarised.`,
 			});
-		else if (['sum', 'avg'].includes(m.fn) && !isNumeric(f.type)) {
+		else if (['sum', 'avg'].includes(m.fn) && !isNumeric(found.field.type)) {
 			errors.push({
 				path: `measures.${i}.field`,
 				code: 'invalid',
-				message: `'${m.fn}' needs a number field; '${f.label}' is not one.`,
+				message: `'${m.fn}' needs a number field; '${found.field.label}' is not one.`,
 			});
 		}
 	});

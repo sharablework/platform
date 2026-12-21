@@ -316,10 +316,20 @@ export type ViewDef = z.infer<typeof ViewDef>;
 // Queries (§7.3)
 // ---------------------------------------------------------------------------------------------
 
+export const QueryJoin = z.object({
+	/** Single-cardinality `reference` field on the query's primary record type (e.g. `company`). */
+	via: z.string().min(1),
+	/** Alias used in `groupBy` / `measures` / `sort` as `<alias>.<field>` (defaults to `via`). */
+	as: ApiName.optional(),
+});
+export type QueryJoin = z.infer<typeof QueryJoin>;
+
 export const QueryDef = z.object({
 	id: z.string().regex(/^qry_[a-z0-9]+$/),
 	name: ApiName,
 	recordType: z.string(),
+	/** Optional cross-table joins across single-cardinality reference fields (Phase 12b). */
+	joins: z.array(QueryJoin).optional(),
 	filter: Filter.optional(),
 	groupBy: z
 		.array(z.object({ field: z.string(), bucket: z.enum(['day', 'week', 'month', 'quarter', 'year']).optional() }))

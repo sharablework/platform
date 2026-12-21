@@ -197,6 +197,19 @@ export class WorkspacesService {
 					.executeTakeFirst(),
 			);
 		if (!env) throw new ProblemError('notFound', `There is no environment '${environment}'.`);
+		const groupRows = await this.db.systemRead('resolve-groups').run((tx) =>
+			tx
+				.selectFrom('workspace_group_members')
+				.innerJoin('workspace_groups', (join) =>
+					join
+						.onRef('workspace_groups.workspace_id', '=', 'workspace_group_members.workspace_id')
+						.onRef('workspace_groups.id', '=', 'workspace_group_members.group_id'),
+				)
+				.select('workspace_groups.name')
+				.where('workspace_group_members.workspace_id', '=', row.ws)
+				.where('workspace_group_members.member_id', '=', row.member_id)
+				.execute(),
+		);
 		return {
 			workspaceId: row.ws,
 			workspaceSlug: row.slug,
@@ -204,6 +217,7 @@ export class WorkspacesService {
 			memberId: row.member_id,
 			email: row.email,
 			workspaceRole: row.role as WorkspaceRole,
+			groups: groupRows.map((g) => g.name),
 			appRoles: [],
 			actor: 'user',
 			displayName: row.display_name,

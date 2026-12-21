@@ -7,6 +7,7 @@ const ALPHABET = '0123456789abcdefghjkmnpqrstvwxyz';
 export type IdPrefix =
 	| 'ws' // workspace
 	| 'mem' // member
+	| 'grp' // workspace group / team (Phase 12a)
 	| 'whk' // webhook
 	| 'dsr' // data subject request
 	| 'hld' // legal hold

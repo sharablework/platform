@@ -113,11 +113,15 @@ export function mapViewFields(
 
 export function mapQueryFields(q: QueryDef, map: FieldMap): QueryDef {
 	const measures = new Set(q.measures.map((m) => m.name));
+	const mapRef = (ref: string) => (ref.includes('.') ? ref : map(ref));
 	return {
 		...q,
+		...(q.joins ? { joins: q.joins.map((j) => ({ ...j, via: map(j.via) })) } : {}),
 		...(q.filter ? { filter: mf(q.filter, map) } : {}),
-		...(q.groupBy ? { groupBy: q.groupBy.map((g) => ({ ...g, field: map(g.field) })) } : {}),
-		measures: q.measures.map((m) => ({ ...m, ...(m.field ? { field: map(m.field) } : {}) })),
-		...(q.sort ? { sort: q.sort.map((s) => ({ ...s, field: measures.has(s.field) ? s.field : map(s.field) })) } : {}),
+		...(q.groupBy ? { groupBy: q.groupBy.map((g) => ({ ...g, field: mapRef(g.field) })) } : {}),
+		measures: q.measures.map((m) => ({ ...m, ...(m.field ? { field: mapRef(m.field) } : {}) })),
+		...(q.sort
+			? { sort: q.sort.map((s) => ({ ...s, field: measures.has(s.field) ? s.field : mapRef(s.field) })) }
+			: {}),
 	};
 }

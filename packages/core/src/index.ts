@@ -20,6 +20,7 @@ import { HooksService } from './functions/hooks.ts';
 import { type FunctionsOptions, FunctionsService } from './functions/service.ts';
 import { type GitHubAppConfig, GitHubClient } from './github/client.ts';
 import { GitSyncService } from './github/sync.ts';
+import { GroupsService } from './groups.ts';
 import { IdentityService } from './identity.ts';
 import { ImportsService } from './imports.ts';
 import { LinksService } from './links.ts';
@@ -105,6 +106,8 @@ export interface Core {
 	privacy: PrivacyService;
 	monitor: MonitorService;
 	identity: IdentityService;
+	/** Workspace Groups / Teams & SCIM 2.0 `/Groups` provisioning (Phase 12a). */
+	groups: GroupsService;
 	organisations: OrganisationsService;
 	sites: SitesService;
 	host: Host;
@@ -240,6 +243,7 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 		privacy,
 		monitor: new MonitorService(db, host, connections),
 		identity: new IdentityService(db),
+		groups: new GroupsService(db),
 		organisations: new OrganisationsService(db, host, versions),
 		sites: new SitesService(db, host, opts.reservedDomains ?? []),
 		definitions,
@@ -256,7 +260,7 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 		connections,
 		catalog: new CatalogService(connections, definitions, streams, db, host),
 		streams,
-		environments: new EnvironmentsService(db, definitions),
+		environments: new EnvironmentsService(db, definitions, versions),
 		pipelines,
 		adminRequests: new AdminRequestsService(db, connections),
 		secrets,

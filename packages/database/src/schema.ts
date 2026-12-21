@@ -814,9 +814,28 @@ export interface UserTable {
 	email: string;
 }
 
+export interface WorkspaceGroupsTable {
+	workspace_id: string;
+	id: string;
+	name: string;
+	display_name: string;
+	external_id: string | null;
+	created_at: Generated<Date>;
+	updated_at: Generated<Date>;
+}
+
+export interface WorkspaceGroupMembersTable {
+	workspace_id: string;
+	group_id: string;
+	member_id: string;
+	added_at: Generated<Date>;
+}
+
 export interface Database {
 	workspaces: WorkspacesTable;
 	members: MembersTable;
+	workspace_groups: WorkspaceGroupsTable;
+	workspace_group_members: WorkspaceGroupMembersTable;
 	environments: EnvironmentsTable;
 	definitions: DefinitionsTable;
 	definition_changes: DefinitionChangesTable;

@@ -18,18 +18,23 @@ type Sql = RawBuilder<unknown>;
 
 const TRUE = sql`true`;
 
-function scalarExpr(f: FieldDef): Sql {
-	const key = sql.lit(f.id);
-	if (f.type === 'reference' && f.reference?.cardinality !== 'many') return sql`(values -> ${key} ->> 'id')`;
-	if (isNumeric(f.type)) return sql`((values ->> ${key})::numeric)`;
-	if (f.type === 'boolean') return sql`((values ->> ${key})::boolean)`;
-	if (f.type === 'datetime') return sql`((values ->> ${key})::timestamptz)`;
-	if (f.type === 'richText') return sql`(values -> ${key} ->> 'value')`;
-	return sql`(values ->> ${key})`;
+function valuesCol(alias?: string): Sql {
+	return alias ? sql`${sql.ref(alias)}.values` : sql`values`;
 }
 
-function jsonExpr(f: FieldDef): Sql {
-	return sql`(values -> ${sql.lit(f.id)})`;
+function scalarExpr(f: FieldDef, alias?: string): Sql {
+	const key = sql.lit(f.id);
+	const col = valuesCol(alias);
+	if (f.type === 'reference' && f.reference?.cardinality !== 'many') return sql`(${col} -> ${key} ->> 'id')`;
+	if (isNumeric(f.type)) return sql`((${col} ->> ${key})::numeric)`;
+	if (f.type === 'boolean') return sql`((${col} ->> ${key})::boolean)`;
+	if (f.type === 'datetime') return sql`((${col} ->> ${key})::timestamptz)`;
+	if (f.type === 'richText') return sql`(${col} -> ${key} ->> 'value')`;
+	return sql`(${col} ->> ${key})`;
+}
+
+function jsonExpr(f: FieldDef, alias?: string): Sql {
+	return sql`(${valuesCol(alias)} -> ${sql.lit(f.id)})`;
 }
 
 function isArrayField(f: FieldDef): boolean {
@@ -57,15 +62,17 @@ function escapeLike(s: string): string {
 	return s.replace(/[\\%_]/g, (m) => `\\${m}`);
 }
 
-function emptyCheck(f: FieldDef): Sql {
+function emptyCheck(f: FieldDef, alias?: string): Sql {
 	if (isArrayField(f))
-		return sql`(${jsonExpr(f)} is null or ${jsonExpr(f)} = 'null'::jsonb or ${jsonExpr(f)} = '[]'::jsonb)`;
-	return sql`(${jsonExpr(f)} is null or ${jsonExpr(f)} = 'null'::jsonb or (values ->> ${sql.lit(f.id)}) = '')`;
+		return sql`(${jsonExpr(f, alias)} is null or ${jsonExpr(f, alias)} = 'null'::jsonb or ${jsonExpr(f, alias)} = '[]'::jsonb)`;
+	return sql`(${jsonExpr(f, alias)} is null or ${jsonExpr(f, alias)} = 'null'::jsonb or (${valuesCol(alias)} ->> ${sql.lit(f.id)}) = '')`;
 }
 
 export interface CompileContext extends FilterContext {
 	/** Field lookup for the filter's field references (names in authored filters). */
 	field(ref: string): FieldDef | undefined;
+	/** Optional SQL table alias (e.g. `r`) when compiling filters inside joined queries. */
+	tableAlias?: string;
 }
 
 export function compileFilter(filter: Filter | undefined, ctx: CompileContext): Sql {
@@ -94,17 +101,19 @@ function compileCondition(c: Condition, ctx: CompileContext): Sql {
 		throw new ProblemError('validation', `Unknown field '${c.field}' in the filter.`, [
 			{ path: 'filter', code: 'unknown_field', message: `Unknown field '${c.field}'.` },
 		]);
-	if (c.op === 'isEmpty') return emptyCheck(f);
-	if (c.op === 'isNotEmpty') return sql`(not ${emptyCheck(f)})`;
+	const alias = ctx.tableAlias;
+	if (c.op === 'isEmpty') return emptyCheck(f, alias);
+	if (c.op === 'isNotEmpty') return sql`(not ${emptyCheck(f, alias)})`;
 	if (isParamRef(c.value) && ctx.params?.[c.value.param] === undefined) return TRUE; // unbound parameter: no constraint
 	const v = resolveFilterValue(c.value, ctx);
 	if (v === undefined || v === null) {
 		throw new ProblemError('validation', `'${c.op}' on '${f.name}' needs a value.`);
 	}
-	const x = scalarExpr(f);
+	const x = scalarExpr(f, alias);
 	if (isArrayField(f)) {
-		const j = jsonExpr(f);
+		const j = jsonExpr(f, alias);
 		const list = (Array.isArray(v) ? v : [v]) as unknown[];
+		if (!list.length) return c.op === 'neq' || c.op === 'notIn' ? TRUE : sql`false`;
 		const anyOf = sql`(${sql.join(
 			list.map((e) => sql`coalesce(${j} @> ${arrayElement(f, e)}::jsonb, false)`),
 			sql` or `,
@@ -139,10 +148,16 @@ function compileCondition(c: Condition, ctx: CompileContext): Sql {
 			const [lo, hi] = v as unknown[];
 			return sql`(${x} between ${bind(f, lo)} and ${bind(f, hi)})`;
 		}
-		case 'in':
-			return sql`(${x} in (${sql.join((v as unknown[]).map((e) => bind(f, e)))}))`;
-		case 'notIn':
-			return sql`(${x} is null or ${x} not in (${sql.join((v as unknown[]).map((e) => bind(f, e)))}))`;
+		case 'in': {
+			const arr = v as unknown[];
+			if (!arr.length) return sql`false`;
+			return sql`(${x} in (${sql.join(arr.map((e) => bind(f, e)))}))`;
+		}
+		case 'notIn': {
+			const arr = v as unknown[];
+			if (!arr.length) return TRUE;
+			return sql`(${x} is null or ${x} not in (${sql.join(arr.map((e) => bind(f, e)))}))`;
+		}
 		case 'contains':
 			return sql`(${x}::text ilike ${`%${escapeLike(String(v))}%`})`;
 		case 'startsWith':
@@ -182,8 +197,8 @@ export function sortExpr(f: FieldDef, direction: 'asc' | 'desc'): Sql {
 }
 
 /** An aggregate over a numeric field, for list totals. */
-export function aggregateExpr(f: FieldDef, fn: 'sum' | 'avg' | 'min' | 'max'): Sql {
-	const v = sql`((values ->> ${sql.lit(f.id)})::numeric)`;
+export function aggregateExpr(f: FieldDef, fn: 'sum' | 'avg' | 'min' | 'max', alias?: string): Sql {
+	const v = sql`((${valuesCol(alias)} ->> ${sql.lit(f.id)})::numeric)`;
 	switch (fn) {
 		case 'sum':
 			return sql`sum(${v})`;
@@ -199,17 +214,21 @@ export function aggregateExpr(f: FieldDef, fn: 'sum' | 'avg' | 'min' | 'max'): S
 export type Bucket = 'day' | 'week' | 'month' | 'quarter' | 'year';
 
 /** A group-by expression: dates truncated to a bucket (as YYYY-MM-DD), references by id, others as stored. */
-export function groupExpr(f: FieldDef, bucket?: Bucket): Sql {
+export function groupExpr(f: FieldDef, bucket?: Bucket, alias?: string): Sql {
 	const key = sql.lit(f.id);
 	if (bucket && (f.type === 'date' || f.type === 'datetime'))
-		return sql`to_char(date_trunc(${sql.lit(bucket)}, (values ->> ${key})::timestamp), 'YYYY-MM-DD')`;
-	return scalarExpr(f);
+		return sql`to_char(date_trunc(${sql.lit(bucket)}, (${valuesCol(alias)} ->> ${key})::timestamp), 'YYYY-MM-DD')`;
+	return scalarExpr(f, alias);
 }
 
 /** A query measure: counts, or aggregates over a number field. */
-export function measureExpr(fn: 'count' | 'countDistinct' | 'sum' | 'avg' | 'min' | 'max', f?: FieldDef): Sql {
-	if (fn === 'count') return f ? sql`count(${scalarExpr(f)})` : sql`count(*)`;
+export function measureExpr(
+	fn: 'count' | 'countDistinct' | 'sum' | 'avg' | 'min' | 'max',
+	f?: FieldDef,
+	alias?: string,
+): Sql {
+	if (fn === 'count') return f ? sql`count(${scalarExpr(f, alias)})` : sql`count(*)`;
 	if (!f) throw new Error(`'${fn}' needs a field`);
-	if (fn === 'countDistinct') return sql`count(distinct ${scalarExpr(f)})`;
-	return aggregateExpr(f, fn);
+	if (fn === 'countDistinct') return sql`count(distinct ${scalarExpr(f, alias)})`;
+	return aggregateExpr(f, fn, alias);
 }
