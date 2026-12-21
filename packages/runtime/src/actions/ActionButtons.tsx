@@ -1,26 +1,17 @@
 /**
- * Actions on a record (§9.3): a button per action the app offers for this data type. An action with inputs asks for
- * them first; its result comes back as a message, and the record is read again (the action may have changed it).
+ * Actions on a record (§9.3): a button per action the app offers for this data type. An action with `inputs` or
+ * multi-step `screens` (Screen Flow) opens the lazy-loaded `ActionFlowDialog` (powered by `FieldEditor` for all 18
+ * Sharable field types); its result comes back as a message, and the record is read again.
  */
 
 import { ApiError, type AppRuntime, api } from '@sharablework/renderer';
-import {
-	Button,
-	Checkbox,
-	Combobox,
-	Dialog,
-	DialogContent,
-	DialogFooter,
-	Field,
-	Input,
-	NumberInput,
-	notify,
-	Textarea,
-} from '@sharablework/ui';
+import { Button, notify } from '@sharablework/ui';
 import { IconBolt } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { useRuntimeEnv } from '../env.tsx';
+
+const ActionFlowDialog = lazy(() => import('./ActionFlowDialog.tsx'));
 
 type Action = NonNullable<AppRuntime['actions']>[number];
 
@@ -42,6 +33,7 @@ export function ActionButtons({
 	recordType,
 	id,
 	ids,
+	record,
 	only,
 	onDone,
 	size = 'md',
@@ -49,6 +41,8 @@ export function ActionButtons({
 	recordType: string;
 	id?: string;
 	ids?: string[];
+	/** Current record values when rendered on a record detail screen (available to Screen Flow conditions & banners). */
+	record?: Record<string, unknown>;
 	only?: string[];
 	onDone?: () => void;
 	size?: 'sm' | 'md';
@@ -57,7 +51,6 @@ export function ActionButtons({
 	const env = useRuntimeEnv();
 	const qc = useQueryClient();
 	const [asking, setAsking] = useState<Action | null>(null);
-	const [input, setInput] = useState<Record<string, unknown>>({});
 	const [busy, setBusy] = useState<string | null>(null);
 	const actions = (env.runtime.actions ?? []).filter(
 		(a) => a.recordType === recordType && a.bulk === bulk && (!only || only.includes(a.name)),
@@ -96,8 +89,7 @@ export function ActionButtons({
 					data-inspect-role="Action button"
 					data-inspect-focus="action"
 					onClick={() => {
-						if (a.inputs.length) {
-							setInput({});
+						if (a.screens?.length || a.inputs.length) {
 							setAsking(a);
 						} else void run(a, {});
 					}}
@@ -106,68 +98,17 @@ export function ActionButtons({
 					{a.label}
 				</Button>
 			))}
-			<Dialog open={asking !== null} onOpenChange={(o) => !o && setAsking(null)}>
-				{asking && (
-					<DialogContent title={asking.label} description={asking.description}>
-						<form
-							className="flex flex-col gap-4"
-							onSubmit={(e) => {
-								e.preventDefault();
-								void run(asking, input);
-							}}
-						>
-							{asking.inputs.map((i) => {
-								const set = (v: unknown) => setInput((x) => ({ ...x, [i.name]: v }));
-								if (i.type === 'boolean')
-									return (
-										<div key={i.name} className="flex items-center gap-2 text-sm font-medium">
-											<Checkbox id={`action-${i.name}`} checked={input[i.name] === true} onCheckedChange={set} />
-											<label htmlFor={`action-${i.name}`}>{i.label}</label>
-										</div>
-									);
-								return (
-									<Field key={i.name} label={i.label} description={i.helpText} required={i.required}>
-										{({ id: fid, describedBy }) =>
-											i.type === 'longText' ? (
-												<Textarea id={fid} aria-describedby={describedBy} onChange={(e) => set(e.target.value)} />
-											) : i.type === 'number' ? (
-												<NumberInput
-													id={fid}
-													aria-describedby={describedBy}
-													value={(input[i.name] as number | null) ?? null}
-													onValueChange={set}
-												/>
-											) : i.type === 'select' ? (
-												<Combobox
-													id={fid}
-													options={(i.options ?? []).map((o) => ({ value: o, label: o }))}
-													value={(input[i.name] as string | null) ?? null}
-													onChange={set}
-												/>
-											) : (
-												<Input
-													id={fid}
-													aria-describedby={describedBy}
-													type={i.type === 'date' ? 'date' : i.type === 'email' ? 'email' : 'text'}
-													onChange={(e) => set(e.target.value)}
-												/>
-											)
-										}
-									</Field>
-								);
-							})}
-							<DialogFooter>
-								<Button variant="ghost" onClick={() => setAsking(null)}>
-									Cancel
-								</Button>
-								<Button type="submit" variant="primary" loading={busy === asking.name}>
-									{asking.label}
-								</Button>
-							</DialogFooter>
-						</form>
-					</DialogContent>
-				)}
-			</Dialog>
+			{asking && (
+				<Suspense fallback={null}>
+					<ActionFlowDialog
+						action={asking}
+						record={record}
+						busy={busy === asking.name}
+						onClose={() => setAsking(null)}
+						onSubmit={(values) => run(asking, values)}
+					/>
+				</Suspense>
+			)}
 		</>
 	);
 }

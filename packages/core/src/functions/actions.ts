@@ -1,7 +1,7 @@
 /**
  * Actions (§9.3 `action` trigger): the functions an app offers as buttons on records, tools for AI and API calls.
  */
-import type { ActionInput, AppDef, FunctionDef } from '@sharablework/metadata';
+import type { ActionInput, AppDef, FlowScreen, FunctionDef } from '@sharablework/metadata';
 import type { Snapshot } from '../snapshot.ts';
 
 export interface ActionSummary {
@@ -11,6 +11,7 @@ export interface ActionSummary {
 	recordType?: string;
 	bulk: boolean;
 	inputs: ActionInput[];
+	screens?: FlowScreen[];
 	ai?: { expose: boolean; confirm?: boolean };
 }
 
@@ -34,6 +35,7 @@ export function appActions(snap: Snapshot, app: AppDef): ActionSummary[] {
 			...(f.trigger.recordType ? { recordType: f.trigger.recordType } : {}),
 			bulk: Boolean(f.trigger.bulk),
 			inputs: f.inputs ?? [],
+			...(f.screens?.length ? { screens: f.screens } : {}),
 			...(f.trigger.ai ? { ai: f.trigger.ai } : {}),
 		}));
 }

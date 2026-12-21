@@ -1,8 +1,10 @@
 /** The App Runtime model (resolved on the server) and helpers over it. */
 
 import type {
+	ActionInput,
 	AppTheme,
 	AudienceKind,
+	FlowScreen,
 	NavItem,
 	PageDef,
 	ResolvedRecordType,
@@ -48,21 +50,15 @@ export interface AppRuntime {
 	>;
 	/** Render functions the app's fields use: scripts a worker runs (§9.4). */
 	renderers?: Record<string, { appliesTo: string[]; code: string; hash: string }>;
-	/** Actions: buttons on records (by data type) and on their own. */
+	/** Actions: buttons on records (by data type) and on their own — single-modal or multi-step Screen Flows. */
 	actions?: {
 		name: string;
 		label: string;
 		description?: string;
 		recordType?: string;
 		bulk: boolean;
-		inputs: {
-			name: string;
-			label: string;
-			type: string;
-			required?: boolean;
-			options?: string[];
-			helpText?: string;
-		}[];
+		inputs: ActionInput[];
+		screens?: FlowScreen[];
 	}[];
 	currentMember?: string;
 	appRoles?: { name: string; label: string }[];

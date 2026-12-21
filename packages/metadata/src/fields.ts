@@ -177,6 +177,13 @@ export const RollupSpec = z
 	.strict();
 export type RollupSpec = z.infer<typeof RollupSpec>;
 
+export const ReferenceSpec = z.object({
+	targets: z.array(z.string().min(1)).min(1),
+	cardinality: z.enum(['one', 'many']).default('one'),
+	displayField: z.string().optional(),
+});
+export type ReferenceSpec = z.infer<typeof ReferenceSpec>;
+
 export const FieldDef = z.object({
 	id: z.string().regex(/^fld_[a-z0-9]+$/, "Field ids look like 'fld_…'"),
 	name: ApiName,
@@ -185,13 +192,7 @@ export const FieldDef = z.object({
 	type: FieldType,
 	constraints: FieldConstraints.optional(),
 	options: z.array(SelectOption).optional(),
-	reference: z
-		.object({
-			targets: z.array(z.string()).min(1),
-			cardinality: z.enum(['one', 'many']),
-			displayField: z.string().optional(),
-		})
-		.optional(),
+	reference: ReferenceSpec.optional(),
 	required: z.boolean(),
 	unique: z.boolean().optional(),
 	createable: z.boolean(),

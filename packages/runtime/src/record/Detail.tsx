@@ -163,7 +163,7 @@ export function RecordBody({
 						)
 					) : (
 						<>
-							<ActionButtons recordType={rt.name} id={row.id} size={compact ? 'sm' : 'md'} />
+							<ActionButtons recordType={rt.name} id={row.id} record={row} size={compact ? 'sm' : 'md'} />
 							{rt.operations.delete && (
 								<Tooltip label="Delete">
 									<Button

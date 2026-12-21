@@ -250,7 +250,9 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 		const kind: MachineBlock['kind'] = t.kind === 'action' ? 'action' : t.kind === 'http' ? 'endpoint' : 'automation';
 		const when =
 			t.kind === 'action'
-				? 'A button'
+				? fn.screens?.length
+					? `A screen flow (${fn.screens.length} screens)`
+					: 'A button'
 				: t.kind === 'schedule'
 					? 'On a schedule'
 					: t.kind === 'event'
@@ -274,6 +276,12 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 			shared: isShared('function', fn.name),
 			summary: [
 				{ label: 'Runs', value: when },
+				...(fn.screens?.length
+					? fn.screens.map((s, idx) => ({
+							label: `Screen ${idx + 1}`,
+							value: `${s.title}${s.branches?.length ? ` (${s.branches.length} conditional branch${s.branches.length === 1 ? '' : 'es'})` : ''}`,
+						}))
+					: []),
 				...(stepSummary ? stepSummary.map((s, idx) => ({ label: `Step ${idx + 1}`, value: s })) : []),
 				...(fn.capabilities.data
 					? [
