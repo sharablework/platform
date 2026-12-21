@@ -29,6 +29,7 @@ export * from './scaffold.ts';
 export * from './schema-for.ts';
 export * from './screen-flows.ts';
 export * from './semver.ts';
+export * from './telemetry.ts';
 export * from './theme.ts';
 export * from './validate.ts';
 export * from './workflows.ts';

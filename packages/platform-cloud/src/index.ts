@@ -18,6 +18,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { betaRefusalFallbackMiddleware } from '@anthropic-ai/sdk';
 import { DecryptCommand, EncryptCommand, KMSClient } from '@aws-sdk/client-kms';
 import { GetObjectCommand, NoSuchKey, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import type { TelemetryMode } from '@sharablework/metadata';
 import type {
 	BlobsPort,
 	EncryptionContext,
@@ -33,6 +34,7 @@ import {
 	createInProcessJobs,
 	createInProcessRealtime,
 	createOutbox,
+	resolveTelemetryModeFromEnv,
 } from '@sharablework/platform-local';
 import { createCodeBuildBuilds } from './builds.ts';
 import { createCloudFrontDomains } from './domains.ts';
@@ -40,6 +42,7 @@ import { createLambdaFunctions } from './functions.ts';
 import { createFargateLongRuns } from './long-runs.ts';
 import { createSesMail } from './mail.ts';
 import { BEDROCK_DEFAULT_MODEL, createBedrockConverseModels } from './models-bedrock.ts';
+import { createCloudTelemetry } from './telemetry.ts';
 
 export {
 	BEDROCK_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -181,6 +184,8 @@ export interface CloudHostConfig {
 	sites?: { distributionId: string; connectionGroupId: string; cnameTarget: string };
 	/** Email on SES (§11.6.4), when the cell has a verified sending address. */
 	mail?: { from: string; configurationSet?: string };
+	/** Privacy-preserving platform telemetry (ADR 0002, TELEMETRY.md). */
+	telemetry?: { mode: TelemetryMode; endpoint?: string; apiKey?: string };
 }
 
 export function cloudHostConfigFromEnv(env: Record<string, string | undefined> = process.env): CloudHostConfig {
@@ -189,12 +194,24 @@ export function cloudHostConfigFromEnv(env: Record<string, string | undefined> =
 		if (!value) throw new Error(`${name} is required on the cloud host.`);
 		return value;
 	};
+	const hasTelemetryEnv = Boolean(
+		env.SHARABLE_TELEMETRY || env.DO_NOT_TRACK || env.SHARABLE_TELEMETRY_ENDPOINT || env.SHARABLE_TELEMETRY_API_KEY,
+	);
 	return {
 		region: env.AWS_REGION ?? need('AWS_DEFAULT_REGION'),
 		blobsBucket: need('SHARABLE_BLOBS_BUCKET'),
 		kmsKeyId: need('SHARABLE_KMS_KEY_ID'),
 		...(env.SHARABLE_MODEL ? { model: env.SHARABLE_MODEL } : {}),
 		...(env.SHARABLE_BUILDS_PROJECT ? { buildsProject: env.SHARABLE_BUILDS_PROJECT } : {}),
+		...(hasTelemetryEnv
+			? {
+					telemetry: {
+						mode: resolveTelemetryModeFromEnv(env, 'cloud'),
+						...(env.SHARABLE_TELEMETRY_ENDPOINT ? { endpoint: env.SHARABLE_TELEMETRY_ENDPOINT } : {}),
+						...(env.SHARABLE_TELEMETRY_API_KEY ? { apiKey: env.SHARABLE_TELEMETRY_API_KEY } : {}),
+					},
+				}
+			: {}),
 		...(env.SHARABLE_MAIL_FROM
 			? {
 					mail: {
@@ -254,6 +271,7 @@ export function createCloudHost(
 		secrets: createKmsSecrets({ keyId: config.kmsKeyId, region: config.region }),
 		events: createNoopEvents(),
 		realtime: createInProcessRealtime(),
+		telemetry: createCloudTelemetry(config.telemetry ?? { mode: 'operational' }),
 		...(config.functions ? { functions: createLambdaFunctions({ region: config.region, ...config.functions }) } : {}),
 		...(models ? { models } : {}),
 		...(config.sites ? { domains: createCloudFrontDomains(config.sites) } : {}),
@@ -287,3 +305,4 @@ export { createCloudFrontDomains } from './domains.ts';
 export { createLambdaFunctions, zipOne } from './functions.ts';
 export { createFargateLongRuns, LONG_RUN_CONTAINER, LONG_RUN_MARKER } from './long-runs.ts';
 export { createSesMail, type SesMailConfig } from './mail.ts';
+export { type CloudTelemetryOptions, createCloudTelemetry } from './telemetry.ts';

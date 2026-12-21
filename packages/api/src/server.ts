@@ -53,6 +53,10 @@ export function createServer(opts: ServerOptions = {}) {
 			secret: fnSecret ?? 'sharable-local-development-secret-change-me',
 		},
 		...(opts.github ? { github: opts.github } : githubFromEnv(process.env)),
+		telemetry: {
+			...(process.env.SHARABLE_INSTANCE_ID ? { instanceId: process.env.SHARABLE_INSTANCE_ID } : {}),
+			...(process.env.SHARABLE_TELEMETRY_SALT ? { salt: process.env.SHARABLE_TELEMETRY_SALT } : {}),
+		},
 		// The platform's own addresses (and the rest of their domain) are never a customer's site.
 		reservedDomains: [authUrls(opts.auth).web, authUrls(opts.auth).api].flatMap((u) => {
 			const host = new URL(u).hostname;
@@ -98,6 +102,7 @@ export function createServer(opts: ServerOptions = {}) {
 		pool,
 		/** Stop taking jobs (a running one may finish), then close the database. */
 		async close() {
+			await host.telemetry?.flush?.();
 			await host.jobs.stop();
 			await db.destroy();
 		},

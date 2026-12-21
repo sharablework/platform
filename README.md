@@ -8,6 +8,7 @@ An AI app builder for lightweight, governed apps on enterprise data. The product
 - [docs/AWS_DEPLOYMENT.md](docs/AWS_DEPLOYMENT.md): complete guide to deploying and operating Sharable on AWS;
 - [docs/PUBLISHING_AND_CONNECTORS.md](docs/PUBLISHING_AND_CONNECTORS.md): automated `@sharablework/*` npm publishing and extracting `connectors/*`;
 - [docs/PUBLIC_LAUNCH.md](docs/PUBLIC_LAUNCH.md): checklist for moving to the public GitHub organization with a clean git history;
+- [TELEMETRY.md](TELEMETRY.md): privacy-preserving platform telemetry contract, modes, and kill switch ([ADR 0002](docs/decisions/0002-platform-telemetry.md));
 - [deploy/README.md](deploy/README.md): OpenTofu infrastructure modules and operational reference.
 
 ## Run it

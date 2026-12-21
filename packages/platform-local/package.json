@@ -10,6 +10,7 @@
 	},
 	"dependencies": {
 		"@anthropic-ai/sdk": "~1.17.0",
+		"@sharablework/metadata": "workspace:*",
 		"@sharablework/platform": "workspace:*",
 		"pg-boss": "12.41.0"
 	}

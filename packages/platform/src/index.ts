@@ -5,6 +5,7 @@
  * Hosts: `platform-local` (one process, local Postgres) and the test host; `platform-cloud` (AWS) follows.
  */
 import type { Connector } from '@sharablework/connector-sdk';
+import type { TelemetryEnvelope, TelemetryMetric, TelemetryMode } from '@sharablework/metadata';
 
 /** A named error for an optional port that this host does not provide. */
 export class PortUnavailableError extends Error {
@@ -292,6 +293,21 @@ export interface RealtimePort {
 	subscribe(topic: string, listener: (event: RealtimeEvent) => void): () => void;
 }
 
+/**
+ * Privacy-preserving platform telemetry (ADR 0002, TELEMETRY.md): receives strictly schema-validated structural
+ * rollups (`sharable.telemetry.v1`) and enum-only operational metrics. Never receives record values, prompts,
+ * app/table/field names, or raw identifiers.
+ *
+ * When `mode === 'off'` (the default on local/self-hosted and test hosts, and whenever `SHARABLE_TELEMETRY=off` or
+ * `DO_NOT_TRACK=1` is set), implementations guarantee zero outbound network traffic.
+ */
+export interface TelemetryPort {
+	readonly mode: TelemetryMode;
+	emitRollup(envelope: TelemetryEnvelope): Promise<void>;
+	recordMetric?(metric: TelemetryMetric): void;
+	flush?(): Promise<void>;
+}
+
 export interface Host {
 	name: 'local' | 'cloud' | 'test';
 	clock: Clock;
@@ -300,6 +316,8 @@ export interface Host {
 	secrets: SecretsPort;
 	events: EventsPort;
 	realtime?: RealtimePort;
+	/** Structural platform telemetry sink; absent or `mode: 'off'` emits nothing outbound (ADR 0002). */
+	telemetry?: TelemetryPort;
 	models?: ModelsPort;
 	connectors?: ConnectorsPort;
 	functions?: FunctionsPort;

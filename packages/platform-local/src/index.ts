@@ -17,19 +17,26 @@ import type {
 	RealtimeEvent,
 	RealtimePort,
 	SecretsPort,
+	TelemetryPort,
 } from '@sharablework/platform';
 import { systemClock } from '@sharablework/platform';
 import { createLocalFunctions } from './functions.ts';
 import { createAnthropicModels } from './models-anthropic.ts';
+import { createNoopTelemetry } from './telemetry.ts';
 
 export { createPgBossJobs, installJobs, JOBS_SCHEMA, type PgBossJobsOptions } from './jobs-pgboss.ts';
-
 export {
 	type AnthropicModelsOptions,
 	createAnthropicModels,
 	DEFAULT_MODEL,
 	ModelRefusedError,
 } from './models-anthropic.ts';
+export {
+	createNoopTelemetry,
+	createRecordingTelemetry,
+	type RecordingTelemetry,
+	resolveTelemetryModeFromEnv,
+} from './telemetry.ts';
 
 export interface InProcessJobs extends JobsPort {
 	/** Run every queued job now, including delayed ones, and wait until none is left (tests). */
@@ -219,6 +226,8 @@ export interface LocalHostOptions {
 	models?: ModelsPort | null;
 	/** The Postgres queue (`createPgBossJobs`) for `pnpm dev`; in-process jobs otherwise. */
 	jobs?: JobsPort;
+	/** Defaults to `createNoopTelemetry()` (`mode: 'off'`, zero outbound calls). */
+	telemetry?: TelemetryPort;
 }
 
 export function createLocalHost(opts: LocalHostOptions = {}): Host {
@@ -235,6 +244,7 @@ export function createLocalHost(opts: LocalHostOptions = {}): Host {
 		secrets: createLocalSecrets(opts.secretsKey ?? createHash('sha256').update('sharable-local-dev-key').digest()),
 		events: createRecordingEvents(),
 		realtime: createInProcessRealtime(),
+		telemetry: opts.telemetry ?? createNoopTelemetry(),
 		functions,
 		longRuns: createLocalLongRuns(functions),
 		domains: createLocalDomains(),

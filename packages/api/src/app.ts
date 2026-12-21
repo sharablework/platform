@@ -1038,6 +1038,11 @@ export function createApp(
 		await core.privacy.release(c.get('principal'), c.req.param('id'));
 		return c.body(null, 204);
 	});
+	// Privacy-preserving platform telemetry preferences & payload inspector (ADR 0002, TELEMETRY.md), workspace admins.
+	admin.get('/telemetry', async (c) => c.json(await core.telemetry.status(c.get('principal'))));
+	admin.put('/telemetry', async (c) =>
+		c.json(await core.telemetry.setWorkspaceSettings(c.get('principal'), await jsonBody(c))),
+	);
 	// Customer site domains (§15.2), the app's builders.
 	admin.get('/apps/:app/domains', async (c) =>
 		c.json({ items: await core.sites.list(c.get('principal'), c.req.param('app')) }),

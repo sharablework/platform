@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { PolicySet } from './data-rules.ts';
 import { DefinitionSchemas } from './definitions.ts';
 import { Filter } from './filter.ts';
+import { TelemetryEnvelope } from './telemetry.ts';
 
 export const SCHEMA_BASE_URL = 'https://schemas.sharable.work/v1';
 
@@ -36,6 +37,10 @@ export function definitionJsonSchemas(): Record<string, object> {
 	out['filter.json'] = {
 		...z.toJSONSchema(Filter, { unrepresentable: 'any', io: 'input' }),
 		$id: `${SCHEMA_BASE_URL}/filter.json`,
+	};
+	out['telemetry.json'] = {
+		...z.toJSONSchema(TelemetryEnvelope, { unrepresentable: 'any', io: 'input' }),
+		$id: `${SCHEMA_BASE_URL}/telemetry.json`,
 	};
 	return out;
 }

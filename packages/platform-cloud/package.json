@@ -21,6 +21,7 @@
 		"@aws-sdk/client-s3": "^3.1186.0",
 		"@aws-sdk/client-sesv2": "^3.1189.0",
 		"@aws-sdk/s3-request-presigner": "^3.1189.0",
+		"@sharablework/metadata": "workspace:*",
 		"@sharablework/platform": "workspace:*",
 		"@sharablework/platform-local": "workspace:*"
 	},
