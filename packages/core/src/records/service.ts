@@ -2019,7 +2019,8 @@ export class RecordsService {
 				});
 
 			if (!before) {
-				if (lifecycle.initial && nextState && nextState !== lifecycle.initial) {
+				// Seeded sample rows (`add_sample_rows`) may start in any valid stage so demo dashboards & approval flows have realistic data.
+				if (!callOpts?.sample && lifecycle.initial && nextState && nextState !== lifecycle.initial) {
 					const msg = `New ${ctx.resolved.pluralLabel} must start in '${lifecycle.initial}'.`;
 					logLifecycle('stopped', msg, { initial: lifecycle.initial, attempted: nextState });
 					errors.push({ path: stateField, code: 'lifecycle', message: msg });
