@@ -134,11 +134,13 @@ describe('3-floor architectural projection', () => {
 		];
 
 		const arch = buildArchitecture(SAMPLE, activity, trails, 'page:dashboard');
-		expect(arch.floors.map((f) => f.id)).toEqual(['screens', 'engine', 'vaults']);
+		expect(arch.floors.map((f) => f.id)).toEqual(['screens', 'engine', 'vaults', 'external']);
 		expect(arch.floors[0].sides).toEqual([]);
 		expect(arch.nodesById['surface:api']).toBeUndefined();
 		expect(arch.nodesById['surface:mcp']).toBeUndefined();
-		expect(arch.floors[2].sides.map((n) => n.id)).toEqual(['connection:salesforce']);
+		expect(arch.floors[2].sides).toEqual([]);
+		expect(arch.floors[3].nodes.map((n) => n.id)).toEqual(['connection:salesforce']);
+		expect(arch.nodesById['connection:salesforce']?.floor).toBe('external');
 
 		const rule = arch.nodesById['rule:deal:0'];
 		expect(rule.stopped).toBe(2);
@@ -368,5 +370,161 @@ describe('3-floor architectural projection', () => {
 		]);
 		expect(hops[1].fromNodeId).toBe('view:company_form');
 		expect(hops[2].fromNodeId).toBe('recordType:company');
+	});
+
+	it('omits Floor 4 when an app has no external connections', () => {
+		const nativeOnly: Machine = {
+			...SAMPLE,
+			layers: SAMPLE.layers.map((l) =>
+				l.id === 'storage' ? { ...l, blocks: l.blocks.filter((b) => b.kind !== 'connection') } : l,
+			),
+			wires: SAMPLE.wires.filter((w) => !w.to.startsWith('connection:')),
+		};
+		const arch = buildArchitecture(nativeOnly, undefined, undefined, 'page:dashboard');
+		expect(arch.floors.map((f) => f.id)).toEqual(['screens', 'engine', 'vaults']);
+	});
+
+	it('normalizes live write-through trails so flow passes Floor 1 → Floor 2 → Floor 3 → Floor 4 (External)', () => {
+		const liveApp: Machine = {
+			...SAMPLE,
+			layers: SAMPLE.layers.map((l) =>
+				l.id === 'types'
+					? {
+							...l,
+							blocks: [
+								{
+									ref: 'recordType:opportunity',
+									layer: 'types',
+									kind: 'dataType',
+									label: 'Opportunities',
+									sub: '46 fields',
+									summary: [],
+								},
+							],
+						}
+					: l.id === 'tables'
+						? {
+								...l,
+								blocks: [
+									{
+										ref: 'table:opportunity',
+										layer: 'tables',
+										kind: 'table',
+										label: 'Opportunities',
+										sub: 'Live · 46 columns',
+										summary: [],
+									},
+								],
+							}
+						: l.id === 'views'
+							? {
+									...l,
+									blocks: [
+										{
+											ref: 'view:opp_list',
+											layer: 'views',
+											kind: 'list',
+											label: 'Opportunities',
+											sub: 'Table',
+											summary: [],
+										},
+									],
+								}
+							: l,
+			),
+			wires: [
+				{ from: 'view:opp_list', to: 'recordType:opportunity' },
+				{ from: 'recordType:opportunity', to: 'table:opportunity' },
+				{ from: 'table:opportunity', to: 'connection:salesforce' },
+			],
+		};
+		const arch = buildArchitecture(liveApp, undefined, undefined, 'view:opp_list');
+		const now = new Date().toISOString();
+		// Matches real backend writeThrough() ordering where `connection:salesforce` is traced before `table:opportunity`.
+		const liveTrail: TrailDetail = {
+			id: 'trl_sf',
+			app: 'crm',
+			at: now,
+			surface: 'surface:web',
+			channel: 'ui',
+			principal: 'm1',
+			recordType: 'opportunity',
+			recordId: 'o1',
+			recordTitle: 'Kasasa',
+			operation: 'update',
+			outcome: 'ok',
+			stoppedAt: null,
+			durationMs: 120,
+			summary: 'Updated Kasasa',
+			recordCount: null,
+			steps: [
+				{
+					seq: 0,
+					at: now,
+					ms: 0,
+					block: 'view:opp_list',
+					layer: 'views',
+					kind: 'view',
+					outcome: 'ok',
+					title: 'Opportunities',
+					detail: null,
+				},
+				{
+					seq: 1,
+					at: now,
+					ms: 110,
+					block: 'connection:salesforce',
+					layer: 'storage',
+					kind: 'connector',
+					outcome: 'ok',
+					title: "Written to Opportunities's system",
+					detail: { object: 'Opportunity' },
+				},
+				{
+					seq: 2,
+					at: now,
+					ms: 1,
+					block: 'table:opportunity',
+					layer: 'tables',
+					kind: 'table',
+					outcome: 'ok',
+					title: '1 column changed',
+					detail: { changed: ['Stage'] },
+				},
+			],
+		};
+
+		const hops = transactionPath(arch, liveTrail);
+		expect(hops.map((h) => h.floor)).toEqual(['screens', 'engine', 'vaults', 'external']);
+		expect(hops.map((h) => h.nodeId)).toEqual([
+			'view:opp_list',
+			'recordType:opportunity',
+			'table:opportunity',
+			'connection:salesforce',
+		]);
+		expect(hops[1].fromNodeId).toBe('view:opp_list');
+		expect(hops[2].fromNodeId).toBe('recordType:opportunity');
+		expect(hops[3].fromNodeId).toBe('table:opportunity');
+
+		// Even if a write fails at Salesforce before `traceWrite` logs `table:opportunity`, it still routes through Floor 3.
+		const stoppedTrail: TrailDetail = {
+			...liveTrail,
+			id: 'trl_sf_stop',
+			outcome: 'stopped',
+			stoppedAt: 'connection:salesforce',
+			steps: [
+				liveTrail.steps[0],
+				{ ...liveTrail.steps[1], outcome: 'stopped', title: 'Salesforce rejected the update' },
+			],
+		};
+		const stoppedHops = transactionPath(arch, stoppedTrail);
+		expect(stoppedHops.map((h) => h.floor)).toEqual(['screens', 'engine', 'vaults', 'external']);
+		expect(stoppedHops.map((h) => h.nodeId)).toEqual([
+			'view:opp_list',
+			'recordType:opportunity',
+			'table:opportunity',
+			'connection:salesforce',
+		]);
+		expect(stoppedHops[3].fromNodeId).toBe('table:opportunity');
 	});
 });

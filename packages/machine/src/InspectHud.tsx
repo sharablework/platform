@@ -25,7 +25,8 @@ import { channelWords, operationWords } from './layout.ts';
 const FLOOR_KICKER: Record<ArchFloorId, string> = {
 	screens: 'Floor 1 · Screens & Summaries',
 	engine: 'Floor 2 · Engine Room',
-	vaults: 'Floor 3 · Data Vaults & Docks',
+	vaults: 'Floor 3 · Data Vaults',
+	external: 'Floor 4 · External Systems',
 };
 
 const STEP_KIND_LABEL: Record<string, string> = {
