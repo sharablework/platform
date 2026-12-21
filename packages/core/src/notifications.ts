@@ -6,7 +6,15 @@
 import type { Db, Tx } from '@sharablework/database';
 import { newId, ProblemError } from '@sharablework/metadata';
 
-export type NotificationKind = 'access-request' | 'shared' | 'invite-accepted' | 'request-approved';
+export type NotificationKind =
+	| 'access-request'
+	| 'shared'
+	| 'invite-accepted'
+	| 'request-approved'
+	| 'automation'
+	| 'approval-request'
+	| 'approval-decided'
+	| 'mention';
 
 export interface NotificationInput {
 	workspaceId: string;

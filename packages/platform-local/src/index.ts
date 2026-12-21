@@ -14,6 +14,8 @@ import type {
 	ModelsPort,
 	OutboundEvent,
 	Outbox,
+	RealtimeEvent,
+	RealtimePort,
 	SecretsPort,
 } from '@sharablework/platform';
 import { systemClock } from '@sharablework/platform';
@@ -180,6 +182,36 @@ export function createOutbox(opts: { log?: boolean } = {}): Outbox {
 	};
 }
 
+/** In-process pub/sub for SSE/WebSocket push (local, tests, single-task deployments). */
+export function createInProcessRealtime(): RealtimePort {
+	const topics = new Map<string, Set<(event: RealtimeEvent) => void>>();
+	return {
+		async publish(event) {
+			const listeners = topics.get(event.topic);
+			if (!listeners) return;
+			for (const fn of [...listeners]) {
+				try {
+					fn(event);
+				} catch {
+					// Never let one broken subscriber block others.
+				}
+			}
+		},
+		subscribe(topic, listener) {
+			let set = topics.get(topic);
+			if (!set) {
+				set = new Set();
+				topics.set(topic, set);
+			}
+			set.add(listener);
+			return () => {
+				set?.delete(listener);
+				if (set && set.size === 0) topics.delete(topic);
+			};
+		},
+	};
+}
+
 export interface LocalHostOptions {
 	dataDir?: string;
 	secretsKey?: Uint8Array;
@@ -202,6 +234,7 @@ export function createLocalHost(opts: LocalHostOptions = {}): Host {
 		blobs: createLocalBlobs(opts.dataDir ? join(opts.dataDir, 'blobs') : undefined),
 		secrets: createLocalSecrets(opts.secretsKey ?? createHash('sha256').update('sharable-local-dev-key').digest()),
 		events: createRecordingEvents(),
+		realtime: createInProcessRealtime(),
 		functions,
 		longRuns: createLocalLongRuns(functions),
 		domains: createLocalDomains(),

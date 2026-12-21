@@ -273,6 +273,25 @@ export interface Outbox extends MailPort {
 	messages: (MailMessage & { id: string; sentAt: Date })[];
 }
 
+/**
+ * Live server-push events (Phase 11b): invalidation signals and instant notifications pushed to connected SSE/WS
+ * clients. Always carries lightweight metadata (`recordType`, `id`, `operation`), never raw governed record values,
+ * so every client still fetches data through the One Data Plane with its own roles and masks.
+ */
+export interface RealtimeEvent {
+	/** Channel topic, e.g. `ws:<wsId>:app:<appSlug>` or `ws:<wsId>:user:<userId>`. */
+	topic: string;
+	/** Event name, e.g. `record.changed`, `comment.created`, `notification`. */
+	type: string;
+	data: Record<string, unknown>;
+	at: string;
+}
+
+export interface RealtimePort {
+	publish(event: RealtimeEvent): Promise<void>;
+	subscribe(topic: string, listener: (event: RealtimeEvent) => void): () => void;
+}
+
 export interface Host {
 	name: 'local' | 'cloud' | 'test';
 	clock: Clock;
@@ -280,6 +299,7 @@ export interface Host {
 	blobs: BlobsPort;
 	secrets: SecretsPort;
 	events: EventsPort;
+	realtime?: RealtimePort;
 	models?: ModelsPort;
 	connectors?: ConnectorsPort;
 	functions?: FunctionsPort;

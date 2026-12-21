@@ -7,9 +7,11 @@ import type { Db } from '@sharablework/database';
 import { type Host, systemClock } from '@sharablework/platform';
 import { AdminRequestsService } from './admin-requests.ts';
 import { ApiKeysService } from './api-keys.ts';
+import { ApprovalsService } from './approvals.ts';
 import { AppsService } from './apps.ts';
 import { CatalogService } from './catalog.ts';
 import { CollaborationService } from './collaboration.ts';
+import { appRealtimeTopic, CommentsService } from './comments.ts';
 import { ConnectionsService } from './connections.ts';
 import { DataMapService } from './datamap.ts';
 import { DefinitionsService } from './definitions.ts';
@@ -119,9 +121,13 @@ export interface Core {
 	packages: PackagesService;
 	/** AI data writes the person confirms (§10.4). */
 	proposals: ProposalsService;
+	/** Human-in-the-loop record lifecycle approvals (Phase 10c). */
+	approvals: ApprovalsService;
 	links: LinksService;
 	/** Sharing with people: access lists, invitations, requests for access (§11.6). */
 	sharing: SharingService;
+	/** Built-in record comments & `@mentions` (Phase 11a). */
+	comments: CommentsService;
 	notifications: NotificationsService;
 	imports: ImportsService;
 	/** Sign-ins to connectors, and whose credential each call uses (§4.4, §11.4). */
@@ -161,6 +167,7 @@ export interface CoreOptions {
 	github?: GitHubAppConfig;
 }
 
+export { appRealtimeTopic, CommentsService, type RecordComment, userRealtimeTopic } from './comments.ts';
 export { asProblem, type ConnectionCall, type ConnectionSummary } from './connections.ts';
 
 export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
@@ -218,6 +225,14 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 	// Outbound events (§13.4): record changes of every origin, publishes and finished runs.
 	const events = new EventsService(db, host, records, workspaces, functions);
 	records.onChanges = (ws, env, _table, ids) => events.changed(ws, env, ids);
+	records.onRealtime = async (workspaceId, appSlug, data) => {
+		await host.realtime?.publish({
+			topic: appRealtimeTopic(workspaceId, appSlug),
+			type: 'record.changed',
+			data,
+			at: clock.now().toISOString(),
+		});
+	};
 	versions.setAfterPublish((p, app, result) =>
 		events.published(p, app, { number: result.version.number, note: result.note }),
 	);
@@ -252,8 +267,10 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 		collaboration: new CollaborationService(db, definitions, versions),
 		packages,
 		proposals,
+		approvals: new ApprovalsService(db, records),
 		links: new LinksService(db),
 		sharing: new SharingService(db, host, workspaces, load, records),
+		comments: new CommentsService(db, host, records),
 		notifications: new NotificationsService(db),
 		imports: new ImportsService(db, host.blobs, definitions, records),
 		connections,

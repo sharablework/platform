@@ -814,6 +814,43 @@ export interface UserTable {
 	email: string;
 }
 
+export interface RecordCommentsTable {
+	workspace_id: string;
+	environment: string;
+	id: string;
+	table_id: string;
+	record_id: string;
+	author_member_id: string;
+	author_name: string;
+	body: string;
+	mentions: ColumnType<string[], string, string>;
+	created_at: Generated<Date>;
+	updated_at: Generated<Date>;
+	deleted_at: Date | null;
+}
+
+export interface RecordApprovalsTable {
+	workspace_id: string;
+	environment: string;
+	id: string;
+	app_id: string;
+	record_type: string;
+	record_id: string;
+	field_name: string;
+	from_state: string;
+	to_state: string;
+	on_reject_state: string | null;
+	status: 'pending' | 'approved' | 'rejected' | 'cancelled';
+	requested_by: string;
+	requested_at: Generated<Date>;
+	note: string | null;
+	approver_member_id: string | null;
+	approver_roles: ColumnType<string[], string, string>;
+	decided_by: string | null;
+	decided_at: Date | null;
+	decision_note: string | null;
+}
+
 export interface Database {
 	workspaces: WorkspacesTable;
 	members: MembersTable;
@@ -828,6 +865,8 @@ export interface Database {
 	link_tokens: LinkTokensTable;
 	app_access: AppAccessTable;
 	record_grants: RecordGrantsTable;
+	record_comments: RecordCommentsTable;
+	record_approvals: RecordApprovalsTable;
 	notifications: NotificationsTable;
 	invitations: InvitationsTable;
 	access_requests: AccessRequestsTable;

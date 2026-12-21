@@ -9,7 +9,16 @@
  */
 
 import { oauthProviderAuthServerMetadata, oauthProviderOpenIdConfigMetadata } from '@better-auth/oauth-provider';
-import { adminRequestMessage, applyRebind, assertKind, type Core, EVENT_TYPES, planRebind } from '@sharablework/core';
+import {
+	adminRequestMessage,
+	applyRebind,
+	appRealtimeTopic,
+	assertKind,
+	type Core,
+	EVENT_TYPES,
+	planRebind,
+	userRealtimeTopic,
+} from '@sharablework/core';
 import {
 	canBuild,
 	DEFAULT_POLICY_PACK,
@@ -400,6 +409,41 @@ export function createApp(
 		const ids = body.all === true ? 'all' : Array.isArray(body.ids) ? body.ids.map(String) : [];
 		await core.notifications.markRead(c.get('user').id, c.req.param('ws'), ids);
 		return c.body(null, 204);
+	});
+	// Live notifications SSE stream (Phase 11b): pushes instant notification signals to the signed-in person.
+	app.get('/api/notifications/:ws/stream', user, async (c) => {
+		const realtime = core.host.realtime;
+		if (!realtime) throw new ProblemError('unavailable', 'Live streams are not enabled on this server.');
+		const wsParam = c.req.param('ws');
+		const wsRow = await core.db.systemRead('ws-stream').run((tx) =>
+			tx
+				.selectFrom('workspaces')
+				.select('id')
+				.where((eb) => eb.or([eb('id', '=', wsParam), eb('slug', '=', wsParam)]))
+				.executeTakeFirst(),
+		);
+		if (!wsRow) throw new ProblemError('notFound', `There is no workspace '${wsParam}'.`);
+		const topic = userRealtimeTopic(wsRow.id, c.get('user').id);
+		return streamSSE(c, async (stream) => {
+			await stream.writeSSE({ event: 'ready', data: JSON.stringify({ topic }) });
+			let closed = false;
+			const unsub = realtime.subscribe(topic, (ev) => {
+				if (closed) return;
+				void stream.writeSSE({ event: ev.type, data: JSON.stringify(ev.data) }).catch(() => {});
+			});
+			await new Promise<void>((resolve) => {
+				const timer = setInterval(() => {
+					if (closed) return;
+					void stream.writeSSE({ event: 'ping', data: '{}' }).catch(() => {});
+				}, 25_000);
+				stream.onAbort(() => {
+					closed = true;
+					clearInterval(timer);
+					unsub();
+					resolve();
+				});
+			});
+		});
 	});
 
 	app.post('/api/workspaces', user, async (c) => {
@@ -1291,7 +1335,135 @@ export function createApp(
 		});
 		return r;
 	};
+	// Live app SSE stream (Phase 11b): pushes invalidation signals (`record.changed`, `comment.created`, …).
+	const appEventsStream = (draft: boolean) => async (c: Context<Env>) => {
+		const realtime = core.host.realtime;
+		if (!realtime) throw new ProblemError('unavailable', 'Live streams are not enabled on this server.');
+		const p = c.get('principal');
+		const appParam = c.req.param('app') ?? '';
+		// Verify caller can open the app (enforces audience & builder check for preview).
+		const runtime = await core.apps.runtime(p, appParam, { draft });
+		const topic = appRealtimeTopic(p.workspaceId, runtime.app.slug);
+		return streamSSE(c, async (stream) => {
+			await stream.writeSSE({ event: 'ready', data: JSON.stringify({ app: runtime.app.slug }) });
+			let closed = false;
+			const unsub = realtime.subscribe(topic, (ev) => {
+				if (closed) return;
+				void stream.writeSSE({ event: ev.type, data: JSON.stringify(ev.data) }).catch(() => {});
+			});
+			await new Promise<void>((resolve) => {
+				const timer = setInterval(() => {
+					if (closed) return;
+					void stream.writeSSE({ event: 'ping', data: '{}' }).catch(() => {});
+				}, 25_000);
+				stream.onAbort(() => {
+					closed = true;
+					clearInterval(timer);
+					unsub();
+					resolve();
+				});
+			});
+		});
+	};
+	// Record comments & `@mentions` (Phase 11a)
+	const commentRoutes = (draft: boolean) => {
+		const r = new Hono<Env>();
+		r.get('/', async (c) =>
+			c.json({
+				items: await core.comments.list(
+					c.get('principal'),
+					c.req.param('app') ?? '',
+					c.req.param('dataType') ?? '',
+					c.req.param('id') ?? '',
+					{ draft },
+				),
+			}),
+		);
+		r.post('/', async (c) => {
+			const body = (await c.req.json().catch(() => ({}))) as { body?: string; mentions?: string[] };
+			return c.json(
+				await core.comments.create(
+					c.get('principal'),
+					c.req.param('app') ?? '',
+					c.req.param('dataType') ?? '',
+					c.req.param('id') ?? '',
+					{ body: String(body.body ?? ''), mentions: body.mentions, draft },
+				),
+				201,
+			);
+		});
+		r.delete('/:commentId', async (c) => {
+			await core.comments.remove(
+				c.get('principal'),
+				c.req.param('app') ?? '',
+				c.req.param('dataType') ?? '',
+				c.req.param('id') ?? '',
+				c.req.param('commentId') ?? '',
+				{ draft },
+			);
+			return c.body(null, 204);
+		});
+		return r;
+	};
+	// Record lifecycle approvals (Phase 10c): list, request, approve, reject, cancel.
+	const approvalRoutes = (draft: boolean) => {
+		const r = new Hono<Env>();
+		r.get('/', async (c) =>
+			c.json({
+				items: await core.approvals.list(c.get('principal'), c.req.param('app') ?? '', {
+					status: c.req.query('status'),
+					recordType: c.req.query('recordType'),
+					recordId: c.req.query('recordId'),
+					draft,
+				}),
+			}),
+		);
+		r.post('/:id/approve', async (c) => {
+			const body = (await c.req.json().catch(() => ({}))) as { note?: string };
+			return c.json(
+				await core.approvals.decide(c.get('principal'), c.req.param('app') ?? '', c.req.param('id') ?? '', {
+					decision: 'approve',
+					note: body.note,
+					draft,
+				}),
+			);
+		});
+		r.post('/:id/reject', async (c) => {
+			const body = (await c.req.json().catch(() => ({}))) as { note?: string };
+			return c.json(
+				await core.approvals.decide(c.get('principal'), c.req.param('app') ?? '', c.req.param('id') ?? '', {
+					decision: 'reject',
+					note: body.note,
+					draft,
+				}),
+			);
+		});
+		r.post('/:id/cancel', async (c) =>
+			c.json(
+				await core.approvals.cancel(c.get('principal'), c.req.param('app') ?? '', c.req.param('id') ?? '', { draft }),
+			),
+		);
+		return r;
+	};
+	const requestApproval = (draft: boolean) => async (c: Context<Env>) => {
+		const body = (await c.req.json().catch(() => ({}))) as { to?: string; note?: string };
+		if (!body.to) throw new ProblemError('validation', "Specify the target state in 'to'.");
+		return c.json(
+			await core.approvals.request(
+				c.get('principal'),
+				c.req.param('app') ?? '',
+				c.req.param('dataType') ?? '',
+				c.req.param('id') ?? '',
+				{ to: body.to, note: body.note, draft },
+			),
+			201,
+		);
+	};
 	ws.route('/apps/:app/v1/_templates', templateRoutes(false));
+	ws.get('/apps/:app/v1/_events', appEventsStream(false));
+	ws.route('/apps/:app/v1/:dataType/:id/_comments', commentRoutes(false));
+	ws.route('/apps/:app/v1/_approvals', approvalRoutes(false));
+	ws.post('/apps/:app/v1/:dataType/:id/_approvals', requestApproval(false));
 	// Web endpoints (§9.3 http): a function's own address. Its audience decides who may call it.
 	const runEndpoint = (draft: boolean) => async (c: Context<Env>) => {
 		const method = c.req.method.toUpperCase();
@@ -1429,6 +1601,10 @@ export function createApp(
 	ws.route('/apps/:app/preview/v1/_exports', exportRoutes(true));
 	ws.post('/apps/:app/preview/v1/_actions/:name', runAction(true));
 	ws.route('/apps/:app/preview/v1/_templates', templateRoutes(true));
+	ws.get('/apps/:app/preview/v1/_events', appEventsStream(true));
+	ws.route('/apps/:app/preview/v1/:dataType/:id/_comments', commentRoutes(true));
+	ws.route('/apps/:app/preview/v1/_approvals', approvalRoutes(true));
+	ws.post('/apps/:app/preview/v1/:dataType/:id/_approvals', requestApproval(true));
 	ws.on(['GET', 'POST'], '/apps/:app/preview/v1/fn/:name', runEndpoint(true));
 	ws.get('/apps/:app/preview/v1/_runtime', async (c) =>
 		c.json(await core.apps.runtime(c.get('principal'), c.req.param('app'), { draft: true })),
