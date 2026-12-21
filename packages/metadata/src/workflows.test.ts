@@ -1,0 +1,118 @@
+import { describe, expect, it } from 'vitest';
+import { crmFixture, emptyApp } from './fixtures.ts';
+import {
+	type DefinitionContext,
+	deriveWorkflowCapabilities,
+	describeWorkflowSteps,
+	type FunctionDef,
+	fromPackage,
+	toPackage,
+	validateFunction,
+	type WorkflowStep,
+} from './index.ts';
+
+const fx = crmFixture();
+const ctx: DefinitionContext = {
+	table: (n) => (n === 'deal' ? fx.deal : n === 'company' ? fx.company : undefined),
+	recordType: (n) => (n === 'deal' ? fx.recordTypes.deal : n === 'company' ? fx.recordTypes.company : undefined),
+	view: () => undefined,
+	tableNames: () => ['company', 'contact', 'deal'],
+};
+
+describe('declarative workflows and actions', () => {
+	const steps: WorkflowStep[] = [
+		{
+			step: 'updateRecord',
+			recordType: 'deal',
+			values: { stage: 'Won', close_date: { context: 'today' } },
+		},
+		{
+			step: 'createRecord',
+			id: 'co',
+			recordType: 'company',
+			values: { name: { template: 'Account for {{ record.title }}' } },
+		},
+		{
+			step: 'sendNotification',
+			to: { context: 'currentUser' },
+			title: { template: 'Closed {{ record.title }}' },
+		},
+		{
+			step: 'respond',
+			message: { template: 'Marked {{ record.title }} as Won.' },
+		},
+	];
+
+	it('derives data capabilities automatically from steps', () => {
+		const caps = deriveWorkflowCapabilities(steps, ['deal']);
+		expect(caps.deal?.sort()).toEqual(['read', 'update']);
+		expect(caps.company?.sort()).toEqual(['create']);
+	});
+
+	it('validates clean declarative workflows and rejects invalid fields, formulas, or both source+steps', () => {
+		const fn: FunctionDef = {
+			id: 'fn_1',
+			name: 'mark_won',
+			label: 'Mark won',
+			trigger: { kind: 'action', label: 'Mark won', recordType: 'deal' },
+			capabilities: { data: deriveWorkflowCapabilities(steps, ['deal']) },
+			when: { field: 'stage', op: 'neq', value: 'Won' },
+			steps,
+		};
+		expect(validateFunction(fn, ctx)).toEqual([]);
+
+		// Rejects unknown fields and calculated fields
+		const badField = validateFunction(
+			{
+				...fn,
+				steps: [{ step: 'updateRecord', recordType: 'deal', values: { nonexistent: 'x', net_amount: 10 } }],
+			},
+			ctx,
+		);
+		expect(badField.map((e) => e.code).sort()).toEqual(['read_only', 'unknown_field']);
+
+		// Rejects specifying both source and steps
+		const both = validateFunction({ ...fn, source: 'export default defineFunction({ run: async () => {} });' }, ctx);
+		expect(both.some((e) => e.code === 'invalid')).toBe(true);
+
+		// Rejects invalid Liquid template syntax
+		const badTemplate = validateFunction(
+			{
+				...fn,
+				steps: [{ step: 'respond', message: { template: '{{ unclosed' } }],
+			},
+			ctx,
+		);
+		expect(badTemplate.some((e) => e.code === 'invalid_template')).toBe(true);
+	});
+
+	it('describes steps in plain words and round-trips cleanly in app package YAML with no .ts file', () => {
+		expect(describeWorkflowSteps(steps)).toEqual([
+			'Update deal (stage, close_date)',
+			'Create company',
+			'Send a notification',
+			'Show confirmation message',
+		]);
+
+		const fn: FunctionDef = {
+			id: 'fn_1',
+			name: 'mark_won',
+			label: 'Mark won',
+			trigger: { kind: 'action', label: 'Mark won', recordType: 'deal' },
+			capabilities: { data: deriveWorkflowCapabilities(steps, ['deal']) },
+			steps,
+		};
+		const files = toPackage({
+			app: emptyApp({ slug: 'crm', name: 'CRM', owner: 'mem_1' }),
+			local: [{ kind: 'function', name: 'mark_won', definition: fn as unknown as Record<string, unknown> }],
+			shared: [],
+			lock: {},
+		});
+		expect(files['functions/mark-won.yaml']).toBeDefined();
+		expect(files['functions/mark-won.ts']).toBeUndefined();
+		const parsed = fromPackage(files);
+		expect(parsed.errors).toEqual([]);
+		const roundTripped = parsed.local.find((d) => d.kind === 'function' && d.name === 'mark_won');
+		expect((roundTripped?.definition as { steps?: unknown[] } | undefined)?.steps).toHaveLength(4);
+	});
+});

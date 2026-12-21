@@ -26,3 +26,18 @@ Money: `type: "currency"` with `constraints: {currencyCode: "USD", scale: 2}` (n
 
 Reserved names you can't use for fields: `id`, `version`, `created_at`, `updated_at`, `created_by`, `updated_by`,
 `archived_at`, `sample`.
+
+## Lookups and rollups (across linked tables)
+
+Prefer `lookup` and `rollup` fields over custom automations or derived pipelines when showing linked data on a row:
+
+- **Lookup** — pulls a field across a single-cardinality `reference` field on the same table (the lookup field's `type` must match the target field's `type`):
+  ```json
+  { "name": "company_tier", "label": "Company tier", "type": "select", "options": ["SMB", "Enterprise"], "lookup": { "reference": "company", "field": "tier" } }
+  ```
+- **Rollup** — aggregates rows in another native or synced table whose `reference` field (`via`) links back to this table (`fn`: `count`, `sum`, `avg`, `min`, `max`; optional `filter` AST):
+  ```json
+  { "name": "won_revenue", "label": "Won revenue", "type": "currency", "constraints": { "currencyCode": "USD", "scale": 2 }, "rollup": { "table": "deal", "via": "company", "fn": "sum", "field": "amount", "filter": { "field": "stage", "op": "eq", "value": "Won" } } }
+  ```
+
+Lookups and rollups are computed on read (always fresh, read-only), inherit sensitive-data classification from the target field, and can't be filtered or sorted directly yet.

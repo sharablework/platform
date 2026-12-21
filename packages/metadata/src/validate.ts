@@ -17,7 +17,7 @@ import {
 	type ViewDef,
 } from './definitions.ts';
 import { type FieldDef, isNumeric, MEMBER_TARGET } from './fields.ts';
-import { validateFilter } from './filter.ts';
+import { Filter, validateFilter } from './filter.ts';
 import { validateLifecycle } from './lifecycle.ts';
 import type { PathError } from './problem.ts';
 
@@ -95,13 +95,18 @@ function celError(
 // Tables
 // ---------------------------------------------------------------------------------------------
 
-export function validateTable(table: TableDef, ctx?: Pick<DefinitionContext, 'tableNames'>): PathError[] {
+export function validateTable(
+	table: TableDef,
+	ctx?: Pick<DefinitionContext, 'tableNames'> & { table?(name: string): TableDef | undefined },
+): PathError[] {
 	const errors = shape('table', table);
 	if (errors.length) return errors;
 	const names = new Set<string>();
 	const ids = new Set<string>();
+	const byName = new Map(table.fields.map((f) => [f.name, f]));
 	const schema = celSchemaFor(table.fields);
 	const tableNames = ctx ? new Set([...ctx.tableNames(), table.name]) : undefined;
+	const getTable = (name: string) => (name === table.name ? table : ctx?.table?.(name));
 	table.fields.forEach((f, i) => {
 		const at = `fields.${i}`;
 		if (names.has(f.name))
@@ -135,6 +140,14 @@ export function validateTable(table: TableDef, ctx?: Pick<DefinitionContext, 'ta
 				}
 			}
 		}
+		const derivedCount = [Boolean(f.formula), Boolean(f.lookup), Boolean(f.rollup)].filter(Boolean).length;
+		if (derivedCount > 1) {
+			errors.push({
+				path: at,
+				code: 'invalid',
+				message: `'${f.label}' can be only one of a formula, a lookup, or a rollup.`,
+			});
+		}
 		if (f.formula) {
 			if (f.required)
 				errors.push({ path: `${at}.required`, code: 'invalid', message: 'A formula field cannot be required.' });
@@ -142,6 +155,192 @@ export function validateTable(table: TableDef, ctx?: Pick<DefinitionContext, 'ta
 			const r = check(f.formula, schema);
 			if (r.identifiers.includes(f.name))
 				errors.push({ path: `${at}.formula`, code: 'cycle', message: 'A formula cannot refer to itself.' });
+		}
+		if (f.lookup) {
+			if (f.required)
+				errors.push({ path: `${at}.required`, code: 'invalid', message: 'A lookup field cannot be required.' });
+			const refField = byName.get(f.lookup.reference);
+			if (!refField) {
+				errors.push({
+					path: `${at}.lookup.reference`,
+					code: 'unknown_field',
+					message: `Lookup '${f.label}' uses unknown field '${f.lookup.reference}'.`,
+				});
+			} else if (refField.type !== 'reference' || !refField.reference) {
+				errors.push({
+					path: `${at}.lookup.reference`,
+					code: 'invalid',
+					message: `Lookup '${f.label}' must use a link field; '${refField.label}' is not one.`,
+				});
+			} else if (refField.reference.cardinality !== 'one') {
+				errors.push({
+					path: `${at}.lookup.reference`,
+					code: 'invalid',
+					message: `Lookup '${f.label}' needs a single link; '${refField.label}' links to many records.`,
+				});
+			} else if (refField.reference.targets.length !== 1 || refField.reference.targets[0] === MEMBER_TARGET) {
+				errors.push({
+					path: `${at}.lookup.reference`,
+					code: 'invalid',
+					message: `Lookup '${f.label}' needs a link to one table.`,
+				});
+			} else {
+				const targetName = refField.reference.targets[0];
+				const targetTable = getTable(targetName);
+				if (ctx?.table && !targetTable) {
+					errors.push({
+						path: `${at}.lookup.reference`,
+						code: 'unknown_table',
+						message: `Lookup '${f.label}' points to unknown table '${targetName}'.`,
+					});
+				} else if (targetTable) {
+					if (targetTable.storage === 'live') {
+						errors.push({
+							path: `${at}.lookup.reference`,
+							code: 'live_source',
+							message: `'${targetTable.label}' is read live from its system, so lookups can't read from it yet. Switch it to copied (synced) first.`,
+						});
+					}
+					const targetField = targetTable.fields.find((x) => x.name === f.lookup?.field);
+					if (!targetField) {
+						errors.push({
+							path: `${at}.lookup.field`,
+							code: 'unknown_field',
+							message: `'${targetTable.label}' has no field '${f.lookup.field}'.`,
+						});
+					} else if (targetField.lookup || targetField.rollup) {
+						errors.push({
+							path: `${at}.lookup.field`,
+							code: 'invalid',
+							message: `Lookup '${f.label}' can't chain onto another lookup or rollup ('${targetField.label}').`,
+						});
+					} else if (targetField.type !== f.type) {
+						errors.push({
+							path: `${at}.type`,
+							code: 'type_mismatch',
+							message: `Lookup '${f.label}' is ${f.type}, but '${targetTable.label}.${targetField.label}' is ${targetField.type}.`,
+						});
+					}
+				}
+			}
+		}
+		if (f.rollup) {
+			if (f.required)
+				errors.push({ path: `${at}.required`, code: 'invalid', message: 'A rollup field cannot be required.' });
+			const targetTable = getTable(f.rollup.table);
+			if (tableNames && !tableNames.has(f.rollup.table)) {
+				errors.push({
+					path: `${at}.rollup.table`,
+					code: 'unknown_table',
+					message: `Rollup '${f.label}' uses unknown table '${f.rollup.table}'.`,
+				});
+			} else if (targetTable) {
+				if (targetTable.storage === 'live') {
+					errors.push({
+						path: `${at}.rollup.table`,
+						code: 'live_source',
+						message: `'${targetTable.label}' is read live from its system, so rollups can't summarise it yet. Switch it to copied (synced) first.`,
+					});
+				}
+				const via = targetTable.fields.find((x) => x.name === f.rollup?.via);
+				if (!via) {
+					errors.push({
+						path: `${at}.rollup.via`,
+						code: 'unknown_field',
+						message: `'${targetTable.label}' has no field '${f.rollup.via}'.`,
+					});
+				} else if (via.type !== 'reference' || !via.reference?.targets.includes(table.name)) {
+					errors.push({
+						path: `${at}.rollup.via`,
+						code: 'invalid',
+						message: `'${targetTable.label}.${via.label}' must link to '${table.label}'.`,
+					});
+				}
+				if (f.rollup.fn === 'count') {
+					if (!isNumeric(f.type)) {
+						errors.push({
+							path: `${at}.type`,
+							code: 'type_mismatch',
+							message: `A count rollup must be a number field.`,
+						});
+					}
+					if (f.rollup.field) {
+						const tf = targetTable.fields.find((x) => x.name === f.rollup?.field);
+						if (!tf)
+							errors.push({
+								path: `${at}.rollup.field`,
+								code: 'unknown_field',
+								message: `'${targetTable.label}' has no field '${f.rollup.field}'.`,
+							});
+					}
+				} else {
+					if (!f.rollup.field) {
+						errors.push({
+							path: `${at}.rollup.field`,
+							code: 'missing',
+							message: `'${f.rollup.fn}' needs a field on '${targetTable.label}'.`,
+						});
+					} else {
+						const tf = targetTable.fields.find((x) => x.name === f.rollup?.field);
+						if (!tf) {
+							errors.push({
+								path: `${at}.rollup.field`,
+								code: 'unknown_field',
+								message: `'${targetTable.label}' has no field '${f.rollup.field}'.`,
+							});
+						} else if (tf.lookup || tf.rollup || volatileFields(targetTable).has(tf.name)) {
+							errors.push({
+								path: `${at}.rollup.field`,
+								code: 'invalid',
+								message: `Rollup '${f.label}' can't summarise '${tf.label}' because it is computed on read.`,
+							});
+						} else if (f.rollup.fn === 'sum' || f.rollup.fn === 'avg') {
+							if (!isNumeric(tf.type)) {
+								errors.push({
+									path: `${at}.rollup.field`,
+									code: 'invalid',
+									message: `'${f.rollup.fn}' needs a number field; '${tf.label}' is ${tf.type}.`,
+								});
+							}
+							if (!isNumeric(f.type)) {
+								errors.push({
+									path: `${at}.type`,
+									code: 'type_mismatch',
+									message: `'${f.rollup.fn}' rollup '${f.label}' must be a number, currency, or percent field.`,
+								});
+							}
+						} else {
+							const ordered = isNumeric(tf.type) || ['date', 'datetime', 'time'].includes(tf.type);
+							if (!ordered) {
+								errors.push({
+									path: `${at}.rollup.field`,
+									code: 'invalid',
+									message: `'${f.rollup.fn}' needs a number or date field; '${tf.label}' is ${tf.type}.`,
+								});
+							} else if (isNumeric(tf.type) ? !isNumeric(f.type) : tf.type !== f.type) {
+								errors.push({
+									path: `${at}.type`,
+									code: 'type_mismatch',
+									message: `'${f.rollup.fn}' rollup '${f.label}' (${f.type}) must match '${tf.label}' (${tf.type}).`,
+								});
+							}
+						}
+					}
+				}
+				if (f.rollup.filter) {
+					const parsed = Filter.safeParse(f.rollup.filter);
+					if (!parsed.success) {
+						errors.push({
+							path: `${at}.rollup.filter`,
+							code: 'invalid_shape',
+							message: parsed.error.issues[0]?.message ?? 'Invalid rollup filter.',
+						});
+					} else {
+						errors.push(...validateFilter(parsed.data, targetTable.fields, { path: `${at}.rollup.filter` }));
+						errors.push(...volatileInFilter(parsed.data, targetTable, `${at}.rollup.filter`));
+					}
+				}
+			}
 		}
 		if (f.role === 'key' && f.type !== 'text')
 			errors.push({ path: `${at}.role`, code: 'invalid', message: 'A key field must be text.' });
@@ -253,7 +452,7 @@ export function validateRecordType(rt: RecordTypeDef, ctx: DefinitionContext): P
 					});
 			}
 		}
-		if (rf.required && (f.computed || f.formula)) {
+		if (rf.required && (f.computed || f.formula || f.lookup || f.rollup)) {
 			errors.push({
 				path: `${at}.required`,
 				code: 'invalid',
@@ -352,11 +551,16 @@ function validateValueSource(
 
 function volatileFields(table: TableDef): Set<string> {
 	const schema = celSchemaFor(table.fields);
-	return new Set(table.fields.filter((f) => f.formula && check(f.formula, schema).volatile).map((f) => f.name));
+	return new Set(
+		table.fields
+			.filter((f) => Boolean(f.lookup || f.rollup || (f.formula && check(f.formula, schema).volatile)))
+			.map((f) => f.name),
+	);
 }
 
 function volatileInFilter(filter: unknown, table: TableDef, path: string): PathError[] {
 	const vol = volatileFields(table);
+	const byName = new Map(table.fields.map((f) => [f.name, f]));
 	const errors: PathError[] = [];
 	const visit = (f: unknown) => {
 		if (!f || typeof f !== 'object') return;
@@ -365,10 +569,14 @@ function volatileInFilter(filter: unknown, table: TableDef, path: string): PathE
 		if (Array.isArray(o.or)) o.or.forEach(visit);
 		if (o.not) visit(o.not);
 		if (typeof o.field === 'string' && vol.has(o.field)) {
+			const def = byName.get(o.field);
 			errors.push({
 				path,
 				code: 'volatile_formula',
-				message: `'${o.field}' changes every day, so it can't be filtered or sorted. Filter on the underlying date with 'lastDays' or 'nextDays' instead.`,
+				message:
+					def?.lookup || def?.rollup
+						? `'${def.label}' comes from a linked table, so it can't be filtered or sorted yet.`
+						: `'${o.field}' changes every day, so it can't be filtered or sorted. Filter on the underlying date with 'lastDays' or 'nextDays' instead.`,
 			});
 		}
 	};
@@ -502,7 +710,7 @@ export function validateView(view: ViewDef, ctx: DefinitionContext): PathError[]
 					if (c.field) {
 						need(`${at}.layout.rows.${ri}.cells.${ci}.field`, c.field);
 						const f = byName.get(c.field);
-						if (view.kind === 'form' && f && (f.formula || f.computed)) {
+						if (view.kind === 'form' && f && (f.formula || f.lookup || f.rollup || f.computed)) {
 							// Allowed: shown read-only. Not an error.
 						}
 					}

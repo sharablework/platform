@@ -29,3 +29,4 @@ export * from './schema-for.ts';
 export * from './semver.ts';
 export * from './theme.ts';
 export * from './validate.ts';
+export * from './workflows.ts';

@@ -12,6 +12,8 @@ import type {
 	FieldDef,
 	FieldRole,
 	FieldType,
+	LookupSpec,
+	RollupSpec,
 	SelectOption,
 } from './fields.ts';
 import type { Filter } from './filter.ts';
@@ -61,7 +63,9 @@ export interface ResolvedField {
 	tableDefault?: FieldDef['defaultValue'];
 	computed: boolean;
 	formula?: string;
-	/** Formula calls today()/now(): evaluated at read time, never filtered or sorted (§5.5). */
+	lookup?: LookupSpec;
+	rollup?: RollupSpec;
+	/** Computed at read time (volatile formula using today()/now(), lookup, or rollup): never filtered or sorted (§5.5). */
 	volatile: boolean;
 	role?: FieldRole;
 	capabilities: FieldCapabilities;
@@ -119,8 +123,8 @@ export function resolveRecordType(
 			const pick = new Map(f.options.map((o) => [o.value, o]));
 			options = rf.options.map((v) => pick.get(v)).filter((o): o is SelectOption => o !== undefined);
 		}
-		const computed = Boolean(f.computed || f.formula);
-		const volatile = f.formula ? check(f.formula, celSchema).volatile : false;
+		const computed = Boolean(f.computed || f.formula || f.lookup || f.rollup);
+		const volatile = Boolean((f.formula && check(f.formula, celSchema).volatile) || f.lookup || f.rollup);
 		const gone = f.source?.unavailable;
 		const readOnly =
 			computed || Boolean(gone) || Boolean(rf.readOnly) || roReadOnly.has(f.name) || (!f.updateable && !f.createable);
@@ -148,6 +152,8 @@ export function resolveRecordType(
 			tableDefault: f.defaultValue,
 			computed,
 			formula: f.formula,
+			lookup: f.lookup,
+			rollup: f.rollup,
 			volatile,
 			role: f.role,
 			// A masked value can't be filtered, sorted, searched or summarised: that would reveal it (§12.5).

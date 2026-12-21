@@ -6,6 +6,7 @@
 import type { ComponentDef, FunctionDef } from './definitions.ts';
 import type { PathError } from './problem.ts';
 import type { DefinitionContext } from './validate.ts';
+import { validateWorkflowSteps } from './workflows.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Cron: five fields (minute hour day-of-month month day-of-week), with *, lists, ranges and steps.
@@ -228,11 +229,33 @@ export function validateFunction(fn: FunctionDef, ctx: DefinitionContext): PathE
 			});
 	}
 
-	if (!/export\s+default/.test(fn.source))
+	if (fn.steps && fn.source) {
 		errors.push({
-			path: 'source',
-			code: 'no_default_export',
-			message: 'The code must `export default defineFunction({...})`.',
+			path: 'steps',
+			code: 'invalid',
+			message: 'An automation must use either declarative steps or TypeScript code, not both.',
 		});
+	} else if (fn.steps) {
+		const primaryRecordType =
+			fn.trigger.kind === 'action'
+				? fn.trigger.recordType
+				: fn.trigger.kind === 'event' && fn.trigger.recordTypes?.length === 1
+					? fn.trigger.recordTypes[0]
+					: undefined;
+		errors.push(...validateWorkflowSteps(fn.steps, ctx, { when: fn.when, primaryRecordType }));
+	} else if (fn.source) {
+		if (!/export\s+default/.test(fn.source))
+			errors.push({
+				path: 'source',
+				code: 'no_default_export',
+				message: 'The code must `export default defineFunction({...})`.',
+			});
+	} else {
+		errors.push({
+			path: 'steps',
+			code: 'required',
+			message: 'An automation needs either declarative steps or TypeScript code.',
+		});
+	}
 	return errors;
 }

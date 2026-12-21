@@ -26,6 +26,7 @@ import {
 	type Principal,
 	ProblemError,
 	parseCron,
+	validateFunction,
 	validationProblem,
 	type WorkspaceRole,
 } from '@sharablework/metadata';
@@ -40,6 +41,7 @@ import type { VersionsService } from '../versions.ts';
 import { ownsFunction } from './actions.ts';
 import { type BuildOutput, bundle, generatedTypes, typeCheck } from './build.ts';
 import { type ComponentCheck, checkComponentCode, componentKey, primeComponentScript } from './components.ts';
+import { runDeclarativeWorkflow } from './workflow-runner.ts';
 
 export const FUNCTIONS_TICK_JOB = 'functions.tick';
 export const FUNCTIONS_RUN_JOB = 'functions.run';
@@ -515,7 +517,7 @@ export class FunctionsService {
 		const builds = requirePort(this.host, 'builds');
 		const units: BuildUnit[] = [];
 		for (const [name, fn] of snap.functions) {
-			if (!ownsFunction(snap, app, name)) continue;
+			if (!ownsFunction(snap, app, name) || !fn.source) continue;
 			const names = [...appRecordTypes(app), ...Object.keys(fn.capabilities.data ?? {})];
 			units.push({
 				key: this.bundleKey(fn),
@@ -556,6 +558,11 @@ export class FunctionsService {
 	}
 
 	async checkDefinition(p: Principal, snap: Snapshot, app: AppDef, fn: FunctionDef): Promise<FunctionCheck> {
+		// Declarative workflows & actions need no TypeScript build or sandbox: validate steps directly.
+		if (fn.steps && !fn.source) {
+			const errors = validateFunction(fn, snap);
+			return { ok: errors.length === 0, errors, tests: [] };
+		}
 		const names = [...appRecordTypes(app), ...Object.keys(fn.capabilities.data ?? {})];
 		const types = generatedTypes(snap, names);
 		const pre = this.prebuilt.get(this.bundleKey(fn));
@@ -849,8 +856,9 @@ export class FunctionsService {
 			rows?: Record<string, unknown>[];
 		},
 	): Promise<FunctionRun> {
+		const isDeclarative = Boolean(fn.steps?.length && !fn.source);
 		const functions = this.host.functions;
-		if (!functions)
+		if (!isDeclarative && !functions)
 			throw new ProblemError(
 				'unavailable',
 				'Automations can’t run on this server yet. They still build and check; ask an administrator to turn them on.',
@@ -877,6 +885,26 @@ export class FunctionsService {
 				})
 				.execute(),
 		);
+		if (isDeclarative) {
+			let result: { ok?: boolean; output?: unknown; error?: string; logs?: unknown[]; validation?: { field?: string } };
+			try {
+				result = await runDeclarativeWorkflow(this.db, this.records, {
+					p,
+					app,
+					fn,
+					trigger: opts.trigger,
+					draft: opts.draft,
+					now: started,
+					actAs: opts.actAs,
+					action: opts.action,
+					hook: opts.hook,
+					event: opts.event,
+				});
+			} catch (e) {
+				result = { ok: false, error: e instanceof Error ? e.message : String(e), logs: [] };
+			}
+			return this.finishRun(p, app, fn, { id, started, ...opts }, result);
+		}
 		// Over 15 minutes (§9.7): its own task, when this server has long runs; nobody waits for it.
 		const long =
 			fn.longRunning && this.host.longRuns && ['schedule', 'manual', 'event'].includes(opts.trigger)
