@@ -45,6 +45,7 @@ import {
 	IconLayoutSidebarLeftCollapse,
 	IconLayoutSidebarLeftExpand,
 	IconMessageCircle,
+	IconPalette,
 	IconPaperclip,
 	IconPlugConnected,
 	IconPlus,
@@ -181,6 +182,10 @@ export function BuildPage() {
 	useEffect(() => {
 		if (routeApp) setApp(routeApp);
 	}, [routeApp]);
+
+	useEffect(() => {
+		if (!app) setPreview(null);
+	}, [app]);
 
 	/** Attach files for context: spreadsheets are imported (the assistant gets the import id), text files go as text. */
 	const attach = async (files: File[]) => {
@@ -901,27 +906,52 @@ export function BuildPage() {
 										busy={busy}
 										onStop={() => abort.current?.abort()}
 										left={
-											<FileButton
-												onChange={(files) => void attach(files)}
-												accept=".csv,.tsv,.xlsx,.txt,.md,.json"
-												multiple
-											>
-												{(props) => (
-													<Tooltip label="Attach a spreadsheet or a text file">
-														<ActionIcon
-															{...props}
-															size={34}
+											<>
+												<FileButton
+													onChange={(files) => void attach(files)}
+													accept=".csv,.tsv,.xlsx,.txt,.md,.json"
+													multiple
+												>
+													{(props) => (
+														<Tooltip label="Attach a spreadsheet or a text file">
+															<ActionIcon
+																{...props}
+																size={34}
+																radius="xl"
+																variant="subtle"
+																color="gray"
+																disabled={!available || busy || uploading}
+																aria-label="Attach files"
+																style={{ flex: 'none' }}
+															>
+																<IconPaperclip size={18} />
+															</ActionIcon>
+														</Tooltip>
+													)}
+												</FileButton>
+												{app && preview?.canDesign && (
+													<Tooltip label="Customize app theme">
+														<Button
+															type="button"
+															size="xs"
 															radius="xl"
-															variant="subtle"
-															color="gray"
-															disabled={!available || busy || uploading}
-															aria-label="Attach files"
+															variant={preview.themeOpen ? 'light' : 'subtle'}
+															color={preview.themeOpen ? undefined : 'gray'}
+															leftSection={<IconPalette size={15} />}
+															aria-pressed={Boolean(preview.themeOpen)}
+															onClick={() =>
+																frame.current?.contentWindow?.postMessage(
+																	{ type: PREVIEW_COMMAND, command: { kind: 'panel', open: !preview.themeOpen } },
+																	window.location.origin,
+																)
+															}
+															styles={{ root: { flex: 'none', height: 34, paddingInline: 10 } }}
 														>
-															<IconPaperclip size={18} />
-														</ActionIcon>
+															Theme
+														</Button>
 													</Tooltip>
 												)}
-											</FileButton>
+											</>
 										}
 									/>
 								</Box>

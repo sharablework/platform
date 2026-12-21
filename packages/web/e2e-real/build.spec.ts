@@ -59,6 +59,7 @@ test('the preview pane moves while the assistant works on a new app, and stops w
 	await page.goto(`/w/${ws}/build`);
 	const box = page.getByRole('textbox', { name: 'Message to Sharable' });
 	await expect(box).toHaveAttribute('placeholder', 'Describe the app you want to build…');
+	await expect(page.getByRole('button', { name: 'Theme' })).toHaveCount(0);
 	// Hold the turn open, as a long one would be.
 	await page.route('**/assistant/turn', () => {});
 	await box.fill('An inventory tracker');

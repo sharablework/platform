@@ -1,13 +1,14 @@
 /**
  * The builder's bar over an app's preview (§7.8): Sharable's, not the app's. It shows an inline-editable app name,
- * then the building tools in one place: App settings, Edit, Inspect, Share, Publish, App options and Workspace. It sits
- * on Sharable's canvas above the card the app is shown in, on the build page beside the chat and on the preview page
- * on its own, so what is the app (the card) and what is building it (around the card) never mix.
+ * then the building tools in one place: View / Edit / Inspect, Collaborate, Publish, Advanced, and Workspace nav. It
+ * sits on Sharable's canvas above the card the app is shown in, on the build page beside the chat and on the preview
+ * page on its own, so what is the app (the card) and what is building it (around the card) never mix.
  *
  * On the build page the preview is in a frame: it tells the page its state, and the page sends back what the builder
  * chose (`PreviewCommand`).
  */
 import {
+	Button,
 	Center,
 	Divider,
 	Group,
@@ -18,7 +19,7 @@ import {
 	UnstyledButton,
 	VisuallyHidden,
 } from '@mantine/core';
-import { IconEye, IconPencil, IconRadar } from '@tabler/icons-react';
+import { IconEye, IconPalette, IconPencil, IconRadar } from '@tabler/icons-react';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 import { useMe } from '../session.tsx';
@@ -35,6 +36,8 @@ export interface PreviewState {
 	designing: boolean;
 	inspecting: boolean;
 	panelOpen: boolean;
+	/** True when the side panel is open to Theme / Look & feel. */
+	themeOpen?: boolean;
 	/** `role:<name>` or `member:<id>`, and who that is in words. */
 	previewAs?: string;
 	previewAsLabel?: string;
@@ -64,12 +67,15 @@ export function BuilderBar({
 	state,
 	onCommand,
 	onAskAi,
+	showTheme = false,
 }: {
 	ws: string;
 	app: string;
 	state: PreviewState;
 	onCommand: (c: PreviewCommand) => void;
 	onAskAi?: (prompt: string) => void;
+	/** Standalone preview has no chat editor, so it keeps a Theme button in the bar. */
+	showTheme?: boolean;
 }) {
 	const me = useMe();
 	const location = useLocation();
@@ -191,6 +197,21 @@ export function BuilderBar({
 				]}
 			/>
 			<Group gap={6} wrap="nowrap" style={{ flex: 'none' }}>
+				{showTheme && state.canDesign && (
+					<Tooltip label="Customize app theme" openDelay={200}>
+						<Button
+							size="sm"
+							variant={state.themeOpen ? 'light' : 'subtle'}
+							color={state.themeOpen ? undefined : 'gray'}
+							leftSection={<IconPalette size={15} />}
+							aria-pressed={Boolean(state.themeOpen)}
+							onClick={() => onCommand({ kind: 'panel', open: !state.themeOpen })}
+							style={{ border: '1px solid var(--mantine-color-default-border)' }}
+						>
+							Theme
+						</Button>
+					</Tooltip>
+				)}
 				{state.canDesign && (
 					<SegmentedControl
 						size="sm"
@@ -255,7 +276,6 @@ export function BuilderBar({
 						ws={ws}
 						app={app}
 						onAskAi={onAskAi}
-						onOpenAppSettings={state.canDesign ? () => onCommand({ kind: 'panel', open: true }) : undefined}
 						onNavigatePage={(page) => onCommand({ kind: 'navigate', ref: `page:${page}` })}
 						onPreviewAs={(as) => onCommand({ kind: 'previewAs', as })}
 					/>
