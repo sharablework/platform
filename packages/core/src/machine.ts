@@ -8,6 +8,7 @@ import type { Machine, MachineBlock, MachineLayer, MachinePart } from '@sharable
 import {
 	type AppDef,
 	type Channel,
+	describeWorkflowSteps,
 	type PolicySet,
 	type ResolvedField,
 	type ShapeRule,
@@ -251,15 +252,19 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 								: t.kind === 'pipelineStep'
 									? 'In a data flow'
 									: 'When run';
+		const stepSummary = fn.steps?.length
+			? describeWorkflowSteps(fn.steps, (n) => snap.recordType(n)?.pluralLabel ?? n)
+			: undefined;
 		add({
 			ref: `function:${fn.name}`,
 			layer: 'logic',
 			kind,
 			label: t.kind === 'action' ? t.label : fn.label,
-			sub: when,
+			sub: stepSummary ? `${when} · ${stepSummary.length} step${stepSummary.length === 1 ? '' : 's'}` : when,
 			shared: isShared('function', fn.name),
 			summary: [
 				{ label: 'Runs', value: when },
+				...(stepSummary ? stepSummary.map((s, idx) => ({ label: `Step ${idx + 1}`, value: s })) : []),
 				...(fn.capabilities.data
 					? [
 							{

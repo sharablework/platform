@@ -10,6 +10,7 @@ import { ApiName, FieldDef, FieldType, Value } from './fields.ts';
 import { Filter } from './filter.ts';
 import { ConnectorDef } from './rest-connector.ts';
 import { AppTheme } from './theme.ts';
+import { WorkflowStep } from './workflows.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Tables (§5.3)
@@ -601,6 +602,8 @@ export const FunctionTrigger = z.discriminatedUnion('kind', [
 		kind: z.literal('event'),
 		events: z.array(z.enum(APP_EVENT_TYPES)).min(1),
 		recordTypes: z.array(z.string()).optional(),
+		/** For `record.updated`: run only when at least one of these fields changed. */
+		changedFields: z.array(z.string().min(1)).optional(),
 	}),
 	z.object({
 		kind: z.literal('action'),
@@ -640,8 +643,12 @@ export const FunctionDef = z.object({
 	runAs: z.enum(['app', 'invoker']).optional(),
 	/** Actions: what to ask the person for. */
 	inputs: z.array(ActionInput).optional(),
-	/** TypeScript module whose default export is `defineFunction(...)`. */
-	source: z.string().min(1),
+	/** TypeScript module whose default export is `defineFunction(...)`. Omit when using declarative `steps`. */
+	source: z.string().min(1).optional(),
+	/** Declarative steps executed directly through the data plane (no TypeScript or Lambda required). */
+	steps: z.array(WorkflowStep).min(1).optional(),
+	/** Optional trigger condition (Filter AST over the triggering record): skip execution when it does not match. */
+	when: Filter.optional(),
 	/** Tests, run on the test host at build: failures are warnings. */
 	test: z.string().optional(),
 	memoryMb: z.number().int().min(128).max(2048).optional(),

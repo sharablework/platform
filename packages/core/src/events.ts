@@ -357,8 +357,17 @@ export class EventsService {
 		skip: (fn: FunctionDef) => boolean,
 	): Promise<void> {
 		const recordType = typeof event.data.recordType === 'string' ? event.data.recordType : undefined;
+		const changed = Array.isArray(event.data.changed) ? (event.data.changed as string[]) : undefined;
 		for (const fn of this.listeners(snap, app, event.type, recordType)) {
 			if (skip(fn)) continue;
+			if (
+				event.type === 'record.updated' &&
+				fn.trigger.kind === 'event' &&
+				fn.trigger.changedFields?.length &&
+				!changed?.some((c) => fn.trigger.kind === 'event' && fn.trigger.changedFields?.includes(c))
+			) {
+				continue;
+			}
 			await this.host.jobs.dispatch(
 				EVENTS_FUNCTION_JOB,
 				{ workspaceId, appId: app.id, function: fn.name, event },
