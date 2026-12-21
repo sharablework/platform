@@ -182,6 +182,11 @@ export const Block = z.discriminatedUnion('kind', [
 		chart: z.enum(['bar', 'line', 'area', 'pie', 'donut', 'scatter']),
 		x: z.string(),
 		series: z.array(z.string()),
+		/**
+		 * Page cross-filtering (Phase 11d): clicking a bar/slice toggles `?f.<selectParam>=<value>`,
+		 * filtering sibling lists, metrics, charts, and tables on the same page.
+		 */
+		selectParam: ApiName.optional(),
 		...BlockTitle,
 	}),
 	z.object({ kind: z.literal('table'), query: z.string(), ...BlockTitle }),
@@ -567,6 +572,7 @@ export const PageDef = z.object({
 				label: z.string(),
 				type: FieldType,
 				field: z.string().optional(),
+				options: z.array(z.string()).optional(),
 				default: Value.optional(),
 			}),
 		)

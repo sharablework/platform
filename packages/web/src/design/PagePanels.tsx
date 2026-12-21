@@ -5,7 +5,10 @@
  */
 import {
 	ActionIcon,
+	Badge,
 	Button,
+	Collapse,
+	type ComboboxData,
 	FileButton,
 	Group,
 	Loader,
@@ -14,11 +17,13 @@ import {
 	SegmentedControl,
 	Select,
 	Stack,
+	TagsInput,
 	Text,
 	Textarea,
 	TextInput,
 	Title,
 	Tooltip,
+	UnstyledButton,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import {
@@ -26,15 +31,19 @@ import {
 	type Block,
 	blockLabel,
 	cellPosition,
+	type FieldType,
 	type Filter,
 	flatCells,
 	flatIndexOf,
 	isNumeric,
 	type LayoutCell,
+	MEMBER_TARGET,
 	type NavItem,
 	type PageDef,
 	packRows,
 	type QueryDef,
+	type QueryJoin,
+	type ResolvedField,
 	type ResolvedRecordType,
 } from '@sharablework/metadata';
 import { api } from '@sharablework/renderer';
@@ -42,6 +51,9 @@ import {
 	IconArrowDown,
 	IconArrowUp,
 	IconChartBar,
+	IconChevronDown,
+	IconChevronRight,
+	IconFilter,
 	IconForms,
 	IconLayoutDashboard,
 	IconList,
@@ -56,10 +68,12 @@ import {
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useRuntimeEnv } from '../fields/RuntimeContext.tsx';
+import { FIELD_TYPE_LABELS } from '../words.ts';
 import { ConditionBuilder } from './ConditionBuilder.tsx';
 import { useDefinition, useRefreshDraft } from './useDefinition.ts';
 
 type Cell = LayoutCell;
+type PageParam = NonNullable<PageDef['parameters']>[number];
 
 const WIDTHS = [
 	{ value: '3', label: 'Quarter' },
@@ -272,7 +286,7 @@ function PageSettings({ def, save, cells }: { def: PageDef; save: (patch: Partia
 					if (label && label !== def.label) save({ label });
 				}}
 			/>
-			<PageFiltersEditor def={def} save={save} />
+			<PageFiltersEditor def={def} save={save} cells={cells} />
 			<Select
 				label="Who can open this page"
 				allowDeselect={false}
@@ -506,6 +520,103 @@ function groupable(rt: ResolvedRecordType) {
 	);
 }
 
+interface LinkedTable {
+	via: ResolvedField;
+	alias: string;
+	target: ResolvedRecordType;
+}
+
+/** Single-cardinality non-@member reference fields on `rt` that can be joined in a summary query. */
+function joinableLinks(
+	rt: ResolvedRecordType,
+	recordTypes: Record<string, ResolvedRecordType>,
+	existingJoins?: QueryJoin[] | null,
+): LinkedTable[] {
+	if (rt.table.storage === 'live') return [];
+	const all = Object.values(recordTypes);
+	const out: LinkedTable[] = [];
+	for (const f of rt.fields) {
+		if (f.type !== 'reference' || f.reference?.cardinality !== 'one' || f.reference.targets.length !== 1) continue;
+		const targetTableName = f.reference.targets[0];
+		if (targetTableName === MEMBER_TARGET) continue;
+		const target =
+			all.find((r) => r.name === targetTableName && r.table.name === targetTableName) ??
+			all.find((r) => r.table.name === targetTableName);
+		if (!target || target.table.storage === 'live') continue;
+		const existing = (existingJoins ?? []).find((j) => j.via === f.name);
+		out.push({ via: f, alias: existing?.as ?? f.name, target });
+	}
+	return out;
+}
+
+/** Resolve either a base field (`stage`) or a joined field (`company.tier`). */
+function resolveQueryField(
+	rt: ResolvedRecordType,
+	fieldRef: string | undefined,
+	links: LinkedTable[],
+): ResolvedField | undefined {
+	if (!fieldRef) return undefined;
+	const dot = fieldRef.indexOf('.');
+	if (dot > 0) {
+		const alias = fieldRef.slice(0, dot);
+		const fname = fieldRef.slice(dot + 1);
+		const link = links.find((l) => l.alias === alias || l.via.name === alias);
+		return link?.target.fields.find((f) => f.name === fname);
+	}
+	return rt.fields.find((f) => f.name === fieldRef);
+}
+
+/** Collect the `joins` array needed for the referenced fields (`groupBy` / `measures`), pruning unused joins. */
+function joinsForRefs(
+	refs: (string | undefined)[],
+	links: LinkedTable[],
+	existingJoins?: QueryJoin[] | null,
+): QueryJoin[] | undefined {
+	const usedAliases = new Set<string>();
+	for (const ref of refs) {
+		if (!ref) continue;
+		const dot = ref.indexOf('.');
+		if (dot > 0) usedAliases.add(ref.slice(0, dot));
+	}
+	if (!usedAliases.size) return undefined;
+	const out: QueryJoin[] = [];
+	for (const alias of usedAliases) {
+		const existing = (existingJoins ?? []).find((j) => (j.as ?? j.via) === alias);
+		if (existing) {
+			out.push(existing.as ? { via: existing.via, as: existing.as } : { via: existing.via });
+			continue;
+		}
+		const link = links.find((l) => l.alias === alias || l.via.name === alias);
+		if (link) out.push({ via: link.via.name });
+	}
+	return out.length ? out : undefined;
+}
+
+function uniqueParamName(base: string, existing: PageParam[]): string {
+	const taken = new Set(existing.map((p) => p.name));
+	const root = slug(base);
+	if (!taken.has(root)) return root;
+	for (let i = 2; ; i++) {
+		const candidate = `${root.slice(0, 56)}_${i}`;
+		if (!taken.has(candidate)) return candidate;
+	}
+}
+
+function paramFromField(f: ResolvedField, existing: PageParam[]): PageParam {
+	const name = uniqueParamName(f.name, existing);
+	const options =
+		(f.type === 'select' || f.type === 'multiSelect') && f.options?.length
+			? f.options.map((o) => String(o.value))
+			: undefined;
+	return {
+		name,
+		label: f.label,
+		type: f.type,
+		field: f.name,
+		...(options ? { options } : {}),
+	};
+}
+
 /** The query behind a number, chart or table: one measure named `value`, optionally grouped. */
 function queryFor(
 	recordType: string,
@@ -514,9 +625,11 @@ function queryFor(
 	group: string | undefined,
 	bucket: string | undefined,
 	filter?: Filter,
+	joins?: QueryJoin[],
 ): Omit<QueryDef, 'id' | 'name'> {
 	return {
 		recordType,
+		...(joins?.length ? { joins } : {}),
 		...(filter ? { filter } : {}),
 		...(group ? { groupBy: [{ field: group, ...(bucket ? { bucket: bucket as 'month' } : {}) }] } : {}),
 		measures: [{ name: 'value', fn: fn as 'count', ...(fn !== 'count' && field ? { field } : {}) }],
@@ -549,8 +662,14 @@ export function BlockPanel({
 	if (!def || !block) return <Text c="dimmed">This block can't be edited here.</Text>;
 	const cells = flatCells(def.layout);
 	const at = flatIndexOf(def.layout, row, cell);
+	const params = def.parameters ?? [];
 	const setBlock = (next: Block) =>
 		save({ layout: packRows(cells.map((x, j) => (j === at ? { ...x, block: next } : x))) });
+	const createParamForBlock = (param: PageParam, nextBlock: Block) =>
+		save({
+			parameters: [...params, param],
+			layout: packRows(cells.map((x, j) => (j === at ? { ...x, block: nextBlock } : x))),
+		});
 
 	const remove = () => {
 		save({ layout: packRows(cells.filter((_, j) => j !== at)) });
@@ -596,7 +715,7 @@ export function BlockPanel({
 			)}
 			{block.kind === 'view' && (
 				<>
-					<ListBlockSettings block={block} onChange={setBlock} />
+					<ListBlockSettings block={block} params={params} onChange={setBlock} onCreateParam={createParamForBlock} />
 					<Button
 						size="compact-sm"
 						variant="subtle"
@@ -611,7 +730,14 @@ export function BlockPanel({
 				(query.loading ? (
 					<Loader size="sm" />
 				) : query.def ? (
-					<QuerySettings block={block} query={query.def} saveQuery={query.save} setBlock={setBlock} />
+					<QuerySettings
+						block={block}
+						query={query.def}
+						params={params}
+						saveQuery={query.save}
+						setBlock={setBlock}
+						onCreateParam={createParamForBlock}
+					/>
 				) : (
 					<Text size="sm" c="dimmed">
 						This block's numbers come from a custom query. Ask the assistant to change them.
@@ -626,16 +752,87 @@ export function BlockPanel({
 	);
 }
 
+/** Cross-filter picker for chart and list blocks: wire clicks to a page parameter (Phase 11d). */
+function CrossFilterControl({
+	kind,
+	value,
+	params,
+	suggestedParam,
+	onSelect,
+	onCreateAndSelect,
+}: {
+	kind: 'chart' | 'view';
+	value: string | undefined;
+	params: PageParam[];
+	suggestedParam: PageParam | undefined;
+	onSelect: (paramName: string | undefined) => void;
+	onCreateAndSelect: (param: PageParam) => void;
+}) {
+	const data: { value: string; label: string }[] = [
+		{ value: '__off__', label: 'Off' },
+		...params.map((p) => ({ value: p.name, label: p.label })),
+	];
+	if (value && !params.some((p) => p.name === value)) {
+		data.push({ value, label: value });
+	}
+	if (suggestedParam) {
+		data.push({
+			value: '__create__',
+			label: `+ Create parameter from this field (${suggestedParam.label})`,
+		});
+	}
+	return (
+		<Select
+			label={kind === 'chart' ? 'Clicking a bar/slice filters…' : 'Clicking a row filters…'}
+			description="Let people click here to filter the rest of the page."
+			allowDeselect={false}
+			data={data}
+			value={value ?? '__off__'}
+			onChange={(v) => {
+				if (!v || v === '__off__') onSelect(undefined);
+				else if (v === '__create__' && suggestedParam) onCreateAndSelect(suggestedParam);
+				else onSelect(v);
+			}}
+		/>
+	);
+}
+
 function ListBlockSettings({
 	block,
+	params,
 	onChange,
+	onCreateParam,
 }: {
 	block: Extract<Block, { kind: 'view' }>;
+	params: PageParam[];
 	onChange: (b: Block) => void;
+	onCreateParam: (param: PageParam, nextBlock: Block) => void;
 }) {
 	const env = useRuntimeEnv();
 	const lists = Object.entries(env.runtime.views).filter(([, v]) => v.view.kind === 'list');
 	const rt = env.runtime.views[block.view]?.recordType;
+	// Suggest a reference parameter matching a link field pointing at this list's table (e.g. `company` on Deals).
+	const suggestedParam = (() => {
+		if (!rt) return undefined;
+		for (const other of Object.values(env.runtime.recordTypes)) {
+			if (other.table.name === rt.table.name) continue;
+			const ref = other.fields.find((f) => f.type === 'reference' && f.reference?.targets.includes(rt.table.name));
+			if (ref) {
+				return {
+					name: uniqueParamName(ref.name, params),
+					label: ref.label,
+					type: 'reference' as const,
+					field: ref.name,
+				};
+			}
+		}
+		return {
+			name: uniqueParamName(rt.name, params),
+			label: rt.label,
+			type: 'reference' as const,
+			field: rt.name,
+		};
+	})();
 	return (
 		<Stack gap="sm">
 			<Select
@@ -649,6 +846,19 @@ function ListBlockSettings({
 					delete next.filter;
 					onChange(next);
 				}}
+			/>
+			<CrossFilterControl
+				kind="view"
+				value={block.selectParam}
+				params={params}
+				suggestedParam={suggestedParam}
+				onSelect={(selectParam) => {
+					const next = { ...block };
+					if (selectParam) next.selectParam = selectParam;
+					else delete next.selectParam;
+					onChange(next);
+				}}
+				onCreateAndSelect={(param) => onCreateParam(param, { ...block, selectParam: param.name })}
 			/>
 			{rt && (
 				<div>
@@ -676,13 +886,17 @@ function ListBlockSettings({
 function QuerySettings({
 	block,
 	query,
+	params,
 	saveQuery,
 	setBlock,
+	onCreateParam,
 }: {
 	block: Extract<Block, { kind: 'metric' | 'chart' | 'table' }>;
 	query: QueryDef;
+	params: PageParam[];
 	saveQuery: (patch: Partial<QueryDef>) => void;
 	setBlock: (b: Block) => void;
+	onCreateParam: (param: PageParam, nextBlock: Block) => void;
 }) {
 	const env = useRuntimeEnv();
 	const recordTypes = Object.values(env.runtime.recordTypes);
@@ -696,8 +910,47 @@ function QuerySettings({
 				This block's numbers come from a custom query. Ask the assistant to change them.
 			</Text>
 		);
+	const links = joinableLinks(rt, env.runtime.recordTypes, query.joins);
 	const numbers = rt.fields.filter((f) => isNumeric(f.type) && !f.volatile);
 	const groups = groupable(rt);
+	const joinedNumberSections = links
+		.map((l) => ({
+			group: `${l.via.label} (linked)`,
+			items: l.target.fields
+				.filter((f) => isNumeric(f.type) && !f.volatile)
+				.map((f) => ({ value: `${l.alias}.${f.name}`, label: `${l.via.label} → ${f.label}` })),
+		}))
+		.filter((s) => s.items.length > 0);
+	const joinedGroupSections = links
+		.map((l) => ({
+			group: `${l.via.label} (linked)`,
+			items: groupable(l.target).map((f) => ({
+				value: `${l.alias}.${f.name}`,
+				label: `${l.via.label} → ${f.label}`,
+			})),
+		}))
+		.filter((s) => s.items.length > 0);
+	const hasNumbers = numbers.length > 0 || joinedNumberSections.length > 0;
+	const numberOptions: ComboboxData = joinedNumberSections.length
+		? [
+				...(numbers.length
+					? [{ group: rt.label, items: numbers.map((f) => ({ value: f.name, label: f.label })) }]
+					: []),
+				...joinedNumberSections,
+			]
+		: numbers.map((f) => ({ value: f.name, label: f.label }));
+	const groupOptions: ComboboxData = joinedGroupSections.length
+		? [
+				...(groups.length ? [{ group: rt.label, items: groups.map((f) => ({ value: f.name, label: f.label })) }] : []),
+				...joinedGroupSections,
+			]
+		: groups.map((f) => ({ value: f.name, label: f.label }));
+	const activeGroupField = resolveQueryField(rt, group?.field, links);
+	const suggestedChartParam =
+		block.kind === 'chart' && activeGroupField && FILTERABLE.includes(activeGroupField.type)
+			? paramFromField(activeGroupField, params)
+			: undefined;
+
 	const write = (next: {
 		recordType?: string;
 		fn?: string;
@@ -710,18 +963,36 @@ function QuerySettings({
 		const changedType = recordType !== query.recordType;
 		const fn = next.fn ?? measure.fn;
 		const field = changedType ? undefined : (next.field ?? measure.field);
-		const g = next.group === null ? undefined : changedType ? undefined : (next.group ?? group?.field);
 		const target = env.runtime.recordTypes[recordType];
-		const gf = target?.fields.find((f) => f.name === g);
+		const targetLinks = target
+			? joinableLinks(target, env.runtime.recordTypes, changedType ? undefined : query.joins)
+			: [];
+		const g =
+			next.group === null
+				? undefined
+				: changedType
+					? block.kind === 'metric'
+						? undefined
+						: target
+							? groupable(target)[0]?.name
+							: undefined
+					: (next.group ?? group?.field);
+		const gf = target ? resolveQueryField(target, g, targetLinks) : undefined;
 		const bucket = gf && isDate(gf.type) ? (next.bucket ?? group?.bucket ?? 'month') : undefined;
 		const filter = changedType || next.filter === null ? undefined : (next.filter ?? query.filter);
-		const numberField =
-			fn === 'count' ? undefined : (field ?? target?.fields.find((f) => isNumeric(f.type) && !f.volatile)?.name);
+		const fallbackNumber =
+			target?.fields.find((f) => isNumeric(f.type) && !f.volatile)?.name ??
+			targetLinks.flatMap((l) =>
+				l.target.fields.filter((f) => isNumeric(f.type) && !f.volatile).map((f) => `${l.alias}.${f.name}`),
+			)[0];
+		const numberField = fn === 'count' ? undefined : (field ?? fallbackNumber);
 		const effectiveFn = fn !== 'count' && !numberField ? 'count' : fn;
-		const q = queryFor(recordType, effectiveFn, numberField, g, bucket, filter);
-		// Clear what the new query doesn't have.
+		const joins = joinsForRefs([g, numberField], targetLinks, changedType ? undefined : query.joins);
+		const q = queryFor(recordType, effectiveFn, numberField, g, bucket, filter, joins);
+		// Clear what the new query doesn't have (including unused joins).
 		saveQuery({
 			...q,
+			joins: q.joins ?? null,
 			filter: q.filter ?? null,
 			groupBy: q.groupBy ?? null,
 			sort: q.sort ?? null,
@@ -741,7 +1012,7 @@ function QuerySettings({
 				<Select
 					label="Show"
 					allowDeselect={false}
-					data={FNS.filter((f) => f.value === 'count' || numbers.length)}
+					data={FNS.filter((f) => f.value === 'count' || hasNumbers)}
 					value={measure.fn}
 					onChange={(v) => v && write({ fn: v })}
 				/>
@@ -749,7 +1020,8 @@ function QuerySettings({
 					<Select
 						label="Of"
 						allowDeselect={false}
-						data={numbers.map((f) => ({ value: f.name, label: f.label }))}
+						searchable={joinedNumberSections.length > 0}
+						data={numberOptions}
 						value={measure.field ?? null}
 						onChange={(v) => v && write({ field: v })}
 					/>
@@ -760,11 +1032,12 @@ function QuerySettings({
 					<Select
 						label="For each"
 						allowDeselect={false}
-						data={groups.map((f) => ({ value: f.name, label: f.label }))}
+						searchable={joinedGroupSections.length > 0}
+						data={groupOptions}
 						value={group?.field ?? null}
 						onChange={(v) => v && write({ group: v })}
 					/>
-					{group && isDate(rt.fields.find((f) => f.name === group.field)?.type ?? '') && (
+					{group && isDate(activeGroupField?.type ?? '') && (
 						<Select
 							label="By"
 							allowDeselect={false}
@@ -782,17 +1055,32 @@ function QuerySettings({
 				</Group>
 			)}
 			{block.kind === 'chart' && (
-				<div>
-					<Text size="sm" fw={500} mb={4}>
-						Chart
-					</Text>
-					<SegmentedControl
-						size="xs"
-						data={CHARTS}
-						value={block.chart}
-						onChange={(chart) => setBlock({ ...block, chart: chart as 'bar' })}
+				<>
+					<div>
+						<Text size="sm" fw={500} mb={4}>
+							Chart
+						</Text>
+						<SegmentedControl
+							size="xs"
+							data={CHARTS}
+							value={block.chart}
+							onChange={(chart) => setBlock({ ...block, chart: chart as 'bar' })}
+						/>
+					</div>
+					<CrossFilterControl
+						kind="chart"
+						value={block.selectParam}
+						params={params}
+						suggestedParam={suggestedChartParam}
+						onSelect={(selectParam) => {
+							const next = { ...block };
+							if (selectParam) next.selectParam = selectParam;
+							else delete next.selectParam;
+							setBlock(next);
+						}}
+						onCreateAndSelect={(param) => onCreateParam(param, { ...block, selectParam: param.name })}
 					/>
-				</div>
+				</>
 			)}
 			<div>
 				<Text size="sm" fw={500} mb={4}>
@@ -815,65 +1103,232 @@ function QuerySettings({
 }
 
 /** Column types a dashboard can filter by, and how (§7.3 page parameters). */
-const FILTERABLE = ['select', 'multiSelect', 'reference', 'boolean', 'date', 'datetime', 'text'];
+const FILTERABLE: FieldType[] = ['select', 'multiSelect', 'reference', 'boolean', 'date', 'datetime', 'text'];
 
-/** The page's filter bar: each filter is a column; numbers, charts and lists on the page narrow by it. */
-function PageFiltersEditor({ def, save }: { def: PageDef; save: (patch: Partial<PageDef>) => void }) {
+const PARAM_TYPE_OPTIONS = FILTERABLE.map((t) => ({ value: t, label: FIELD_TYPE_LABELS[t] ?? t }));
+
+/** The page's filter bar & cross-filter parameters: collapsible editor with 1-click field picker. */
+function PageFiltersEditor({
+	def,
+	save,
+	cells,
+}: {
+	def: PageDef;
+	save: (patch: Partial<PageDef>) => void;
+	cells: Cell[];
+}) {
 	const env = useRuntimeEnv();
 	const params = def.parameters ?? [];
-	// Columns of the app's data types, once each by name.
-	const seen = new Set(params.map((p) => p.field ?? p.name));
-	const choices: { value: string; label: string; field: { name: string; label: string; type: string } }[] = [];
-	for (const rt of Object.values(env.runtime.recordTypes))
-		for (const f of rt.fields) {
-			if (seen.has(f.name) || !FILTERABLE.includes(f.type) || f.volatile || !f.capabilities.filter.length) continue;
-			seen.add(f.name);
-			choices.push({ value: f.name, label: `${f.label} (${rt.pluralLabel})`, field: f });
+	const [open, setOpen] = useState(params.length > 0);
+
+	// Track which parameters are wired as cross-filters from chart or list blocks on this page.
+	const crossFiltered = new Set<string>();
+	const pageRtNames = new Set<string>();
+	for (const c of cells) {
+		const b = c.block;
+		if (!b) continue;
+		if ((b.kind === 'view' || b.kind === 'chart') && b.selectParam) crossFiltered.add(b.selectParam);
+		if (b.kind === 'view') {
+			const rt = env.runtime.views[b.view]?.recordType;
+			if (rt) pageRtNames.add(rt.name);
+		} else if (b.kind === 'form') {
+			const rt = env.runtime.views[b.formView]?.recordType;
+			if (rt) pageRtNames.add(rt.name);
 		}
+	}
+
+	// Order data types on this page first, then the rest of the app's data types.
+	const orderedRts = Object.values(env.runtime.recordTypes).sort((a, b) => {
+		const aOn = pageRtNames.has(a.name) ? 0 : 1;
+		const bOn = pageRtNames.has(b.name) ? 0 : 1;
+		return aOn - bOn;
+	});
+
+	// 1-click "Add filter from a field" choices, grouped by data type.
+	const existingFields = new Set(params.map((p) => p.field ?? p.name));
+	const fieldLookup = new Map<string, ResolvedField>();
+	const fieldPickerGroups: { group: string; items: { value: string; label: string }[] }[] = [];
+	const allColumnNames = new Map<string, string>();
+	for (const rt of orderedRts) {
+		const items: { value: string; label: string }[] = [];
+		for (const f of rt.fields) {
+			if (!FILTERABLE.includes(f.type) || f.volatile || !f.capabilities.filter.length) continue;
+			if (!allColumnNames.has(f.name)) allColumnNames.set(f.name, `${f.label} (${f.name})`);
+			if (existingFields.has(f.name)) continue;
+			const key = `${rt.name}:${f.name}`;
+			fieldLookup.set(key, f);
+			items.push({ value: key, label: f.label });
+		}
+		if (items.length) fieldPickerGroups.push({ group: rt.pluralLabel, items });
+	}
+
+	const updateParam = (index: number, next: PageParam) =>
+		save({ parameters: params.map((p, i) => (i === index ? next : p)) });
+
+	const removeParam = (paramName: string) => {
+		const nextParams = params.filter((x) => x.name !== paramName);
+		const hadCrossFilter = cells.some(
+			(c) => (c.block?.kind === 'view' || c.block?.kind === 'chart') && c.block.selectParam === paramName,
+		);
+		if (hadCrossFilter) {
+			const nextCells = cells.map((c) => {
+				if ((c.block?.kind === 'view' || c.block?.kind === 'chart') && c.block.selectParam === paramName) {
+					const nextBlock = { ...c.block };
+					delete nextBlock.selectParam;
+					return { ...c, block: nextBlock };
+				}
+				return c;
+			});
+			save({ parameters: nextParams, layout: packRows(nextCells) });
+		} else {
+			save({ parameters: nextParams });
+		}
+	};
+
+	const columnOptionsFor = (currentField: string) => {
+		const opts = Array.from(allColumnNames.entries()).map(([value, label]) => ({ value, label }));
+		if (currentField && !allColumnNames.has(currentField)) {
+			opts.unshift({ value: currentField, label: currentField });
+		}
+		return opts;
+	};
+
 	return (
 		<Stack gap={6}>
-			<Text size="sm" fw={500}>
-				Filters
-			</Text>
-			{params.length === 0 && (
-				<Text size="xs" c="dimmed">
-					None. Add one to let people narrow the whole page, for example by stage or close date.
-				</Text>
-			)}
-			{params.map((p) => (
-				<Group key={p.name} gap={4} wrap="nowrap">
-					<Text size="sm" style={{ flex: 1 }}>
-						{p.label}
+			<UnstyledButton onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+				<Group gap={6} wrap="nowrap">
+					{open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
+					<IconFilter size={14} />
+					<Text size="sm" fw={500} style={{ flex: 1 }}>
+						Filter bar & cross-filters
 					</Text>
-					<ActionIcon
-						variant="subtle"
-						color="red"
-						size="sm"
-						aria-label={`Remove filter ${p.label}`}
-						onClick={() => save({ parameters: params.filter((x) => x.name !== p.name) })}
-					>
-						<IconTrash size={14} />
-					</ActionIcon>
+					{params.length > 0 && (
+						<Badge size="xs" variant="light">
+							{params.length}
+						</Badge>
+					)}
 				</Group>
-			))}
-			<Select
-				size="xs"
-				placeholder="Add a filter…"
-				searchable
-				value={null}
-				data={choices.map((c) => ({ value: c.value, label: c.label }))}
-				onChange={(v) => {
-					const c = choices.find((x) => x.value === v);
-					if (c)
-						save({
-							parameters: [
-								...params,
-								{ name: c.field.name, label: c.field.label, type: c.field.type as never, field: c.field.name },
-							],
-						});
-				}}
-				aria-label="Add a filter"
-			/>
+			</UnstyledButton>
+			<Collapse expanded={open}>
+				<Stack gap={8} pt={4}>
+					{params.length === 0 && (
+						<Text size="xs" c="dimmed">
+							None yet. Add a filter to narrow the whole page from the top bar or by clicking a chart bar or list row.
+						</Text>
+					)}
+					{params.map((p, idx) => {
+						const fieldName = p.field ?? p.name;
+						return (
+							<Paper key={p.name} withBorder p="xs">
+								<Stack gap={6}>
+									<Group gap={6} align="flex-end" wrap="nowrap">
+										<TextInput
+											size="xs"
+											label="Label"
+											style={{ flex: 1 }}
+											defaultValue={p.label}
+											key={`${p.name}-${p.label}`}
+											onBlur={(e) => {
+												const label = e.currentTarget.value.trim();
+												if (label && label !== p.label) updateParam(idx, { ...p, label });
+											}}
+										/>
+										<Tooltip label="Remove filter">
+											<ActionIcon
+												variant="subtle"
+												color="red"
+												size="sm"
+												mb={2}
+												aria-label={`Remove filter ${p.label}`}
+												onClick={() => removeParam(p.name)}
+											>
+												<IconTrash size={14} />
+											</ActionIcon>
+										</Tooltip>
+									</Group>
+									<Group gap="xs" grow wrap="nowrap">
+										<Select
+											size="xs"
+											label="Field"
+											searchable
+											allowDeselect={false}
+											data={columnOptionsFor(fieldName)}
+											value={fieldName}
+											onChange={(v) => {
+												if (!v) return;
+												updateParam(idx, { ...p, field: v });
+											}}
+										/>
+										<Select
+											size="xs"
+											label="Type"
+											allowDeselect={false}
+											data={PARAM_TYPE_OPTIONS}
+											value={p.type}
+											onChange={(v) => {
+												if (!v) return;
+												const nextType = v as FieldType;
+												const next: PageParam = { ...p, type: nextType };
+												if (nextType !== 'select' && nextType !== 'multiSelect') delete next.options;
+												updateParam(idx, next);
+											}}
+										/>
+									</Group>
+									{(p.type === 'select' || p.type === 'multiSelect') && (
+										<TagsInput
+											size="xs"
+											label="Choices"
+											placeholder="Type a choice, then Enter"
+											value={p.options ?? []}
+											onChange={(opts) => {
+												const next: PageParam = { ...p };
+												if (opts.length) next.options = opts;
+												else delete next.options;
+												updateParam(idx, next);
+											}}
+										/>
+									)}
+									{crossFiltered.has(p.name) && (
+										<Badge size="xs" variant="dot" style={{ alignSelf: 'flex-start' }}>
+											Cross-filtered by a block
+										</Badge>
+									)}
+								</Stack>
+							</Paper>
+						);
+					})}
+					<Select
+						size="xs"
+						placeholder="Add filter from a field…"
+						searchable
+						value={null}
+						data={fieldPickerGroups}
+						disabled={fieldPickerGroups.length === 0}
+						onChange={(v) => {
+							if (!v) return;
+							const f = fieldLookup.get(v);
+							if (f) save({ parameters: [...params, paramFromField(f, params)] });
+						}}
+						aria-label="Add filter from a field"
+					/>
+					<Button
+						size="compact-xs"
+						variant="subtle"
+						leftSection={<IconPlus size={12} />}
+						style={{ alignSelf: 'flex-start' }}
+						onClick={() =>
+							save({
+								parameters: [
+									...params,
+									{ name: uniqueParamName('filter', params), label: 'New filter', type: 'select' },
+								],
+							})
+						}
+					>
+						Custom filter
+					</Button>
+				</Stack>
+			</Collapse>
 		</Stack>
 	);
 }
