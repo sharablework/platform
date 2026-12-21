@@ -1,4 +1,4 @@
-import { ACCENT_NAMES, NEUTRALS, PERSONALITIES, resolveTheme } from '@sharablework/metadata';
+import { ACCENT_NAMES, NAV_STYLES, NEUTRALS, PERSONALITIES, resolveTheme, SURFACES } from '@sharablework/metadata';
 import { describe, expect, it } from 'vitest';
 import { contrast, hexToOklch, oklchToHex } from './color.ts';
 import { appBadgeColors, BRAND, chipColors, seriesColors, themeVars } from './tokens.ts';
@@ -42,6 +42,9 @@ describe('theme variables (§7.9.7)', () => {
 							['--ui-soft-fg', '--ui-soft'],
 							['--ui-danger-fg', '--ui-danger'],
 							['--ui-danger-text', '--ui-bg'],
+							['--ui-nav-fg', '--ui-nav-bg'],
+							['--ui-nav-muted', '--ui-nav-bg'],
+							['--ui-nav-accent', '--ui-nav-active'],
 						];
 						for (const [f, b] of pairs) {
 							const ratio = contrast(v[f], v[b]);
@@ -50,12 +53,50 @@ describe('theme variables (§7.9.7)', () => {
 					}
 			});
 
-	it('starts every app in the Sharable brand, as designed', () => {
+	it('every navStyle and surface style stays readable across accents and schemes', () => {
+		for (const scheme of SCHEMES)
+			for (const navStyle of NAV_STYLES)
+				for (const surface of SURFACES)
+					for (const accent of ['sharable', 'blue', 'teal', 'amber', 'rose', '#0f766e', '#fde047']) {
+						const v = themeVars(resolveTheme({ accent, navStyle, surface }), scheme);
+						expect(
+							contrast(v['--ui-nav-fg'], v['--ui-nav-bg']),
+							`${navStyle} ${accent} ${scheme}`,
+						).toBeGreaterThanOrEqual(4.5);
+						expect(
+							contrast(v['--ui-nav-muted'], v['--ui-nav-bg']),
+							`${navStyle} ${accent} ${scheme}`,
+						).toBeGreaterThanOrEqual(4.5);
+						expect(
+							contrast(v['--ui-nav-accent'], v['--ui-nav-active']),
+							`${navStyle} ${accent} ${scheme}`,
+						).toBeGreaterThanOrEqual(4.5);
+					}
+	});
+
+	it('bold / accent sidebar tracks the chosen accent colour instead of staying aubergine', () => {
+		const sharableNav = themeVars(resolveTheme({ personality: 'bold', accent: 'sharable' }), 'light')['--ui-nav-bg'];
+		const tealNav = themeVars(resolveTheme({ personality: 'bold', accent: 'teal' }), 'light')['--ui-nav-bg'];
+		const blueNav = themeVars(resolveTheme({ personality: 'bold', accent: 'blue' }), 'light')['--ui-nav-bg'];
+		const customNav = themeVars(resolveTheme({ personality: 'bold', accent: '#166534' }), 'light')['--ui-nav-bg'];
+		expect(sharableNav).toBe(BRAND.surfaces.light.rail);
+		expect(new Set([sharableNav, tealNav, blueNav, customNav]).size).toBe(4);
+	});
+
+	it('starts every personality with Sharable accent and distinct defaults, and preserves plum brand surfaces', () => {
+		const navBgs = new Set<string>();
+		const canvasBgs = new Set<string>();
 		for (const personality of PERSONALITIES) {
-			expect(resolveTheme({ personality })).toMatchObject({ accent: 'sharable', neutral: 'plum' });
+			const r = resolveTheme({ personality });
+			expect(r.accent).toBe('sharable');
+			const v = themeVars(r, 'light');
+			navBgs.add(v['--ui-nav-bg']);
+			canvasBgs.add(v['--ui-bg']);
 		}
+		expect(navBgs.size).toBe(4);
+		expect(canvasBgs.size).toBe(4);
 		for (const scheme of SCHEMES) {
-			const v = themeVars(resolveTheme(), scheme);
+			const v = themeVars(resolveTheme({ neutral: 'plum' }), scheme);
 			const s = BRAND.surfaces[scheme];
 			expect(v['--ui-bg']).toBe(s.bg);
 			expect(v['--ui-surface']).toBe(s.surface);

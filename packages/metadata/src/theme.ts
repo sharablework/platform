@@ -41,7 +41,34 @@ export type Neutral = (typeof NEUTRALS)[number];
 export const PERSONALITIES = ['calm', 'professional', 'playful', 'bold'] as const;
 export type Personality = (typeof PERSONALITIES)[number];
 
-export const THEME_FONTS = ['inter', 'geist', 'rounded', 'serif', 'mono'] as const;
+export const NAV_STYLES = ['blended', 'subtle', 'tinted', 'dark', 'accent'] as const;
+export type NavStyle = (typeof NAV_STYLES)[number];
+
+export const SURFACES = ['flat', 'bordered', 'elevated'] as const;
+export type SurfaceStyle = (typeof SURFACES)[number];
+
+export const THEME_FONTS = [
+	'inter',
+	'geist',
+	'plus-jakarta',
+	'dm-sans',
+	'manrope',
+	'work-sans',
+	'ibm-plex-sans',
+	'open-sans',
+	'roboto',
+	'lato',
+	'montserrat',
+	'poppins',
+	'outfit',
+	'space-grotesk',
+	'rounded',
+	'serif',
+	'playfair',
+	'lora',
+	'merriweather',
+	'mono',
+] as const;
 export type ThemeFont = (typeof THEME_FONTS)[number];
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -59,6 +86,10 @@ export const AppTheme = z.object({
 	personality: z.enum(PERSONALITIES).optional(),
 	accent: AccentColor.optional(),
 	neutral: z.enum(NEUTRALS).optional(),
+	/** Sidebar treatment: blended into canvas, subtle neutral, accent-tinted, always dark, or deep accent. */
+	navStyle: z.enum(NAV_STYLES).optional(),
+	/** Card border and shadow depth: flat hairline, crisp bordered, or soft elevated. */
+	surface: z.enum(SURFACES).optional(),
 	radius: z.enum(['none', 'small', 'medium', 'large', 'full']).optional(),
 	density: z.enum(['compact', 'comfortable', 'spacious']).optional(),
 	font: z.enum(THEME_FONTS).optional(),
@@ -84,6 +115,8 @@ export interface ResolvedTheme {
 	/** A palette name or `#rrggbb`. */
 	accent: string;
 	neutral: Neutral;
+	navStyle: NavStyle;
+	surface: SurfaceStyle;
 	radius: 'none' | 'small' | 'medium' | 'large' | 'full';
 	density: 'compact' | 'comfortable' | 'spacious';
 	font: ThemeFont;
@@ -94,21 +127,25 @@ export interface ResolvedTheme {
 
 /**
  * What each personality means, before the maker changes anything. Every personality starts in the Sharable brand's
- * colours; personalities differ in corners, spacing, font and motion, and in the app's menu and page titles (the UI
- * kit's `personalityVars`).
+ * accent; personalities differ in neutral surface tone, sidebar treatment, card elevation, corners, spacing, font and
+ * motion, and in page titles (the UI kit's `personalityVars`).
  */
 export const PERSONALITY_DEFAULTS: Record<Personality, Omit<ResolvedTheme, 'personality' | 'colorScheme' | 'logo'>> = {
 	calm: {
 		accent: 'sharable',
-		neutral: 'plum',
+		neutral: 'stone',
+		navStyle: 'blended',
+		surface: 'flat',
 		radius: 'large',
 		density: 'spacious',
-		font: 'geist',
+		font: 'serif',
 		motion: 'subtle',
 	},
 	professional: {
 		accent: 'sharable',
-		neutral: 'plum',
+		neutral: 'slate',
+		navStyle: 'subtle',
+		surface: 'bordered',
 		radius: 'small',
 		density: 'compact',
 		font: 'inter',
@@ -117,6 +154,8 @@ export const PERSONALITY_DEFAULTS: Record<Personality, Omit<ResolvedTheme, 'pers
 	playful: {
 		accent: 'sharable',
 		neutral: 'plum',
+		navStyle: 'tinted',
+		surface: 'elevated',
 		radius: 'full',
 		density: 'comfortable',
 		font: 'rounded',
@@ -124,7 +163,9 @@ export const PERSONALITY_DEFAULTS: Record<Personality, Omit<ResolvedTheme, 'pers
 	},
 	bold: {
 		accent: 'sharable',
-		neutral: 'plum',
+		neutral: 'zinc',
+		navStyle: 'accent',
+		surface: 'bordered',
 		radius: 'none',
 		density: 'comfortable',
 		font: 'geist',
@@ -134,10 +175,10 @@ export const PERSONALITY_DEFAULTS: Record<Personality, Omit<ResolvedTheme, 'pers
 
 /** Personalities in the words makers see (§2.1). */
 export const PERSONALITY_WORDS: Record<Personality, { label: string; description: string }> = {
-	calm: { label: 'Calm', description: 'Airy and quiet: open spacing, soft corners, a menu that blends in' },
-	professional: { label: 'Professional', description: 'Crisp and compact, for working through a lot of data' },
-	playful: { label: 'Playful', description: 'Round and colourful, with a tinted menu and a little celebration' },
-	bold: { label: 'Bold', description: 'Big headings, square corners and a deep-coloured menu' },
+	calm: { label: 'Calm', description: 'Warm paper, blended menu, flat cards and spacious serif type' },
+	professional: { label: 'Professional', description: 'Cool slate, crisp bordered cards and compact data density' },
+	playful: { label: 'Playful', description: 'Tinted menu, lifted cards, pill controls and lively motion' },
+	bold: { label: 'Bold', description: 'Deep brand menu, sharp square corners and heavy headings' },
 };
 
 /** A palette name as the kit knows it, or the colour itself when it is `#rrggbb`. */
@@ -159,6 +200,8 @@ export function resolveTheme(theme?: AppTheme, brand?: WorkspaceBrand): Resolved
 		personality,
 		accent: accentOf(theme?.accent) ?? accentOf(theme?.primaryColor) ?? accentOf(brand?.accent) ?? d.accent,
 		neutral: theme?.neutral ?? d.neutral,
+		navStyle: theme?.navStyle ?? d.navStyle,
+		surface: theme?.surface ?? d.surface,
 		radius: theme?.radius ?? d.radius,
 		density: theme?.density ?? d.density,
 		font: theme?.font ?? brand?.font ?? d.font,

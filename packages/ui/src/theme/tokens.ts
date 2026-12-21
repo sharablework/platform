@@ -117,12 +117,38 @@ const DENSITY = {
 	spacious: { row: '52px', control: '40px', gap: '1.25rem', pad: '1.5rem' },
 } as const;
 
+const SANS = "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif";
+const SERIF = 'ui-serif, Georgia, serif';
+const MONO = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+
+/** Google Fonts loaded on demand by `fonts.ts` (the 5 core preset fonts are self-hosted). */
+export const GOOGLE_FONTS: Partial<Record<ResolvedTheme['font'], [string, 'sans' | 'serif']>> = {
+	'plus-jakarta': ['Plus Jakarta Sans', 'sans'],
+	'dm-sans': ['DM Sans', 'sans'],
+	manrope: ['Manrope', 'sans'],
+	'work-sans': ['Work Sans', 'sans'],
+	'ibm-plex-sans': ['IBM Plex Sans', 'sans'],
+	'open-sans': ['Open Sans', 'sans'],
+	roboto: ['Roboto', 'sans'],
+	lato: ['Lato', 'sans'],
+	montserrat: ['Montserrat', 'sans'],
+	poppins: ['Poppins', 'sans'],
+	outfit: ['Outfit', 'sans'],
+	'space-grotesk': ['Space Grotesk', 'sans'],
+	playfair: ['Playfair Display', 'serif'],
+	lora: ['Lora', 'serif'],
+	merriweather: ['Merriweather', 'serif'],
+};
+
 export const FONT_STACKS: Record<ResolvedTheme['font'], string> = {
-	inter: "'Inter Variable', Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif",
-	geist: "'Geist Variable', Geist, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif",
-	rounded: "'Nunito Variable', Nunito, ui-rounded, ui-sans-serif, system-ui, sans-serif",
-	serif: "'Source Serif 4 Variable', 'Source Serif 4', ui-serif, Georgia, serif",
-	mono: "'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+	inter: `'Inter Variable', Inter, ${SANS}`,
+	geist: `'Geist Variable', Geist, ${SANS}`,
+	rounded: `'Nunito Variable', Nunito, ui-rounded, ${SANS}`,
+	serif: `'Source Serif 4 Variable', 'Source Serif 4', ${SERIF}`,
+	mono: `'JetBrains Mono Variable', 'JetBrains Mono', ${MONO}`,
+	...(Object.fromEntries(
+		Object.entries(GOOGLE_FONTS).map(([k, [name, kind]]) => [k, `'${name}', ${kind === 'serif' ? SERIF : SANS}`]),
+	) as Record<Exclude<ResolvedTheme['font'], 'inter' | 'geist' | 'rounded' | 'serif' | 'mono'>, string>),
 };
 
 /** How far motion moves and how springy it is, per the theme's motion level (§7.9.3). */
@@ -224,16 +250,16 @@ export function themeVars(theme: ResolvedTheme, scheme: Scheme): Record<string, 
 	const success = paletteOf(BRAND.mint);
 	const warning = paletteOf(BRAND.marigold);
 	const light = scheme === 'light';
-	// The brand's plum neutral is its designed surfaces; the other greys are worked out from their palettes.
+	// The brand's plum neutral uses its designed surfaces; the other neutrals derive distinct light canvases under white cards.
 	const plum = theme.neutral === 'plum' ? BRAND.surfaces[scheme] : undefined;
 	const sharable = theme.accent === 'sharable';
 
-	const bg = plum?.bg ?? (light ? '#ffffff' : mix(n[950], '#000000', 0.25));
+	const bg = plum?.bg ?? (light ? mix(n[50], n[100], 0.35) : mix(n[950], '#000000', 0.32));
 	const surface = plum?.surface ?? (light ? '#ffffff' : mix(n[900], n[950], 0.55));
-	const subtle = plum?.subtle ?? (light ? n[50] : mix(n[900], n[950], 0.2));
+	const subtle = plum?.subtle ?? (light ? n[100] : mix(n[900], n[950], 0.15));
 	const fg = plum?.fg ?? (light ? n[950] : n[50]);
 	// Colours as designed when readable; moved just enough when not (§7.9.7).
-	const mutedFg = ensureContrast(ensureContrast(plum?.secondary ?? (light ? n[500] : n[400]), subtle, 4.5), bg, 4.5);
+	const mutedFg = ensureContrast(ensureContrast(plum?.secondary ?? (light ? n[600] : n[400]), subtle, 4.5), bg, 4.5);
 	const faintFg = plum ? ensureContrast(ensureContrast(plum.muted, subtle, 4.5), bg, 4.5) : mutedFg;
 
 	// The accent: a brand colour stays exactly itself when it is readable as a button; otherwise it moves just enough.
@@ -254,18 +280,37 @@ export function themeVars(theme: ResolvedTheme, scheme: Scheme): Record<string, 
 	const soft = light ? a[50] : mix(a[900], bg, 0.45);
 	const softFg = ensureContrast(light ? a[700] : a[200], soft, 4.5);
 
+	const baseBorder = plum?.border ?? (light ? n[200] : mix(n[800], n[900], 0.3));
+	const borderStrong = plum?.borderStrong ?? (light ? n[300] : n[700]);
+	const border =
+		theme.surface === 'flat'
+			? mix(baseBorder, bg, light ? 0.35 : 0.25)
+			: theme.personality === 'bold' && theme.surface === 'bordered'
+				? mix(baseBorder, borderStrong, 0.55)
+				: baseBorder;
+	const shadow =
+		theme.surface === 'flat'
+			? 'none'
+			: theme.surface === 'elevated'
+				? light
+					? `0 4px 16px -4px rgb(${tint} / 0.13), 0 1px 3px rgb(${tint} / 0.08)`
+					: '0 6px 18px -4px rgb(0 0 0 / 0.65), 0 1px 3px rgb(0 0 0 / 0.5)'
+				: light
+					? `0 1px 2px rgb(${tint} / 0.06), 0 1px 3px rgb(${tint} / 0.08)`
+					: '0 1px 2px rgb(0 0 0 / 0.5)';
+
 	const density = DENSITY[theme.density];
 	const vars: Record<string, string> = {
 		'--ui-bg': bg,
 		'--ui-surface': surface,
 		'--ui-subtle': subtle,
-		'--ui-hover': plum?.hover ?? (light ? n[100] : mix(n[800], n[900], 0.5)),
+		'--ui-hover': plum?.hover ?? (light ? mix(n[100], n[200], 0.4) : mix(n[800], n[900], 0.45)),
 		'--ui-fg': fg,
 		'--ui-muted-fg': mutedFg,
 		'--ui-faint-fg': faintFg,
-		'--ui-border': plum?.border ?? (light ? n[200] : mix(n[800], n[900], 0.3)),
-		'--ui-border-strong': plum?.borderStrong ?? (light ? n[300] : n[700]),
-		'--ui-input': plum?.borderStrong ?? (light ? n[300] : n[700]),
+		'--ui-border': border,
+		'--ui-border-strong': borderStrong,
+		'--ui-input': borderStrong,
 		'--ui-ring': ring,
 		'--ui-primary': primary,
 		'--ui-primary-hover': primaryHover,
@@ -281,9 +326,7 @@ export function themeVars(theme: ResolvedTheme, scheme: Scheme): Record<string, 
 		'--ui-success': light ? success[600] : success[400],
 		'--ui-warning': light ? warning[500] : warning[400],
 		'--ui-overlay': light ? `rgb(${tint} / 0.35)` : 'rgb(0 0 0 / 0.6)',
-		'--ui-shadow': light
-			? `0 1px 2px rgb(${tint} / 0.06), 0 1px 3px rgb(${tint} / 0.08)`
-			: '0 1px 2px rgb(0 0 0 / 0.5)',
+		'--ui-shadow': shadow,
 		'--ui-shadow-lg': light
 			? `0 10px 30px -10px rgb(${tint} / 0.25), 0 4px 10px -6px rgb(${tint} / 0.1)`
 			: '0 10px 30px -10px rgb(0 0 0 / 0.7)',
@@ -308,31 +351,34 @@ export function themeVars(theme: ResolvedTheme, scheme: Scheme): Record<string, 
 	for (const [step, hex] of Object.entries(a)) vars[`--ui-accent-${step}`] = hex;
 	Object.assign(
 		vars,
-		personalityVars(theme, scheme, { bg, subtle, fg, mutedFg, accentText, a, border: vars['--ui-border'] }),
+		personalityVars(theme, scheme, { bg, surface, subtle, fg, mutedFg, accentText, a, n, border: baseBorder }),
 	);
 	return vars;
 }
 
 /**
- * What makes each personality look like itself beyond corners, spacing, font and motion (§7.10): the app's menu and
- * its page titles. The menu's colours are re-set on the menu itself (`[data-ui-nav]` in styles.css), so everything in
- * it follows; every text colour stays readable on its menu.
+ * Sidebar colours (`theme.navStyle`) and page title scale (`theme.personality`). The menu's colours are re-set on the
+ * menu itself (`[data-ui-nav]` in styles.css), so everything in it follows; every text colour stays readable on its
+ * menu (WCAG ≥ 4.5:1).
  */
 function personalityVars(
 	theme: ResolvedTheme,
 	scheme: Scheme,
 	c: {
 		bg: string;
+		surface: string;
 		subtle: string;
 		fg: string;
 		mutedFg: string;
 		accentText: string;
 		a: Record<Step, string>;
+		n: Record<Step, string>;
 		border: string;
 	},
 ): Record<string, string> {
 	const light = scheme === 'light';
 	const readable = (fg: string, on: string) => ensureContrast(fg, on, 4.5);
+	const sharable = theme.accent === 'sharable';
 	let nav: {
 		bg: string;
 		fg: string;
@@ -343,39 +389,40 @@ function personalityVars(
 		edge: string;
 		accent: string;
 	};
-	switch (theme.personality) {
-		// Calm: the menu is the page, with nothing between them.
-		case 'calm':
+	switch (theme.navStyle) {
+		// Blended: the menu is the page, with nothing between them.
+		case 'blended':
 			nav = {
 				bg: c.bg,
 				fg: c.fg,
 				muted: readable(c.mutedFg, c.bg),
 				hover: light ? mix(c.subtle, c.fg, 0.04) : mix(c.subtle, '#ffffff', 0.03),
-				active: light ? '#ffffff' : mix(c.subtle, '#ffffff', 0.06),
+				active: light ? c.surface : mix(c.subtle, '#ffffff', 0.06),
 				line: 'transparent',
 				edge: 'transparent',
-				accent: c.accentText,
+				accent: readable(c.accentText, light ? c.surface : mix(c.subtle, '#ffffff', 0.06)),
 			};
 			break;
-		// Playful: the menu wears the accent, lightly.
-		case 'playful': {
-			const bg = light ? c.a[50] : mix(c.a[900], c.bg, 0.55);
+		// Tinted: the menu wears a rich wash of the chosen accent colour.
+		case 'tinted': {
+			const bg = light ? c.a[100] : mix(c.a[900], c.bg, 0.42);
+			const active = light ? '#ffffff' : mix(c.a[700], c.bg, 0.32);
 			nav = {
 				bg,
-				fg: readable(light ? c.a[900] : c.a[50], bg),
-				muted: readable(light ? c.a[700] : c.a[200], bg),
-				hover: light ? c.a[100] : mix(c.a[800], c.bg, 0.45),
-				active: light ? '#ffffff' : mix(c.a[700], c.bg, 0.4),
-				line: light ? c.a[100] : mix(c.a[800], c.bg, 0.5),
-				edge: 'transparent',
-				accent: readable(light ? c.a[700] : c.a[200], light ? '#ffffff' : mix(c.a[700], c.bg, 0.4)),
+				fg: readable(light ? c.a[950] : c.a[50], bg),
+				muted: readable(light ? c.a[800] : c.a[200], bg),
+				hover: light ? c.a[200] : mix(c.a[800], c.bg, 0.35),
+				active,
+				line: light ? c.a[200] : mix(c.a[800], c.bg, 0.5),
+				edge: light ? c.a[200] : mix(c.a[800], c.bg, 0.5),
+				accent: readable(light ? c.a[700] : c.a[200], active),
 			};
 			break;
 		}
-		// Bold: a deep menu with light text, like the brand's rail.
-		case 'bold': {
-			const deep = theme.neutral === 'plum' ? BRAND.surfaces.light.rail : mix(c.a[900], '#000000', light ? 0.35 : 0.55);
-			const active = mix(deep, '#ffffff', 0.14);
+		// Dark: always-dark neutral charcoal rail.
+		case 'dark': {
+			const deep = mix(c.n[950], '#000000', light ? 0.35 : 0.5);
+			const active = mix(deep, '#ffffff', 0.13);
 			nav = {
 				bg: deep,
 				fg: '#ffffff',
@@ -384,22 +431,47 @@ function personalityVars(
 				active,
 				line: mix(deep, '#ffffff', 0.12),
 				edge: 'transparent',
+				accent: readable(c.a[300], active),
+			};
+			break;
+		}
+		// Accent: a deep rich brand rail derived from the chosen accent (Sharable aubergine only when accent is sharable).
+		case 'accent': {
+			const baseOklch = hexToOklch(theme.accent.startsWith('#') ? theme.accent : c.a[600]);
+			const deep = sharable
+				? BRAND.surfaces[scheme].rail
+				: oklchToHex({
+						l: light ? 0.25 : 0.2,
+						c: Math.min(baseOklch.c * 0.72, 0.11),
+						h: baseOklch.h,
+					});
+			const active = mix(deep, '#ffffff', 0.15);
+			nav = {
+				bg: deep,
+				fg: '#ffffff',
+				muted: readable(mix(deep, '#ffffff', 0.74), deep),
+				hover: mix(deep, '#ffffff', 0.09),
+				active,
+				line: mix(deep, '#ffffff', 0.13),
+				edge: 'transparent',
 				accent: readable(c.a[200], active),
 			};
 			break;
 		}
-		// Professional: the tinted menu with a line, as it always was.
-		default:
+		// Subtle: light neutral tinted rail with a crisp divider.
+		default: {
+			const active = light ? c.surface : mix(c.subtle, '#ffffff', 0.08);
 			nav = {
 				bg: c.subtle,
 				fg: c.fg,
 				muted: readable(c.mutedFg, c.subtle),
 				hover: light ? mix(c.subtle, c.fg, 0.05) : mix(c.subtle, '#ffffff', 0.05),
-				active: light ? '#ffffff' : mix(c.subtle, '#ffffff', 0.08),
+				active,
 				line: c.border,
 				edge: c.border,
-				accent: c.accentText,
+				accent: readable(c.accentText, active),
 			};
+		}
 	}
 	const title = TITLES[theme.personality];
 	return {

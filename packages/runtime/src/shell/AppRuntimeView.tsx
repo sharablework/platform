@@ -45,8 +45,8 @@ import {
 	useState,
 } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router';
+import { CopyLinkButton } from '../actions/CopyLink.tsx';
 import { NotificationsButton } from '../actions/Notifications.tsx';
-import { ShareLinkButton } from '../actions/Share.tsx';
 import { type DesignTarget, makeEnv, type RuntimeEnv, RuntimeProvider, useRuntimeEnv } from '../env.tsx';
 import { ListView } from '../list/ListView.tsx';
 import { undoLast } from '../mutations.ts';
@@ -62,10 +62,12 @@ const loadPage = () => import('../page/PageView.tsx');
 const loadDetail = () => import('../record/Detail.tsx');
 const loadForm = () => import('../record/Form.tsx');
 const loadPeek = () => import('../record/Peek.tsx');
+const loadShare = () => import('../actions/Share.tsx');
 const PageView = lazy(() => loadPage().then((m) => ({ default: m.PageView })));
 const DetailView = lazy(() => loadDetail().then((m) => ({ default: m.DetailView })));
 const FormView = lazy(() => loadForm().then((m) => ({ default: m.FormView })));
 const PeekPanel = lazy(() => loadPeek().then((m) => ({ default: m.PeekPanel })));
+const ShareLinkButton = lazy(() => loadShare().then((m) => ({ default: m.ShareLinkButton })));
 
 function usePrefetchWhenIdle() {
 	useEffect(() => {
@@ -74,6 +76,7 @@ function usePrefetchWhenIdle() {
 			void loadDetail();
 			void loadForm();
 			void loadPage();
+			void loadShare();
 		};
 		const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number };
 		if (w.requestIdleCallback) w.requestIdleCallback(go, { timeout: 4000 });
@@ -444,7 +447,9 @@ function Shell({ runtime, root }: { runtime: AppRuntime; root: string }) {
 						<Kbd className="max-sm:hidden">⌘K</Kbd>
 					</button>
 					<div className="flex shrink-0 items-center md:ml-auto">
-						<ShareLinkButton />
+						<Suspense fallback={<CopyLinkButton />}>
+							<ShareLinkButton />
+						</Suspense>
 						<NotificationsButton />
 					</div>
 				</header>

@@ -238,7 +238,12 @@ export function AppManageControls({
 
 	return (
 		<>
-			<Button size="sm" leftSection={<IconCloudUpload size={15} />} onClick={publishModal.open}>
+			<Button
+				size="sm"
+				leftSection={<IconCloudUpload size={15} />}
+				onClick={publishModal.open}
+				style={{ border: '1px solid var(--mantine-color-default-border)' }}
+			>
 				Publish
 			</Button>
 			<Menu opened={menuOpened} onChange={setMenuOpened} position="bottom-end" width={200}>
@@ -265,7 +270,7 @@ export function AppManageControls({
 					)}
 					{onOpenAppSettings && (
 						<Menu.Item leftSection={<IconPalette size={15} />} onClick={onOpenAppSettings}>
-							App settings
+							Theme
 						</Menu.Item>
 					)}
 					<Menu.Item leftSection={<IconUsers size={15} />} onClick={collaborateModal.open}>

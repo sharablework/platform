@@ -31,10 +31,16 @@ export function DesignPanel({
 	const isLook = !target || target.kind === 'look';
 	return (
 		<Stack h="100%" gap={0}>
-			<Group justify="space-between" p="sm" style={{ borderBottom: '1px solid var(--mantine-color-default-border)' }}>
+			<Group
+				justify="space-between"
+				align="center"
+				h={56}
+				px="sm"
+				style={{ flex: 'none', borderBottom: '1px solid var(--mantine-color-default-border)' }}
+			>
 				<Group gap={6}>
 					{isLook ? <IconPalette size={16} /> : <IconAdjustments size={16} />}
-					<Text fw={600}>{isLook ? 'App settings' : 'Edit'}</Text>
+					<Text fw={600}>{isLook ? 'Theme' : 'Edit'}</Text>
 				</Group>
 				<CloseButton onClick={onClose} aria-label="Close the panel" />
 			</Group>

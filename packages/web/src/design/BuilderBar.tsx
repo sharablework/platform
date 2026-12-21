@@ -188,7 +188,12 @@ export function BuilderBar({
 						value={mode}
 						onChange={setMode}
 						styles={{
-							root: { height: 'calc(2.25rem * var(--mantine-scale))', alignItems: 'center' },
+							root: {
+								height: 'calc(2.25rem * var(--mantine-scale))',
+								alignItems: 'stretch',
+								padding: 2,
+								border: '1px solid var(--mantine-color-default-border)',
+							},
 							control: { height: '100%' },
 							label: {
 								height: '100%',

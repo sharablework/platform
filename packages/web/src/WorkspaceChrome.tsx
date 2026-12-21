@@ -60,6 +60,7 @@ export function WorkspaceNav({
 						color={active === 'workspace' ? undefined : 'gray'}
 						size="sm"
 						aria-current={active === 'workspace' ? 'page' : undefined}
+						style={{ border: '1px solid var(--mantine-color-default-border)' }}
 					>
 						Workspace
 					</Button>
@@ -71,6 +72,7 @@ export function WorkspaceNav({
 						color={active === 'admin' ? undefined : 'gray'}
 						size="sm"
 						aria-current={active === 'admin' ? 'page' : undefined}
+						style={{ border: '1px solid var(--mantine-color-default-border)' }}
 					>
 						Admin
 					</Button>
