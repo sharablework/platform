@@ -453,17 +453,15 @@ function Shell({ runtime, root }: { runtime: AppRuntime; root: string }) {
 						<NotificationsButton />
 					</div>
 				</header>
-				<main
-					className={cn(
-						'min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6',
-						peek.current && 'xl:pr-[calc(min(560px,92vw)+1.5rem)]',
-					)}
-					id="main"
-				>
+				<main className="min-w-0 flex-1 overflow-y-auto" id="main">
 					{/* `route` (§7.9.3): the page comes in from the side moved towards; the shell stays still. */}
 					<div
 						key={location.pathname}
-						className={navDir > 0 ? 'animate-from-right' : navDir < 0 ? 'animate-from-left' : 'animate-enter'}
+						className={cn(
+							'px-4 py-5 sm:px-6 sm:py-6',
+							peek.current && 'xl:pr-[calc(min(560px,92vw)+1.5rem)]',
+							navDir > 0 ? 'animate-from-right' : navDir < 0 ? 'animate-from-left' : 'animate-enter',
+						)}
 					>
 						<Suspense fallback={<RouteLoading />}>
 							<Routes>
