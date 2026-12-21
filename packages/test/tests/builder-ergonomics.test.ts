@@ -119,10 +119,33 @@ describe('Builder ergonomics polish', () => {
 		expect(rendered.body.text).toContain('Requested discount: 15.0%');
 	});
 
-	it('exposes real workspace members for @member references', async () => {
+	it('exposes real workspace members, groups CRUD, and sandbox promotion via core & MCP services', async () => {
 		const p = await env.server.core.workspaces.principalFor(maker.userId, ws);
 		const members = await env.server.core.workspaces.members(p);
 		expect(members).toHaveLength(1);
 		expect(members[0].email).toBe('maker@example.com');
+
+		// Verify Groups service (used by list_groups / upsert_group / delete_group MCP tools)
+		const created = await env.server.core.groups.create(p, {
+			displayName: 'Deal Desk Team',
+			memberIds: [members[0].id],
+		});
+		expect(created.name).toBe('deal_desk_team');
+		expect(created.members).toHaveLength(1);
+		const listed = await env.server.core.groups.list(p);
+		expect(listed.some((g) => g.id === created.id)).toBe(true);
+		await env.server.core.groups.remove(p, created.id);
+		expect((await env.server.core.groups.list(p)).some((g) => g.id === created.id)).toBe(false);
+
+		// Verify Environment Promotion diff & promote (used by promotion_diff / promote_app MCP tools)
+		await env.server.core.environments.create(p, 'staging');
+		const diff = await env.server.core.environments.promotionDiff(p, 'desk', { from: 'staging' });
+		expect(diff.fromEnvironment).toBe('staging');
+		expect(diff.ready).toBe(true);
+		const promoted = await env.server.core.environments.promote(p, 'desk', {
+			from: 'staging',
+			note: 'Promoted via MCP test',
+		});
+		expect(promoted.published.version.number).toBeGreaterThanOrEqual(2);
 	});
 });

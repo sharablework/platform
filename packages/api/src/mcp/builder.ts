@@ -908,6 +908,114 @@ export function builderTools(core: Core): ToolDef[] {
 				return core.environments.fill(ctx.principal, sandbox.name, a.perTable ? { perTable: a.perTable } : {});
 			},
 		}),
+		defineTool({
+			name: 'promotion_diff',
+			title: 'Preview sandbox-to-production promotion diff',
+			description:
+				'Compare an app’s draft (tested in a sandbox) against its live production version and verify every required production connection exists before promoting.',
+			servers: ['builder'],
+			input: {
+				workspace: ws,
+				app: appArg,
+				from: z
+					.string()
+					.optional()
+					.describe('Source sandbox environment name (defaults to the workspace preview sandbox)'),
+			},
+			readOnly: true,
+			next: 'promote_app',
+			async run(ctx, a) {
+				return core.environments.promotionDiff(ctx.principal, a.app, a.from ? { from: a.from } : {});
+			},
+		}),
+		defineTool({
+			name: 'promote_app',
+			title: 'Promote an app from sandbox to production',
+			description:
+				'Promote a tested app from a sandbox/staging environment to production: verifies production connections exist, publishes an immutable version, and writes an environment.promote audit entry.',
+			servers: ['builder'],
+			input: {
+				workspace: ws,
+				app: appArg,
+				from: z
+					.string()
+					.optional()
+					.describe('Source sandbox environment name (defaults to the workspace preview sandbox)'),
+				note: z.string().optional().describe('Release note shown in version history and audit log'),
+			},
+			async run(ctx, a) {
+				return core.environments.promote(ctx.principal, a.app, {
+					...(a.from ? { from: a.from } : {}),
+					...(a.note ? { note: a.note } : {}),
+				});
+			},
+		}),
+
+		// Workspace Groups / Teams (Phase 12a) ------------------------------------------------------
+		defineTool({
+			name: 'list_groups',
+			title: 'List workspace groups / teams',
+			description:
+				'List workspace groups (teams) managed by admins or synced via SCIM 2.0 (/api/scim/v2/Groups). Group `name` slugs are matched by `{ context: "currentUserGroups" }` row filters.',
+			servers: ['builder'],
+			input: { workspace: ws },
+			readOnly: true,
+			async run(ctx) {
+				return { groups: await core.groups.list(ctx.principal) };
+			},
+		}),
+		defineTool({
+			name: 'upsert_group',
+			title: 'Create or update a workspace group / team',
+			description:
+				'Create a workspace group (team) or update its display name and members (workspace owners and admins). Group `name` slugs (snake_case, e.g. `emea_sales`) are loaded onto each member’s principal for `{ field: "team", op: "in", value: { context: "currentUserGroups" } }` row filters.',
+			servers: ['builder'],
+			input: {
+				workspace: ws,
+				displayName: z.string().min(1).describe('Human label, e.g. "EMEA Sales"'),
+				name: z.string().optional().describe('Optional snake_case slug (defaults to slugified displayName)'),
+				memberIds: z
+					.array(z.string().min(1))
+					.optional()
+					.describe('Optional full list of workspace member ids to assign to the group'),
+			},
+			async run(ctx, a) {
+				const slug = toApiName(a.name?.trim() || a.displayName.trim());
+				const existing = (await core.groups.list(ctx.principal)).find((g) => g.name === slug);
+				if (!existing) {
+					return core.groups.create(ctx.principal, {
+						displayName: a.displayName,
+						name: slug,
+						...(a.memberIds ? { memberIds: a.memberIds } : {}),
+					});
+				}
+				let group = await core.groups.update(ctx.principal, existing.id, {
+					displayName: a.displayName,
+					name: slug,
+				});
+				if (a.memberIds !== undefined) {
+					group = await core.groups.setMembers(ctx.principal, existing.id, a.memberIds);
+				}
+				return group;
+			},
+		}),
+		defineTool({
+			name: 'delete_group',
+			title: 'Delete a workspace group / team',
+			description: 'Delete a workspace group by its id or slug name (workspace owners and admins).',
+			servers: ['builder'],
+			input: {
+				workspace: ws,
+				group: z.string().min(1).describe('Group id (`grp_…`) or slug name (`emea_sales`)'),
+			},
+			destructive: true,
+			async run(ctx, a) {
+				const existing = (await core.groups.list(ctx.principal)).find((g) => g.id === a.group || g.name === a.group);
+				if (!existing) throw new ProblemError('notFound', `There is no group '${a.group}'.`);
+				await core.groups.remove(ctx.principal, existing.id);
+				return { removed: existing.id, name: existing.name };
+			},
+		}),
 
 		// Data model -------------------------------------------------------------------------------
 		defineTool({
