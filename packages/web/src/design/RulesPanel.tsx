@@ -5,7 +5,10 @@
  */
 import {
 	ActionIcon,
+	Badge,
 	Button,
+	Collapse,
+	Divider,
 	Group,
 	Loader,
 	Paper,
@@ -19,14 +22,23 @@ import {
 import {
 	celToCondition,
 	conditionToCel,
+	describeLifecycle,
 	type Filter,
 	type RecordTypeDef,
 	type ResolvedField,
 } from '@sharablework/metadata';
-import { IconPlus, IconTrash } from '@tabler/icons-react';
+import {
+	IconArrowRight,
+	IconChevronDown,
+	IconChevronUp,
+	IconGitBranch,
+	IconPlus,
+	IconTrash,
+} from '@tabler/icons-react';
 import { useState } from 'react';
 import { useRuntimeEnv } from '../fields/RuntimeContext.tsx';
 import { ConditionBuilder } from './ConditionBuilder.tsx';
+import { LifecycleEditor } from './LifecycleEditor.tsx';
 import { useDefinition } from './useDefinition.ts';
 
 type Rule = NonNullable<RecordTypeDef['validations']>[number];
@@ -41,15 +53,27 @@ export function conditionRule(filter: Filter, fields: ResolvedField[]): string {
 	return `!(${conditionToCel(filter, fields)})`;
 }
 
-export function RulesPanel({ ws, app, recordType }: { ws: string; app: string; recordType: string }) {
+export function RulesPanel({
+	ws,
+	app,
+	recordType,
+	onOpenLifecycle,
+}: {
+	ws: string;
+	app: string;
+	recordType: string;
+	onOpenLifecycle?: () => void;
+}) {
 	const env = useRuntimeEnv();
 	const rt = env.runtime.recordTypes[recordType];
 	const { def, loading, save } = useDefinition<RecordTypeDef>(ws, app, 'recordType', recordType);
 	const [draft, setDraft] = useState<{ filter?: Filter; message: string; field?: string } | undefined>();
+	const [lifecycleOpen, setLifecycleOpen] = useState(false);
 	if (loading) return <Loader size="sm" />;
 	if (!def || !rt) return <Text c="dimmed">These rules can't be edited here.</Text>;
 	const rules = def.validations ?? [];
 	const fields = rt.fields;
+	const lifecycleSummary = def.lifecycle ? describeLifecycle(def.lifecycle) : [];
 	const setRules = (next: Rule[]) => save({ validations: next.length ? next : null } as never);
 	const fieldOptions = [
 		{ value: '', label: 'At the top of the form' },
@@ -148,6 +172,59 @@ export function RulesPanel({ ws, app, recordType }: { ws: string; app: string; r
 					Add a rule
 				</Button>
 			)}
+			<Divider />
+			<Paper withBorder p="sm">
+				<Stack gap="xs">
+					<Group justify="space-between" align="center" wrap="nowrap" gap="xs">
+						<Group gap={6} wrap="nowrap">
+							<IconGitBranch size={15} />
+							<Text size="sm" fw={600}>
+								Lifecycle &amp; approvals
+							</Text>
+							{def.lifecycle && (
+								<Badge size="xs" variant="light" color="teal">
+									{def.lifecycle.transitions.length}{' '}
+									{def.lifecycle.transitions.length === 1 ? 'transition' : 'transitions'}
+								</Badge>
+							)}
+						</Group>
+						{onOpenLifecycle ? (
+							<Button size="xs" variant="light" rightSection={<IconArrowRight size={13} />} onClick={onOpenLifecycle}>
+								{def.lifecycle ? 'Edit lifecycle' : 'Set up lifecycle'}
+							</Button>
+						) : (
+							<Button
+								size="xs"
+								variant="light"
+								rightSection={lifecycleOpen ? <IconChevronUp size={13} /> : <IconChevronDown size={13} />}
+								onClick={() => setLifecycleOpen((o) => !o)}
+							>
+								{lifecycleOpen ? 'Hide editor' : def.lifecycle ? 'Edit lifecycle' : 'Set up lifecycle'}
+							</Button>
+						)}
+					</Group>
+					{lifecycleSummary.length > 0 ? (
+						<Stack gap={2}>
+							{lifecycleSummary.map((line, i) => (
+								<Text key={`${i}-${line}`} size="xs" c="dimmed">
+									• {line}
+								</Text>
+							))}
+						</Stack>
+					) : (
+						<Text size="xs" c="dimmed">
+							Control allowed status changes, required fields per step, and approval gates for{' '}
+							{rt.pluralLabel.toLowerCase()}.
+						</Text>
+					)}
+					{!onOpenLifecycle && (
+						<Collapse expanded={lifecycleOpen}>
+							<Divider my="xs" />
+							<LifecycleEditor ws={ws} app={app} recordType={recordType} />
+						</Collapse>
+					)}
+				</Stack>
+			</Paper>
 		</Stack>
 	);
 }
