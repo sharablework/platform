@@ -1,6 +1,6 @@
 # Sharable — Platform Specification
 
-Status: v1.6 for team review · 2026-12-15
+Status: v1.7 · 2026-12-20
 Product name: **Sharable** (repository: `sharablework/platform`). Package scope: `@sharablework/*` (including `@sharablework/extension-sdk` and `@sharablework/ui`). CLI: `sharable`.
 
 This document specifies the Sharable platform architecture, contracts, and invariants.
@@ -275,42 +275,43 @@ The system has three planes:
 ### 3.3 Platform repository layout (GitHub)
 
 ```
-platform/        # the Sharable platform monorepo
+platform/        # the Sharable platform monorepo (sharablework/platform)
   packages/
     metadata/            # zod schemas for every definition, JSON Schema export, validators, resolve(),
-                         # schemaFor(), filter AST, type generation, app package format,
-                         # classifyChange(), resolveLock(). Browser-safe.
-    expressions/         # CEL wrapper, function library, type checker. Browser-safe.
+                         # schemaFor(), filter AST, app package format, classifyChange(), resolveLock(),
+                         # composable theme schemas, declarative connectOptions/brand types. Browser-safe.
+    expressions/         # CEL wrapper, Liquid templates, conformance suite. Browser-safe.
     platform/            # port interfaces only
-    platform-cloud/      # AWS host
-    platform-local/      # local single-process host
-    database/            # Kysely, migrations, scoped repositories, RLS
+    platform-cloud/      # AWS host (Bedrock, S3, KMS, SES, Lambda, CodeBuild, CloudFront, Fargate)
+    platform-local/      # local single-process and test host
+    database/            # Kysely schema, numbered migrations (0001–0037), scoped repositories, RLS
     core/                # domain services: definitions, assets (drafts, versions, change classification,
                          # resolver, dependency graph, upgrade notices), app versions, records (data plane),
-                         # governance (policies, audience), proposals, explain
-    pipelines/           # streams, runs, reconciler, health, transforms
-    builds/              # build orchestration, artifact store, deploy (Lambda, CloudFront)
-    github-sync/         # optional customer GitHub export/sync (§8.6)
-    mcp/                 # tool registry, surfaces, widgets
-    api/                 # Hono app
-    connector-sdk/       # @sharablework/connector-sdk (npm)
-    extension-sdk/       # @sharablework/extension-sdk (npm)
-    extension-runtime/   # Lambda dispatcher shim, component host + iframe bridge, render worker
-    renderer/            # framework-neutral view models + UiAdapter contract
+                         # record trails, machine model, governance (policies, audience), proposals, explain,
+                         # pipelines, functions/builds, connections/catalog, GitHub sync, sharing
+    api/                 # Hono app: auth, Admin API, Data API, Builder MCP, App MCP, widgets, SCIM, sites
+    connector-sdk/       # @sharablework/connector-sdk (npm, Apache-2.0)
+    extension-sdk/       # @sharablework/extension-sdk (npm, Apache-2.0)
+    migrator/            # in-place Supabase migration blueprint, scanner handoff, RLS lockdown SQL
+    slack/               # pluggable Slack extension (Work Objects, App Home, modals, MCP bridge)
+    renderer/            # framework-neutral client, data hooks, form state
     ui/                  # Sharable UI kit (@sharablework/ui): Radix + Tailwind components, motion presets,
                          # theme → CSS variables (§7.6, §7.10); used by runtime, components and widgets
-    design-system/       # tokens: Mantine theme for the Studio, CSS variables for ui
-    runtime/             # App Runtime: the UiAdapter on ui; its own bundle (§7.7)
-    web/                 # Studio (Mantine); mounts runtime for the preview
-    cli/                 # @sharablework/cli (npm)
-    test/                # test hosts, fixtures, API test helpers
-  connectors/
-    salesforce/  postgres/  snowflake/  csv/  google-sheets/  airtable/
+    runtime/             # App Runtime: renders every app on ui; its own bundle (§7.7), no Mantine
+    machine/             # 3D Spatial Inspect world (CSS 3D floors, transaction replay, HUD); its own bundle
+    web/                 # Workspace home, Build with AI, Design mode, Admin area (Mantine),
+                         # shared-app entry (runtime only), component sandbox, Playwright checks
+    cli/                 # @sharablework/cli (npm, Apache-2.0)
+    test/                # test hosts, fixtures, API/MCP/CLI/security & architecture invariant tests
   skills/
     app-builder/         # SKILL.md + references (§10.5)
-  deploy/                # OpenTofu: accounts, networking, platform, runtime, build, audit
-  .github/workflows/     # platform CI/CD
+  plugin/                # Claude Code plugin packaging
+  deploy/                # OpenTofu: bootstrap, modules, cells/dev
+  .github/workflows/     # platform CI/CD, infra plan, dev deploy, package publishing
   docs/
+
+# Official connectors (Apache-2.0) live in their own repository: sharablework/connectors
+# Consumed as @sharablework/connector-{salesforce,google-sheets,airtable,snowflake,supabase}
 ```
 
 ### 3.4 Non-functional targets (initial)
@@ -344,7 +345,9 @@ A connector is a **stateless HTTP service**, or locally an in-process module tha
 interface ConnectorManifest {
   name: string;                 // 'salesforce'
   label: string;
-  iconUrl: string;
+  iconUrl?: string;
+  brand?: ConnectorBrand;       // iconUrl + buttonStyle ('branded-light' | 'default') for generic connect UI
+  connectOptions?: ConnectOptionField[]; // declarative inline/advanced options (boolean, domain, select, text, url)
   contractVersion: '1';
   auth: { kind: 'oauth2' | 'apiKey' | 'basic' | 'none'; scopes?: string[] };
   capabilities: {
@@ -969,8 +972,8 @@ Simple mode is the Studio for makers. It shows **the app itself**, running on th
 - **Publish** is one button. Version history is a timeline of plain-language summaries with **Restore**, and **Undo** reverts the last edit.
 - **One model underneath.** Every simple-mode edit is a definition edit through the same `apply…` functions as the builder tools (§10.5). It lands in the change log with `origin: 'studio'`, and it is visible in Advanced and in the package files. There is no separate "simple" data model.
 - **When code exists.** Custom blocks and automations appear as blocks with a description written by the AI and a **Change with AI** action; their code is under Advanced.
-- **Look and feel.** One panel sets the app's theme (§7.10): a personality to start from, then the accent colour, corners, density, font, light or dark, and logo, each shown live on the app. Changes made in quick succession are saved one after another and show at once, so a second change never undoes the first.
-- **The builder's bar.** The app is shown in a card; everything around the card is Sharable's. The builder's tools are in one bar on Sharable's canvas above the card, never in the app's own header: the app's name and the data the preview runs on (real or sandbox), **Preview as**, **App settings** (while editing), the **Edit** switch, **Open in Studio** and **Publish…**. On the build page the bar is in line with the chat's header, and is the only place the Studio is offered; the preview opened on its own has the same bar and card.
+- **Look and feel.** One composable theme editor sets the app's theme (§7.10): a personality to start from, then accent colour, neutral tone, sidebar style (`navStyle`), card elevation (`surface`), corners, density, font (20 curated web fonts), light or dark, motion and logo, each shown live on the app. In **Build with AI**, Theme lives in the left chat rail beside Chat and Previous chats (standalone preview keeps a **Theme** button in the bar). Changes made in quick succession are saved one after another and show at once, so a second change never undoes the first.
+- **The builder's bar and top navigation.** The app is shown in a card; everything around the card is Sharable's. Top-bar breadcrumbs are rooted at Workspace (`<Workspace> › <App>`, `<Workspace> › Admin`, or `<Workspace> › <App> › Admin`), with inline renaming scoped strictly to the active screen. The builder's tools sit in one bar on Sharable's canvas above the card, never in the app's own header: the **View / Edit / Inspect** icon mode switcher, **Collaborate** (builder invites), **Publish** (with audience picker), the **Advanced** drawer button (Versions & rollback, Sharing & compliance, Roles & rules, Connect & API, How this app works, Files & GitHub sync, General, and Notices), and top-right **Admin**, notifications, and account navigation. Legacy `/w/:ws/studio/*` URLs redirect seamlessly into Build with AI or Workspace Admin.
 - **The app's menu** has no way back to the list of apps: inside an app, people are in that app. Its width can be dragged (or set with the arrow keys) between 200 and 420 px, kept per browser, as well as collapsed to icons. "Make it feel more playful" or "use our brand colours from acme.com" works in the chat.
 
 ### 7.9 Experience standard
@@ -1177,10 +1180,12 @@ An app's look is a small set of values in its definition, never CSS. The theme b
 interface AppTheme {
   personality?: 'calm' | 'professional' | 'playful' | 'bold';  // sets defaults for everything below; default professional
   accent?: string;          // 'sharable' (the default), a palette name ('indigo', 'teal', …) or a brand colour as hex
-  neutral?: 'plum' | 'slate' | 'stone' | 'zinc';               // default plum, the brand's
+  neutral?: 'plum' | 'slate' | 'stone' | 'zinc';               // default set by personality
+  navStyle?: 'blended' | 'subtle' | 'tinted' | 'dark' | 'accent'; // sidebar treatment; 'accent' derives a deep accent rail
+  surface?: 'flat' | 'bordered' | 'elevated';                  // card hairline, crisp border, or soft elevation
   radius?: 'none' | 'small' | 'medium' | 'large' | 'full';
   density?: 'compact' | 'comfortable' | 'spacious';
-  font?: 'inter' | 'geist' | 'rounded' | 'serif' | 'mono';     // a curated, self-hosted list
+  font?: ThemeFont;         // 20 curated web fonts: 5 self-hosted core presets + 15 on-demand Google Fonts
   colorScheme?: 'auto' | 'light' | 'dark';
   motion?: 'subtle' | 'standard' | 'lively';                    // §7.9.3
   logo?: string;            // an app file
@@ -1188,20 +1193,31 @@ interface AppTheme {
 ```
 
 - **Colour scales are generated.** From the accent, the kit builds a full scale in OKLCH for light and dark, and checks contrast for text, chips and focus rings. A brand colour that fails is darkened or lightened just enough to pass.
-- **The Sharable brand is every app's default look** (D50). Its plum neutral is designed surfaces rather than a generated scale: light mode is warm paper (`#FAF7F5`) under white cards, dark mode is plum-black (`#160C1A`) under `#211426` cards, with plum-tinted borders and text. The `sharable` accent gives berry buttons and links (`#883183` on light, `#9B3D95` on dark: the rail's plum turned up) and a sky focus ring (`#34B0D8`). **Every colour sits in the logo's band**: no palette is more vivid than the logo's colours, and hues lean warm, so any two sit together (the brand doc's electric violet `#7C3AED` and orchid `#A855F7` were brighter and cooler than everything else and were changed to berry and `#A55DBF`). The logo's colours are the bases of the green, amber, sky and red palettes. Every chip follows one recipe: a soft tint of its hue, text in the same hue (luminous on dark), the colour itself as the dot; grey chips are plum-grey. Danger, success and warning come from crimson, mint and marigold; charts in the brand use the logo's colours; the Studio's Mantine colours come from the same palettes. Brand colours that fail contrast (muted text, the sky ring on light pages) move just enough to pass, like any other colour. Light or dark still follows the person's device.
-- **Personalities** are named sets of defaults, all in the brand's colours, that look clearly different from each other: each sets corners, font, density and motion, and also the app's menu and its page titles. `calm`: large corners, Geist, spacious, subtle motion, a menu that is the page itself and lighter titles. `professional`: small corners, Inter, compact, subtle motion, a tinted menu with a line and smaller titles. `playful`: round controls, the rounded font, comfortable, lively motion, a menu tinted with the accent and heavy titles. `bold`: square corners, Geist, comfortable, standard motion, a deep menu with light text (the brand's rail plum) and big, tight, heavy titles. Settings the maker changes override the personality. Picking a personality in the Look and feel panel resets corners, density, font and motion to it, and keeps the colour, light or dark and the logo; each personality's card shows a small picture of it drawn from those values.
+- **The Sharable brand is every app's default accent** (D50). Its plum neutral is designed surfaces rather than a generated scale: light mode is warm paper (`#FAF7F5`) under white cards, dark mode is plum-black (`#160C1A`) under `#211426` cards, with plum-tinted borders and text. The `sharable` accent gives berry buttons and links (`#883183` on light, `#9B3D95` on dark: the rail's plum turned up) and a sky focus ring (`#34B0D8`). **Every colour sits in the logo's band**: no palette is more vivid than the logo's colours, and hues lean warm, so any two sit together (the brand doc's electric violet `#7C3AED` and orchid `#A855F7` were brighter and cooler than everything else and were changed to berry and `#A55DBF`). The logo's colours are the bases of the green, amber, sky and red palettes. Every chip follows one recipe: a soft tint of its hue, text in the same hue (luminous on dark), the colour itself as the dot; grey chips are plum-grey. Danger, success and warning come from crimson, mint and marigold; charts in the brand use the logo's colours; the Studio's Mantine colours come from the same palettes. Brand colours that fail contrast (muted text, the sky ring on light pages) move just enough to pass, like any other colour. Light or dark still follows the person's device.
+- **Personalities** are named sets of defaults, all starting in the `sharable` brand accent, that look clearly different from each other across neutral tone, sidebar style, card surface, corners, font, density and motion:
+  - `calm`: warm `stone` neutral, `blended` menu, `flat` cards, large corners, `serif`, spacious, subtle motion.
+  - `professional`: cool `slate` neutral, `subtle` menu, `bordered` cards, small corners, `inter`, compact, subtle motion.
+  - `playful`: `plum` neutral, `tinted` menu, `elevated` cards, round (`full`) corners, `rounded`, comfortable, lively motion.
+  - `bold`: `zinc` neutral, deep `accent` menu, `bordered` cards, square (`none`) corners, `geist`, comfortable, standard motion.
+  Settings the maker changes override the personality. Picking a personality resets those axes to its defaults while keeping the accent colour, light/dark scheme and logo; each personality card shows a small live preview.
+- **Web fonts.** The 5 core preset fonts (`inter`, `geist`, `rounded`, `serif`, `mono`) are self-hosted via `@fontsource-variable`; 15 additional curated web fonts (`plus-jakarta`, `dm-sans`, `manrope`, `work-sans`, `ibm-plex-sans`, `open-sans`, `roboto`, `lato`, `montserrat`, `poppins`, `outfit`, `space-grotesk`, `playfair`, `lora`, `merriweather`) load on demand when selected so the first-view bundle stays under 250 KB.
 - **Workspace brand.** A workspace can set a brand (accent, logo, font). New apps start from it, and the AI uses it unless the maker asks otherwise.
 - **In MCP hosts**, widgets follow the host's light or dark mode and keep the app's accent.
 - **Compatibility.** The earlier `theme.primaryColor` reads as `accent`. `density: 'compact' | 'comfortable'` keeps its meaning. An app with no theme gets `professional` with the workspace brand.
 - A theme change is an ordinary definition edit: it is in the change log, shown in the preview at once, and published like any other change.
 
-### 7.11 The machine: the admin area as an object
+### 7.11 The machine: unified 3D Spatial Inspect
 
-**An app's home in the Studio is the app itself, drawn as a machine** (D41). Every app is built from the same few kinds of building block (§1), so the Studio draws those blocks as physical objects on stacked layers. People see the whole app at once, take it apart, lift out a layer, open a block, and never leave that space. The settings that today sit in tabs and lists open from the block they belong to. A simple app is a small object and a complex app a large machine, made of pieces that look the same in every app, so people recognise them as they build more, and can see what they have made.
+**Inspecting an app happens directly inside Build with AI via the View / Edit / Inspect switcher** (D41, evolved in v1.7). The underlying machine API (`Machine` in `@sharablework/metadata`) still models all 6 canonical layers (`surfaces`, `views`, `logic`, `types`, `tables`, `storage`) and their wires, while the interactive 3D Spatial Inspect world (`packages/machine`) projects them into a clean **3-to-4-floor architectural building** linked seamlessly to the live app screen:
 
-The machine is drawn from the definitions, never by hand: every app has one, kept up to date with each edit.
+1. **Floor 1 — Screens & Summaries** ("what people see"): pages, lists, forms, record pages and summaries, with the active live screen leaning smoothly back from 1:1 into Floor 1 (and flying back forward when closing Inspect).
+2. **Floor 2 — Engine Room** ("rules, formulas & automations"): validation rules as physical gates, formulas as calculators, data types, workspace data rules as privacy shields, and automations/actions/endpoints/custom blocks.
+3. **Floor 3 — Data Vaults** ("where records live"): native tables, live/synced table vaults (with stored row counts), and data flows.
+4. **Floor 4 — External Systems** ("connected apps & databases"): shown automatically beneath Floor 3 whenever the app connects to external systems (Salesforce, Snowflake, Google Sheets, Airtable, custom connectors).
 
-#### 7.11.1 Layers and blocks
+Only real captured write transactions appear as curved port-to-port flow lines passing through each block, and clicking any flow line or dot plays that transaction step-by-step across Floors 1 → 2 → 3 (→ 4). Clicking any block zooms into its configuration editor in place. At the workspace level, **Admin Overview** (`/w/:ws/workspace`) provides a matching flat architectural map linking Connections, Shared Tables, Tables, Data Flows, Library, Team, and Governance.
+
+#### 7.11.1 Underlying machine layers and blocks
 
 Layers from the bottom up, in the order a record travels in reverse:
 
@@ -2922,6 +2938,7 @@ None at v1.1. Every question raised during drafting is decided above. Two engine
 | v0.2 | Code extensibility (TypeScript functions, components, connectors), LLM code generation, AWS infrastructure, pages and dashboards, data governance. |
 | v0.3 | GitHub manages the Sharable platform's own code, and customer app versioning is Sharable's own, with optional GitHub export. Publishing is never blocked; governance caps the audience instead. Working name: Sharable. |
 | v0.4 | All low-code primitives are shared, versioned assets, with pins, change classification, impact preview, upgrade notices and expand/contract for tables. The Sharable plugin and first-run flow, the flagship scenario and milestone M1. Connectors at scale. Decisions D20–D21. |
+| v1.7 | Post-launch UX & architecture alignment (2026-12-20): extracted official connectors to `sharablework/connectors`; SDK-driven declarative `connectOptions` and `brand` metadata (shared via `@sharablework/metadata`); composable theme system (`navStyle`, `surface`, 20 curated web fonts, updated personality defaults); unified Build with AI navigation (Workspace-rooted breadcrumbs, View / Edit / Inspect switcher, Theme in chat rail, Collaborate & Advanced drawer, Admin Overview architectural diagram); 3D Spatial Inspect projected into 3–4 floors (`Screens & Summaries → Engine Room → Data Vaults → External Systems`) with live-view flight transitions and rule gates / formula calculators. |
 | v1.6 | Sharing with people (§11.6): one Share pipeline everywhere, the live access list, sharing inside apps with record grants, passwordless invites, links that hold the whole screen, Request access, Phase 9 in the delivery plan, decisions D46–D49. |
 | v1.5 | Motion (§7.9.3): presets for every moment, the catalogue of where motion goes in every app, stronger levels, decision D45. |
 | v1.4 | The machine (§7.11) and record trails (§12.9), Phase 8 in the delivery plan, decisions D41–D43. |

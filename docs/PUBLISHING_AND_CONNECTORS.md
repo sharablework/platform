@@ -1,12 +1,12 @@
-# Publishing `@sharablework/*` Packages & Extracting `connectors/*`
+# Publishing `@sharablework/*` Packages & Official Connectors
 
-This guide covers the automated npm build/publish pipeline for all Apache-2.0 `@sharablework/*` packages and the steps to extract `connectors/*` into a standalone `sharablework/connectors` repository.
+This guide covers the automated build/publish pipeline for the Apache-2.0 `@sharablework/*` packages in `sharablework/platform` and how the standalone [sharablework/connectors](https://github.com/sharablework/connectors) repository integrates with the platform.
 
 ---
 
-## 1. Publishable Packages & Dependency Order
+## 1. Publishable Packages in `sharablework/platform`
 
-Ten Apache-2.0 packages are configured with compiled ESM `dist/*.js` + `dist/*.d.ts` outputs via `publishConfig.exports` (while keeping live `./src/*.ts` resolution inside the monorepo for instant dev/test feedback):
+Five Apache-2.0 SDK and CLI packages live in this repository and are configured with compiled ESM `dist/*.js` + `dist/*.d.ts` outputs via `publishConfig.exports` (while keeping live `./src/*.ts` resolution inside the monorepo for instant dev/test feedback):
 
 | Order | Package | Group | Dependencies |
 | --- | --- | --- | --- |
@@ -15,72 +15,65 @@ Ten Apache-2.0 packages are configured with compiled ESM `dist/*.js` + `dist/*.d
 | 3 | `@sharablework/connector-sdk` | `sdks` | `@sharablework/metadata`, `hono` |
 | 4 | `@sharablework/extension-sdk` | `sdks` | `zod` |
 | 5 | `@sharablework/cli` | `sdks` | *(none; exposes `sharable` CLI bin)* |
-| 6–10 | `@sharablework/connector-{salesforce,google-sheets,airtable,snowflake,supabase}` | `connectors` | `@sharablework/connector-sdk`, `@sharablework/metadata` |
+
+Official connectors (`@sharablework/connector-{salesforce,google-sheets,airtable,snowflake,supabase}`, Apache-2.0) have been extracted into their own repository, **[sharablework/connectors](https://github.com/sharablework/connectors)**, and are consumed by `packages/api` and `packages/test` as versioned packages.
 
 ---
 
-## 2. One-Time GitHub / npmjs Setup
+## 2. Registry & Authentication Setup
 
-Choose one of two authentication modes for `.github/workflows/publish-packages.yml`:
+`.github/workflows/publish-packages.yml` supports publishing to **npmjs** (default for release tags) or **GitHub Packages** (`registry: github` on manual dispatch).
 
-### Option A: Repository Secret (`NPM_TOKEN`) — Fast Setup for Initial `0.1.0` Publish
+### Option A: npmjs via Repository Secret (`NPM_TOKEN`)
 1. On npmjs.com, create a **Granular Access Token** scoped to the `@sharablework` organization with **Read and write** permissions for packages.
 2. In GitHub → **Settings → Secrets and variables → Actions → Secrets**, add `NPM_TOKEN`.
 
-### Option B: npm Trusted Publishing (OIDC, No Static Secrets)
-After each package's initial `0.1.0` exists on npmjs.com, configure **Trusted Publisher** on each package's npmjs Settings page pointing to your GitHub repo and workflow filename `publish-packages.yml`. The workflow already grants `permissions: id-token: write` and passes `--provenance`.
+### Option B: npmjs Trusted Publishing (OIDC, No Static Secrets)
+After each package's initial version exists on npmjs.com, configure **Trusted Publisher** on each package's npmjs Settings page pointing to `sharablework/platform` and workflow filename `publish-packages.yml`. The workflow already grants `permissions: id-token: write` and passes `--provenance` when targeting npmjs.
+
+### Option C: GitHub Packages (`npm.pkg.github.com`)
+Uses the workflow's built-in `GITHUB_TOKEN` (`packages: write`) with no extra secrets. Select `registry: github` when dispatching the workflow manually. While `@sharablework/connector-*` packages are hosted on GitHub Packages, developers authenticate once locally:
+
+```sh
+pnpm config set --location global "//npm.pkg.github.com/:_authToken" "$(gh auth token)"
+```
 
 ---
 
 ## 3. Running Automated Publishes
 
-### Push a Release Tag (Fully Automated)
+### Push a Release Tag (Fully Automated to npmjs)
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 `.github/workflows/publish-packages.yml` will automatically:
-1. Run `pnpm lint`, `pnpm typecheck`, and unit tests for all publishable packages.
-2. Build `dist/*.js` + `dist/*.d.ts` for all packages (`pnpm build:packages`).
-3. Publish each package in topological order with `--provenance`, automatically skipping any version already published on npmjs (idempotent).
+1. Run `pnpm lint`, `pnpm typecheck`, and unit tests for all 5 publishable packages.
+2. Build `dist/*.js` + `dist/*.d.ts` in topological order (`pnpm build:packages`).
+3. Publish each package with `--provenance`, automatically skipping any version already published on the target registry (idempotent).
 
-### Manual Dispatch (Dry Run or Scoped Publish)
+### Manual Dispatch (Dry Run, GitHub Packages, or Scoped Publish)
 In GitHub Actions → **Publish npm packages → Run workflow**:
-- `scope`: `all`, `sdks`, or `connectors`
+- `scope`: `all` or `sdks`
 - `tag`: `latest` or `next`
-- `version`: optional version override (e.g. `0.1.1` or `0.2.0-beta.1`)
+- `version`: optional version override (e.g. `0.2.0` or `0.3.0-beta.1`)
+- `registry`: `npmjs` or `github`
 - `dry_run`: `true` (verify tarballs without publishing) or `false`
 
 ### Local Verification
 ```sh
 pnpm build:packages                 # Compiles dist/ JS + .d.ts and validates all exports/bins
-pnpm publish:packages --dry-run     # Runs pnpm publish --dry-run across all 10 packages
+pnpm publish:packages --dry-run     # Runs pnpm publish --dry-run across all 5 packages
 ```
 
 ---
 
-## 4. Extracting `connectors/*` into `sharablework/connectors`
+## 4. Working with `sharablework/connectors` & Third-Party Connectors
 
-`packages/migrator` is already decoupled from `@sharablework/connector-supabase` (via `packages/migrator/src/lockdown.ts`), `packages/api/src/connectors.ts` lazily imports `@sharablework/connector-snowflake/fake`, `scripts/bundle-api.ts` detects local workspace packages dynamically, and `pnpm-workspace.yaml` excludes `@sharablework/*` from the 3-day `minimumReleaseAge` cooldown.
-
-Once `@sharablework/{expressions,metadata,connector-sdk}` `0.1.0` are live on npmjs:
-
-1. **Create `sharablework/connectors` (Apache-2.0):**
-   - Copy `connectors/*`, `LICENSE` (Apache-2.0), `tsconfig.base.json`, `biome.json`, and `scripts/{build-packages,publish-packages}.ts` (trimmed to the 5 connectors).
-   - In each connector's `package.json`, replace `"workspace:*"` with `"^0.1.0"` for `@sharablework/connector-sdk` and `@sharablework/metadata`, and update `repository.url` to `https://github.com/sharablework/connectors.git`.
-   - Include `minimumReleaseAgeExclude: ["@sharablework/*"]` in `connectors/pnpm-workspace.yaml`.
-   - Copy `.github/workflows/publish-packages.yml` (setting `scope: connectors`) and publish `0.1.0` of the 5 connectors from the new repo.
-
-2. **Cut over `sharablework/platform`:**
-   - Replace `"workspace:*"` with `"^0.1.0"` for `@sharablework/connector-{airtable,google-sheets,salesforce,snowflake,supabase}` in `packages/api/package.json` and `packages/test/package.json`.
-   - Remove the `connectors/` directory and remove `connectors/*` entries from:
-     - `pnpm-workspace.yaml`
-     - `tsconfig.json`
-     - `vitest.config.ts`
-     - `biome.json`
-     - `scripts/build-packages.ts` (keep only `sdks` group)
-   - Run `pnpm install && pnpm lint && pnpm typecheck && pnpm test && pnpm bundle:api`.
-
-3. **Plugging in third-party or remote connectors:**
-   - **In-process (npm):** Pass custom connectors to `createServer({ connectors: connectorsPort(new Map([['hubspot', handle]])) })` (merged with built-in connectors via `mergeConnectorsPorts`).
-   - **Remote HTTP service (§4.2):** Use `connectRemoteConnector({ url, token })` or `httpConnector({ url, token, manifest })` from `@sharablework/connector-sdk`.
+- **Updating an official connector:** Publish a new `@sharablework/connector-*` version from `sharablework/connectors` (using the matching `@sharablework/connector-sdk` version), then bump its dependency version in `packages/api/package.json` and `packages/test/package.json` and run `pnpm install`.
+- **Supply-chain guard:** `pnpm-workspace.yaml` excludes `@sharablework/*` from the 3-day `minimumReleaseAge` cooldown so newly published connector/SDK releases can be adopted immediately.
+- **SDK-driven connect UI (`@sharablework/connector-sdk` >= 0.2.0):** Connectors declare structured `manifest.connectOptions` (`boolean`, `domain`, `select`, `text`, `url`) and `manifest.brand` (`iconUrl`, `buttonStyle`) plus `auth.resolveOptions` / `resolveKeyOptions`. Sharable's UI renders those generically with no connector-specific frontend code.
+- **Plugging in third-party or remote connectors:**
+  - **In-process (npm):** Pass custom connectors to `createServer({ connectors: connectorsPort(new Map([['hubspot', handle]])) })` (merged with built-in connectors via `mergeConnectorsPorts`).
+  - **Remote HTTP service (§4.2):** Use `connectRemoteConnector({ url, token })` or `httpConnector({ url, token, manifest })` from `@sharablework/connector-sdk`.
+  - **Workspace custom connectors:** Built via `upsert_connector` (declarative REST or sandboxed TypeScript) and managed under Workspace Admin → **Connections → Custom connectors**.

@@ -49,13 +49,16 @@ for using its data from Claude.
 
 ### Build in the web app
 
-Type what you want to build on the home page (or on the sign-in page, before you have an account): the Studio
-assistant builds it with the same tools as Claude, with the preview beside the chat. "Ask AI" on an app's Studio page
-continues from there, and "Fix with AI" appears when publishing fails. "Start from a spreadsheet" attaches a CSV or
-Excel file: Sharable infers the columns, types and personal or financial data, and the assistant builds on it (MCP
-hosts can pass the file's contents to `preview_import` and `import_file`). The assistant needs a model: before
-`pnpm dev`, set `SHARABLE_MODEL=deepseek.v3.2` to use Amazon Bedrock with your AWS credentials and region, or set
-`ANTHROPIC_API_KEY` to use the Anthropic API.
+Type what you want to build on the Workspace home page (or on the landing/sign-in page, before you have an account):
+**Build with AI** builds it with the same tools as Claude, with a live preview beside the chat, a **View / Edit /
+Inspect** mode switcher (including 3D Spatial Inspect), **Theme** controls in the left chat rail, **Collaborate** and
+**Publish** buttons, and an **Advanced** drawer (Versions, Sharing & compliance, Roles & rules, Connect & API, How this
+app works, Files & GitHub sync, Notices). "Fix with AI" appears when publishing fails, and external systems can be
+connected directly from inline Connect cards in chat. "Start from a spreadsheet" attaches a CSV or Excel file: Sharable
+infers the columns, types and personal or financial data, and the assistant builds on it (MCP hosts can pass the file's
+contents to `preview_import` and `import_file`). The assistant needs a model: before `pnpm dev`, set
+`SHARABLE_MODEL=deepseek.v3.2` to use Amazon Bedrock with your AWS credentials and region, or set `ANTHROPIC_API_KEY`
+to use the Anthropic API.
 
 ### Work with files
 
@@ -92,7 +95,7 @@ Merging to `main` deploys the dev cell on AWS: OpenTofu applies the infrastructu
 | --- | --- |
 | `expressions` | CEL (validations, formulas, visibility) and Liquid templates, with a shared conformance suite (`@sharablework/expressions`, Apache-2.0) |
 | `metadata` | Definition schemas, `resolve()`, `schemaFor()`, change classification, data rules, display formatting, scaffolding (`@sharablework/metadata`, Apache-2.0) |
-| `database` | Kysely schema and migrations (0001–0036); one partitioned `records` table; daily-partitioned record trails; row-level security for a non-superuser app role |
+| `database` | Kysely schema and migrations (0001–0037); one partitioned `records` table; daily-partitioned record trails; row-level security for a non-superuser app role |
 | `platform` | Host ports: jobs, blobs, secrets, events, mail, models, connectors, functions, builds, domains, long runs |
 | `platform-local` | The local and test hosts: Postgres job queue, files, in-memory email outbox, child-process functions, local domains and long runs |
 | `platform-cloud` | The AWS host: Bedrock, S3, KMS, SES (when configured), Lambda, CodeBuild, CloudFront tenants, Fargate long runs (`SHARABLE_HOST=cloud`) |
@@ -105,8 +108,8 @@ Merging to `main` deploys the dev cell on AWS: OpenTofu applies the infrastructu
 | `renderer` | Headless client: data hooks, form state (same schema and CEL rules as the server) |
 | `ui` | The Sharable UI kit (`@sharablework/ui`): Radix and Tailwind components, motion presets, the theme engine |
 | `runtime` | The App Runtime: every app rendered from its definitions with the kit, to the experience standard (§7.9) |
-| `machine` | The Studio's machine view: CSS 3D layers, blocks, wires, replay and the app shelf (its own bundle) |
-| `web` | The Studio and sign-in (Mantine), design mode, the shared-app entry (runtime only), the component sandbox, and Playwright checks (`e2e/`, `e2e-real/`) |
+| `machine` | 3D Spatial Inspect world: CSS 3D 3–4 floor architecture, live transaction replay, and HUD (its own bundle) |
+| `web` | Workspace home, Build with AI, Design mode, Admin area & Overview (Mantine), sign-in, shared-app entry (runtime only), component sandbox, and Playwright checks (`e2e/`, `e2e-real/`) |
 | `cli` | `sharable login`, `apps`, `pull`, `push`, `publish`, `token`, `mcp` (`@sharablework/cli`, Apache-2.0) |
 | `test` | API, MCP, security, and CLI tests against real Postgres, plus an architecture test |
 | `@sharablework/connector-*` | Official Salesforce, Google Sheets, Airtable, Snowflake, and Supabase connectors (Apache-2.0, maintained in [sharablework/connectors](https://github.com/sharablework/connectors)) |
@@ -218,6 +221,6 @@ accounts of §15.
 ## License
 
 - **Core platform** (`packages/api`, `core`, `database`, `machine`, `migrator`, `platform*`, `renderer`, `runtime`, `slack`, `test`, `ui`, `web`, `deploy/`, `scripts/`): **Functional Source License, Version 1.1, ALv2 Future License (`FSL-1.1-ALv2`)** — see [`LICENSE`](LICENSE). You may inspect, modify, and self-host Sharable for internal business use; competing commercial use is prohibited, and each release converts to Apache 2.0 after two years.
-- **SDKs, schemas, expressions, CLI, connectors, plugin & skills** (`packages/extension-sdk`, `packages/connector-sdk`, `packages/metadata`, `packages/expressions`, `packages/cli`, `connectors/*`, `plugin/`, `skills/`): **Apache License 2.0** — see each directory's `LICENSE`.
+- **SDKs, schemas, expressions, CLI, plugin & skills** (`packages/extension-sdk`, `packages/connector-sdk`, `packages/metadata`, `packages/expressions`, `packages/cli`, `plugin/`, `skills/`): **Apache License 2.0** — see each directory's `LICENSE` (official connectors live in [sharablework/connectors](https://github.com/sharablework/connectors), also Apache-2.0).
 - **Trademarks & brand assets:** Governed by [`TRADEMARKS.md`](TRADEMARKS.md).
 - **Contributions:** Pull requests require agreeing to the Sharable Contributor License Agreement ([`CLA.md`](CLA.md); see [`CONTRIBUTING.md`](CONTRIBUTING.md)).

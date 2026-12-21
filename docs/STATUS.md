@@ -1,7 +1,7 @@
 # Status
 
 What of [the spec](SPEC.md) is built, what is switched off until someone turns it on, what is known to be missing, and
-what to do next. Last updated 2026-12-17. For trying each part by hand, see [TESTING.md](TESTING.md); for running on
+what to do next. Last updated 2026-12-20. For trying each part by hand, see [TESTING.md](TESTING.md); for running on
 AWS, see [AWS_DEPLOYMENT.md](AWS_DEPLOYMENT.md).
 
 Phases 0–9 in §17 are built. Every part below has automated tests against real Postgres (`pnpm test`); parts that talk
@@ -51,10 +51,35 @@ and functions (`sharable_app`, `sharable_ws()`), OAuth scope (`sharable`), API k
 - **Access requests and notifications:** signed-in visitors without access see **Request access** (routed to the
   builder who copied the link via `?from=`, or the app owner) and builders approve or decline from the Share dialog or
   `/w/:ws/requests/:id`. A notifications bell polls every minute and on focus in the workspace home, Studio and apps.
-- **Landing and build experience (post-Phase 9):** animated brand landing page that preserves a typed prompt across
-  sign-up/sign-in; Build page with saved chats (**Not built yet** on workspace home), `suggest_reply` tab-completion,
-  resizable preview card and single-row list toolbar; design mode settings popovers beside page blocks and direct
-  drag/resize on pages.
+- **Post-Phase 9 UX & architecture updates (2026-12-17 – 2026-12-20):**
+  - **Connectors extracted & SDK-driven connect UX:** official connectors (`salesforce`, `google-sheets`, `airtable`,
+    `snowflake`, `supabase`) moved to [sharablework/connectors](https://github.com/sharablework/connectors) and are
+    consumed as `@sharablework/connector-*` packages. `@sharablework/connector-sdk` 0.2.0 + `@sharablework/metadata`
+    added declarative `manifest.connectOptions` and `manifest.brand` (migration `0037_connection_options`), driving
+    generic inline/Advanced connect controls (sandbox toggles, My Domain inputs, branded buttons) with zero
+    connector-specific OAuth UI code. In-chat `connect` prompt cards + popup OAuth flow let makers connect systems
+    without leaving Build with AI; `CatalogService` sanitizes vendor field names and constraints on browse/install;
+    Custom Connectors now have a dedicated section in Workspace Admin → Connections.
+  - **Unified Build with AI, breadcrumbs & Admin Overview:** Studio app management consolidated into Build with AI
+    (`/w/:ws/build`): top-bar breadcrumbs are rooted at Workspace (`<Workspace> › <App>`, `<Workspace> › <App> › Admin`)
+    with inline renaming scoped to the active screen; the preview toolbar offers the **View / Edit / Inspect** icon
+    mode switcher, promoted **Collaborate** and **Publish** buttons, and a direct **Advanced** drawer (Versions &
+    rollback, Sharing & compliance, Roles & rules, Connect & API, How this app works, Files & GitHub sync, General,
+    Notices). **Theme** moved into the animated left chat rail beside Chat and Previous chats (standalone preview keeps
+    a Theme button). Workspace Admin (`/w/:ws/workspace`) opens on an interactive **Admin Overview** architectural map.
+    Legacy `/w/:ws/studio/*` routes redirect seamlessly.
+  - **Composable themes & 20 web fonts:** `AppTheme` adds `navStyle` (`blended`, `subtle`, `tinted`, `dark`, `accent`),
+    `surface` (`flat`, `bordered`, `elevated`), distinct personality defaults (`calm` → `stone`/`serif`, `professional`
+    → `slate`/`inter`, `playful` → `plum`/`rounded`, `bold` → `zinc`/`geist`), and 20 curated web fonts (5 self-hosted
+    core presets + 15 on-demand Google Fonts), while staying under the 250 KB first-view runtime budget.
+  - **3D Spatial Inspect (3–4 floors):** Inspect inside Build with AI projects the machine into 3–4 floors
+    (`Screens & Summaries → Engine Room → Data Vaults → External Systems` when connected), displays validation rules as
+    physical gates and formulas as calculators on Floor 2, traces only real captured write transactions across port-to-port
+    flow lines, and flies smoothly between 3D architecture and the 1:1 live screen.
+  - **Security & architecture hardening:** live-table and record-history masking, `url`-field protocol validation,
+    per-partition RLS on `record_trails*`, auth rate-limit header-spoofing protection, and a non-leaking cloud
+    `EventsPort` are all in place; `packages/test/tests/architecture.test.ts` enforces data-plane, runtime/UI-kit,
+    core/host, and browser-safety invariants in CI.
 
 ### Motion (after Phase 8)
 
@@ -79,19 +104,18 @@ and functions (`sharable_app`, `sharable_ws()`), OAuth scope (`sharable`), API k
   in batches every second; a save costs well under a millisecond more (checked in a test). A daily job drops
   partitions older than 7 days, except trails a legal hold keeps. The trail id of a builder's change comes back in the
   `sharable-trail` header, which is how the preview links a refused save to its trail.
-- **The machine** (`packages/machine`, its own bundle) is the **The app** tab of an app's page in the Studio, first
-  and open by default. Versions, How this app works and Files (advanced) are the only other tabs: automations, API
-  keys, webhooks and the domain are set from their blocks, and their old addresses open the machine there. The address
-  follows it (`?layer=&block=&trail=&apart=1`).
-- **Three depths (D44, revised 2026-12-14 after review):** whole machine, a layer, a block opened on the stage with
-  all its settings; clicks go in, empty space, Esc or the breadcrumb come back out. Blocks are chips on boards.
-- **Where the build differs from §7.11:** a block's definition isn't shown under Advanced. **Used by** names the other
-  apps without linking to their machines, and a workspace data flow or connection can't yet name the apps using it
-  (there is no lookup for that). A summary has no editor of its own (it is changed on its dashboard or by the AI); a
-  custom block's code is shown, not edited; storage has nothing to set. The Data API's and AI assistants' audience
-  pickers don't offer specific people. **Add** on a layer opens design mode (views and pages), Connections (storage),
-  or the assistant with a first message (the other layers). The workspace home shows only the apps a person can open,
-  and the counts of what moved through an app today are for builders only.
+- **The machine / 3D Inspect** (`packages/machine`, its own bundle) opens directly inside **Build with AI** (and
+  standalone Preview) via the **Inspect** button in the View / Edit / Inspect switcher, projecting the 6 canonical
+  machine layers into 3–4 interactive 3D floors (`Screens & Summaries → Engine Room → Data Vaults → External Systems`
+  when connected). Validation rules render as physical gates and formulas as calculators on Floor 2; clicking any block
+  opens its full settings in place. Legacy `/w/:ws/studio/apps/:app/*` routes redirect into Build with AI (`?inspect=1`
+  or `?panel=…`).
+- **Where the build differs from §7.11:** a block's raw definition isn't shown under Advanced inside Inspect. **Used by**
+  names the other apps without linking to their machines, and a workspace data flow or connection can't yet name the
+  apps using it (there is no lookup for that). A summary has no editor of its own (it is changed on its dashboard or by
+  the AI); a custom block's code is shown, not edited; storage has nothing to set. The Data API's and AI assistants'
+  audience pickers don't offer specific people. The workspace home shows only the apps a person can open, and the counts
+  of what moved through an app today are for builders only.
 - **Speed checks are calibrated.** GitHub's runners vary too much from run to run for a fixed budget, so the speed
   checks first time a fixed piece of work and judge what they measure as it would be on a reference laptop (8 ms of
   main-thread work per frame; the grid takes about 3 ms, the machine with 150 blocks under 1 ms).
@@ -102,8 +126,10 @@ and functions (`sharable_app`, `sharable_ws()`), OAuth scope (`sharable`), API k
   first view stays under the 250 KB gzipped budget (about 240 KB, checked in CI); record pages, forms, dashboards,
   charts, the board and calendar, and the date picker load when first used, and are fetched while the browser is idle.
   The Studio stays on Mantine and mounts the runtime for the preview, with the design panel beside it.
-- **Themes.** An app's look is `theme` in its definition: a personality (calm, professional, playful, bold) and
-  optional accent (palette or brand colour), neutral, corners, density, font, light or dark, motion and logo. Colour
+- **Themes.** An app's look is `theme` in its definition: a personality (`calm`, `professional`, `playful`, `bold`)
+  and optional `accent` (palette or brand colour), `neutral` (`plum`, `slate`, `stone`, `zinc`), `navStyle` (`blended`,
+  `subtle`, `tinted`, `dark`, `accent`), `surface` (`flat`, `bordered`, `elevated`), `radius`, `density`, `font` (20
+  curated web fonts: 5 self-hosted core presets + 15 on-demand Google Fonts), `colorScheme`, `motion` and `logo`. Colour
   scales are generated in OKLCH and every text colour is checked for 4.5:1 contrast. Apps from before themes keep
   their colour. A workspace brand (`set_workspace_brand`) is the default.
 - **Design review.** `review_design` checks an app against the checklist in §7.9.9 and names the fix for each finding;
@@ -190,9 +216,9 @@ These pass their tests against fakes or stand-ins; their first real run is still
   automatically.
 
 - **Phase 8 leftovers:** the machine has no phone layout (it shows on desktop widths); the assistant doesn't open a
-  trail itself when a maker asks why something happened in the Studio (Claude does, with the builder tools); a data
-  type's formulas and roles show in its summary, not as parts inside the block; a table shared from another workspace
-  doesn't link to its owner's machine.
+  trail itself when a maker asks why something happened in Build with AI (Claude does, with the builder tools); roles
+  show in a data type's summary rather than as separate parts on Floor 2 (rules and formulas now appear as physical
+  gates and calculators); a table shared from another workspace doesn't link to its owner's machine.
 - **Phase 9 leftovers & auth:** no Google or Microsoft OAuth sign-in yet (sign-in supports email link, 6-digit code,
   password and company SSO); no account settings page for invited people to add a password; `test:real` isn't wired
   into `.github/workflows/ci.yml` yet.
@@ -248,9 +274,9 @@ In this order:
 4. **Wire SES in Terraform (`deploy/`).** `MailPort` and the sharing/sign-in email templates are built, but cloud cells
    still need SES identity, IAM permissions and `SHARABLE_MAIL_FROM` before real emails send; after that, email admin
    setup, upgrade and webhook notices, enforce single sign-on and add SCIM groups.
-5. **Address the high-priority security and correctness findings** in [REVIEW.md](REVIEW.md) (especially live-table and
-   history masking, `url`-field XSS, trail partition RLS, rate-limit key spoofing, Fargate long-run egress SG, and the
-   cloud `EventsPort` memory leak) before onboarding external users.
+5. **Production infrastructure hardening** (see [AWS_DEPLOYMENT.md](AWS_DEPLOYMENT.md#production-hardening-checklist)):
+   add TCP 443 egress or VPC endpoints for the Fargate long-runner security group before enabling `enable_long_runs`,
+   add strict security response headers on `/api/*` CloudFront behaviors, and wire `test:real` into CI.
 6. **Staging and prod cells**, with the build and runtime accounts split out, before anyone outside the team uses it.
 7. **Try the machine with makers**: open an app's home, take it apart, replay a refused save, and see whether
    people find their way from a block to the thing they wanted to change.

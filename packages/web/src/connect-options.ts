@@ -3,58 +3,9 @@
  * Keeps `packages/web` free of connector-specific UI logic so every connector (Salesforce, Snowflake, Zendesk,
  * regional SaaS, self-hosted APIs, …) drives its own inline and Advanced options straight from the SDK.
  */
+import type { ConnectOptionField, ConnectOptionWhen, ConnectorBrand } from '@sharablework/metadata';
 
-export interface ConnectOptionWhen {
-	field: string;
-	equals: string | boolean;
-	prefix?: string;
-	suffix?: string;
-	placeholder?: string;
-	hidden?: boolean;
-}
-
-export type ConnectOptionField =
-	| {
-			name: string;
-			kind: 'boolean';
-			label: string;
-			default?: boolean;
-			placement?: 'inline' | 'advanced';
-	  }
-	| {
-			name: string;
-			kind: 'domain';
-			label: string;
-			required?: boolean;
-			prefix?: string;
-			suffix?: string;
-			placeholder?: string;
-			stripSuffixes?: string[];
-			when?: ConnectOptionWhen[];
-			placement?: 'inline' | 'advanced';
-	  }
-	| {
-			name: string;
-			kind: 'select';
-			label: string;
-			required?: boolean;
-			options: { value: string; label: string }[];
-			default?: string;
-			placement?: 'inline' | 'advanced';
-	  }
-	| {
-			name: string;
-			kind: 'text' | 'url';
-			label: string;
-			required?: boolean;
-			placeholder?: string;
-			placement?: 'inline' | 'advanced';
-	  };
-
-export interface ConnectorBrand {
-	iconUrl?: string;
-	buttonStyle?: 'branded-light' | 'default';
-}
+export type { ConnectOptionField, ConnectOptionWhen, ConnectorBrand };
 
 export type ConnectOptionValues = Record<string, string | boolean>;
 
