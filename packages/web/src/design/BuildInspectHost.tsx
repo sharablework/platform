@@ -18,6 +18,7 @@ import type {
 	MachineActivity,
 	MachineBlock,
 	PageDef,
+	ResolvedRecordType,
 	TrailDetail,
 	TrailSummary,
 	TrailWindow,
@@ -45,11 +46,55 @@ import { WebhooksView } from '../studio/WebhooksView.tsx';
 import { AppLookPanel } from './AppPanels.tsx';
 import { FieldPanel } from './FieldPanel.tsx';
 import { LayoutPanel } from './LayoutPanel.tsx';
+import { LifecycleEditor } from './LifecycleEditor.tsx';
 import { ListPanel } from './ListPanel.tsx';
 import { BlockPanel, PagePanel } from './PagePanels.tsx';
 import { RolesPanel } from './RolesPanel.tsx';
 import { RulesPanel } from './RulesPanel.tsx';
 import { useSaveDefinition } from './useDefinition.ts';
+
+function DataTypeTabs({
+	ws,
+	app,
+	name,
+	rt,
+	defaultTab,
+}: {
+	ws: string;
+	app: string;
+	name: string;
+	rt?: ResolvedRecordType;
+	defaultTab: string;
+}) {
+	const [tab, setTab] = useState<string | null>(defaultTab);
+	useEffect(() => {
+		setTab(defaultTab);
+	}, [defaultTab]);
+	return (
+		<Tabs value={tab} onChange={setTab} keepMounted={false}>
+			<Tabs.List mb="md">
+				<Tabs.Tab value="rules">Checks before saving</Tabs.Tab>
+				<Tabs.Tab value="lifecycle">Lifecycle &amp; approvals</Tabs.Tab>
+				{rt?.table && <Tabs.Tab value="fields">Fields &amp; formulas</Tabs.Tab>}
+				<Tabs.Tab value="roles">Who can do what</Tabs.Tab>
+			</Tabs.List>
+			<Tabs.Panel value="rules">
+				<RulesPanel ws={ws} app={app} recordType={name} onOpenLifecycle={() => setTab('lifecycle')} />
+			</Tabs.Panel>
+			<Tabs.Panel value="lifecycle">
+				<LifecycleEditor ws={ws} app={app} recordType={name} />
+			</Tabs.Panel>
+			{rt?.table && (
+				<Tabs.Panel value="fields">
+					<TableEditor ws={ws} table={rt.table.name} defaultTab="fields" withShare />
+				</Tabs.Panel>
+			)}
+			<Tabs.Panel value="roles">
+				<RolesPanel ws={ws} app={app} onPreviewAs={() => {}} />
+			</Tabs.Panel>
+		</Tabs>
+	);
+}
 
 function StudioBlockConfig({
 	ws,
@@ -159,26 +204,21 @@ function StudioBlockConfig({
 				return <PagePanel ws={ws} app={app} page={name.replace(/^form:/, '')} />;
 			case 'dataType': {
 				const rt = runtimeEnv?.runtime.recordTypes[name];
-				const defaultTab = opts?.node?.kind === 'formula' && rt?.table ? 'fields' : 'rules';
+				const defaultTab =
+					opts?.node?.kind === 'formula' && rt?.table
+						? 'fields'
+						: opts?.node?.id.startsWith('lifecycle:')
+							? 'lifecycle'
+							: 'rules';
 				return (
-					<Tabs key={`${block.ref}:${defaultTab}`} defaultValue={defaultTab} keepMounted={false}>
-						<Tabs.List mb="md">
-							<Tabs.Tab value="rules">Checks before saving</Tabs.Tab>
-							{rt?.table && <Tabs.Tab value="fields">Fields &amp; formulas</Tabs.Tab>}
-							<Tabs.Tab value="roles">Who can do what</Tabs.Tab>
-						</Tabs.List>
-						<Tabs.Panel value="rules">
-							<RulesPanel ws={ws} app={app} recordType={name} />
-						</Tabs.Panel>
-						{rt?.table && (
-							<Tabs.Panel value="fields">
-								<TableEditor ws={ws} table={rt.table.name} defaultTab="fields" withShare />
-							</Tabs.Panel>
-						)}
-						<Tabs.Panel value="roles">
-							<RolesPanel ws={ws} app={app} onPreviewAs={() => {}} />
-						</Tabs.Panel>
-					</Tabs>
+					<DataTypeTabs
+						key={`${block.ref}:${defaultTab}`}
+						ws={ws}
+						app={app}
+						name={name}
+						rt={rt}
+						defaultTab={defaultTab}
+					/>
 				);
 			}
 			case 'surface':
