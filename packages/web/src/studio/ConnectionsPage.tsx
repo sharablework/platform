@@ -40,20 +40,39 @@ import {
 	defaultConnectOptions,
 } from '../connect-options.ts';
 import { openOAuthPopup, popupReturnTo, waitForOAuthPopup } from '../oauth-popup.ts';
-import { useMe } from '../session.tsx';
+import { canBuild, useMe } from '../session.tsx';
 import { type AdminRequestView, MessageToAdmin } from './AdminRequestPage.tsx';
 import { GitHubConnect } from './GitHubPanel.tsx';
 
 interface Available {
 	name: string;
+	definitionName?: string;
 	label: string;
 	site?: { label: string; placeholder: string; help: string };
 	connectOptions?: ConnectOptionField[];
 	brand?: ConnectorBrand;
-	/** Custom connectors: how they connect, and where to find the key. */
+	/** Custom connectors: how they connect, where they call, and where to find the key. */
 	auth?: string;
 	help?: string;
+	baseUrl?: string;
+	missingSecret?: string;
 	custom?: boolean;
+}
+
+function customAuthLabel(auth?: string): string {
+	if (auth === 'apiKey') return 'API key';
+	if (auth === 'oauth2') return 'OAuth';
+	if (auth === 'none') return 'No sign-in';
+	return 'Custom';
+}
+
+function customHostSummary(baseUrl?: string): string | undefined {
+	if (!baseUrl) return undefined;
+	try {
+		return new URL(baseUrl).hostname;
+	} catch {
+		return baseUrl;
+	}
 }
 
 /** Connect with an API key: typed here, tried once, kept encrypted; never shown again. */
@@ -233,6 +252,7 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 	const me = useMe();
 	const role = me.data?.workspaces.find((w) => w.slug === ws)?.role;
 	const admin = role === 'owner' || role === 'admin';
+	const builder = canBuild(role);
 	const [adding, setAdding] = useState<Connection | null>(null);
 	const envs = useQuery({
 		queryKey: ['environments', ws],
@@ -346,6 +366,30 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 		onSuccess: () => qc.invalidateQueries({ queryKey: key }),
 		onError: (e) => notifications.show({ color: 'red', message: (e as Error).message }),
 	});
+	const connectNoAuth = useMutation({
+		mutationFn: (connector: string) =>
+			api.post<{ connection: string }>(`/api/admin/v1/w/${ws}/connections/start${envQuery}`, {
+				connector,
+				noAuth: true,
+			}),
+		onSuccess: (_r, connector) => {
+			const label = q.data?.available.find((x) => x.name === connector)?.label ?? connector;
+			notifications.show({ color: 'teal', message: `${label} is connected.` });
+			void qc.invalidateQueries({ queryKey: ['connections', ws] });
+		},
+		onError: (e) => notifications.show({ color: 'red', title: "Couldn't connect", message: (e as Error).message }),
+	});
+	const removeCustom = useMutation({
+		mutationFn: (a: Available) => {
+			const defName = a.definitionName ?? a.name.replace(/-/g, '_');
+			return api.delete(`/api/admin/v1/w/${ws}/connectors/${encodeURIComponent(defName)}`);
+		},
+		onSuccess: (_r, a) => {
+			notifications.show({ color: 'teal', message: `Removed custom connector ${a.label}.` });
+			void qc.invalidateQueries({ queryKey: ['connections', ws] });
+		},
+		onError: (e) => notifications.show({ color: 'red', message: (e as Error).message }),
+	});
 	const [keyFor, setKeyFor] = useState<Available | null>(null);
 	const startOAuth = (connector: string, label: string, payload?: { options?: ConnectOptionValues; site?: string }) => {
 		const popup = openOAuthPopup(label);
@@ -356,6 +400,10 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 		const a = q.data?.available.find((x) => x.name === connector);
 		if (a?.auth === 'apiKey') {
 			setKeyFor(a);
+			return;
+		}
+		if (a?.auth === 'none') {
+			connectNoAuth.mutate(connector);
 			return;
 		}
 		let storedOptions: ConnectOptionValues | undefined;
@@ -389,6 +437,9 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 	const all = q.data?.items ?? [];
 	const items = only ? all.filter((c) => c.name === only || c.connector === only) : all;
 	const available = q.data?.available ?? [];
+	const builtInAll = available.filter((a) => !a.custom);
+	const builtInAvailable = builtInAll.filter((a) => !items.some((c) => c.connector === a.name && c.mine));
+	const customAvailable = available.filter((a) => a.custom);
 	const onlyAvail = only ? available.find((a) => a.name === only) : undefined;
 	if (only)
 		return (
@@ -401,6 +452,15 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 						{onlyAvail &&
 							(onlyAvail.auth === 'apiKey' ? (
 								<Button size="xs" leftSection={<IconPlugConnected size={14} />} onClick={() => setKeyFor(onlyAvail)}>
+									Connect
+								</Button>
+							) : onlyAvail.auth === 'none' ? (
+								<Button
+									size="xs"
+									leftSection={<IconPlugConnected size={14} />}
+									loading={connectNoAuth.isPending && connectNoAuth.variables === onlyAvail.name}
+									onClick={() => connectNoAuth.mutate(onlyAvail.name)}
+								>
 									Connect
 								</Button>
 							) : (
@@ -418,23 +478,29 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 							))}
 					</Stack>
 				) : (
-					items.map((c) => (
-						<ConnectionCard
-							key={c.id}
-							c={c}
-							brand={available.find((a) => a.name === c.connector)?.brand}
-							health={q.data?.health?.[c.id]}
-							inSandbox={false}
-							connecting={
-								(connect.isPending && connect.variables?.connector === c.connector) || waitingConnector === c.connector
-							}
-							checking={check.isPending && check.variables === c.id}
-							onConnect={() => start(c.connector)}
-							onCheck={() => check.mutate(c.id)}
-							onAdd={() => setAdding(c)}
-							onRemove={() => remove.mutate(c.id)}
-						/>
-					))
+					items.map((c) => {
+						const meta = available.find((a) => a.name === c.connector);
+						return (
+							<ConnectionCard
+								key={c.id}
+								c={c}
+								brand={meta?.brand}
+								custom={meta?.custom}
+								health={q.data?.health?.[c.id]}
+								inSandbox={false}
+								connecting={
+									(connect.isPending && connect.variables?.connector === c.connector) ||
+									(connectNoAuth.isPending && connectNoAuth.variables === c.connector) ||
+									waitingConnector === c.connector
+								}
+								checking={check.isPending && check.variables === c.id}
+								onConnect={() => start(c.connector)}
+								onCheck={() => check.mutate(c.id)}
+								onAdd={() => setAdding(c)}
+								onRemove={() => remove.mutate(c.id)}
+							/>
+						);
+					})
 				)}
 				{adding && <AddTables ws={ws} connection={adding} onClose={() => setAdding(null)} />}
 				{keyFor && <KeyModal ws={ws} system={keyFor} envQuery={envQuery} onClose={() => setKeyFor(null)} />}
@@ -484,64 +550,72 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 			)}
 			{items.length > 0 && (
 				<Stack gap="sm">
-					{items.map((c) => (
-						<ConnectionCard
-							key={c.id}
-							c={c}
-							brand={available.find((a) => a.name === c.connector)?.brand}
-							health={q.data?.health?.[c.id]}
-							inSandbox={inSandbox}
-							connecting={
-								(connect.isPending && connect.variables?.connector === c.connector) || waitingConnector === c.connector
-							}
-							checking={check.isPending && check.variables === c.id}
-							onConnect={() => start(c.connector)}
-							onCheck={() => check.mutate(c.id)}
-							onAdd={() => setAdding(c)}
-							onRemove={() => remove.mutate(c.id)}
-						/>
-					))}
+					{items.map((c) => {
+						const meta = available.find((a) => a.name === c.connector);
+						return (
+							<ConnectionCard
+								key={c.id}
+								c={c}
+								brand={meta?.brand}
+								custom={meta?.custom}
+								health={q.data?.health?.[c.id]}
+								inSandbox={inSandbox}
+								connecting={
+									(connect.isPending && connect.variables?.connector === c.connector) ||
+									(connectNoAuth.isPending && connectNoAuth.variables === c.connector) ||
+									waitingConnector === c.connector
+								}
+								checking={check.isPending && check.variables === c.id}
+								onConnect={() => start(c.connector)}
+								onCheck={() => check.mutate(c.id)}
+								onAdd={() => setAdding(c)}
+								onRemove={() => remove.mutate(c.id)}
+							/>
+						);
+					})}
 				</Stack>
 			)}
 			<Stack gap="xs">
 				<Text fw={600} size="sm">
 					Connect a system
 				</Text>
-				{available.length === 0 ? (
+				{builtInAll.length === 0 ? (
 					<Text size="sm" c="dimmed">
 						This Sharable server isn't set up to connect to other systems yet. Ask whoever runs it to add one, such as
 						Salesforce.
 					</Text>
+				) : builtInAvailable.length === 0 ? (
+					<Text size="sm" c="dimmed">
+						Every built-in system on this server is already connected.
+					</Text>
 				) : (
 					<Group align="flex-start">
-						{available
-							.filter((a) => !items.some((c) => c.connector === a.name && c.mine))
-							.map((a) =>
-								a.auth === 'apiKey' ? (
-									<Button
-										key={a.name}
-										variant="default"
-										leftSection={<IconPlugConnected size={16} />}
-										onClick={() => setKeyFor(a)}
-									>
-										Connect {a.label}
-									</Button>
-								) : (
-									<OAuthConnectControls
-										key={a.name}
-										connectorSlug={a.name}
-										connectorLabel={a.label}
-										connectOptions={a.connectOptions}
-										brand={a.brand}
-										siteMeta={a.site}
-										defaultValues={inSandbox ? { sandbox: true } : undefined}
-										loading={connect.isPending && connect.variables?.connector === a.name}
-										waiting={waitingConnector === a.name}
-										size="sm"
-										onConnect={(payload) => startOAuth(a.name, a.label, payload)}
-									/>
-								),
-							)}
+						{builtInAvailable.map((a) =>
+							a.auth === 'apiKey' ? (
+								<Button
+									key={a.name}
+									variant="default"
+									leftSection={<IconPlugConnected size={16} />}
+									onClick={() => setKeyFor(a)}
+								>
+									Connect {a.label}
+								</Button>
+							) : (
+								<OAuthConnectControls
+									key={a.name}
+									connectorSlug={a.name}
+									connectorLabel={a.label}
+									connectOptions={a.connectOptions}
+									brand={a.brand}
+									siteMeta={a.site}
+									defaultValues={inSandbox ? { sandbox: true } : undefined}
+									loading={connect.isPending && connect.variables?.connector === a.name}
+									waiting={waitingConnector === a.name}
+									size="sm"
+									onConnect={(payload) => startOAuth(a.name, a.label, payload)}
+								/>
+							),
+						)}
 					</Group>
 				)}
 				<Text size="xs" c="dimmed">
@@ -549,6 +623,99 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 					your password.
 				</Text>
 			</Stack>
+			{customAvailable.length > 0 && (
+				<Stack gap="xs">
+					<div>
+						<Text fw={600} size="sm">
+							Custom connectors
+						</Text>
+						<Text size="xs" c="dimmed">
+							Defined for this workspace to connect systems without a built-in connector.
+						</Text>
+					</div>
+					<Stack gap="sm">
+						{customAvailable.map((a) => {
+							const mineConnected = items.some((c) => c.connector === a.name && c.mine);
+							const anyConnected = items.some((c) => c.connector === a.name);
+							const host = customHostSummary(a.baseUrl);
+							const isConnecting =
+								(connect.isPending && connect.variables?.connector === a.name) ||
+								(connectNoAuth.isPending && connectNoAuth.variables === a.name) ||
+								waitingConnector === a.name;
+							const isRemoving = removeCustom.isPending && removeCustom.variables?.name === a.name;
+							return (
+								<Card key={a.name} withBorder padding="sm">
+									<Group justify="space-between" wrap="nowrap">
+										<Group gap="sm" wrap="nowrap">
+											<IconPlugConnected size={18} />
+											<div>
+												<Group gap={6}>
+													<Text fw={600} size="sm">
+														{a.label}
+													</Text>
+													<Badge size="xs" variant="light" color="gray">
+														Custom
+													</Badge>
+													{mineConnected && (
+														<Badge size="xs" variant="light" color="teal">
+															Connected
+														</Badge>
+													)}
+												</Group>
+												<Text size="xs" c="dimmed">
+													{[host, customAuthLabel(a.auth)].filter(Boolean).join(' · ')}
+												</Text>
+												{a.missingSecret && (
+													<Text size="xs" c="orange">
+														Needs workspace secret <code>{a.missingSecret}</code> —{' '}
+														<Link to={`/w/${ws}/workspace/secrets`}>add in Secrets</Link>
+													</Text>
+												)}
+											</div>
+										</Group>
+										<Group gap="xs" wrap="nowrap">
+											{!mineConnected && (
+												<Button
+													size="xs"
+													variant="default"
+													leftSection={<IconPlugConnected size={14} />}
+													loading={isConnecting}
+													disabled={Boolean(a.missingSecret)}
+													onClick={() => start(a.name)}
+												>
+													Connect
+												</Button>
+											)}
+											{builder && !inSandbox && (
+												<Tooltip
+													label={
+														anyConnected
+															? 'Disconnect active connections before removing this connector'
+															: `Remove ${a.label}`
+													}
+												>
+													<span>
+														<ActionIcon
+															variant="subtle"
+															color="red"
+															disabled={anyConnected || isRemoving}
+															loading={isRemoving}
+															onClick={() => removeCustom.mutate(a)}
+															aria-label={`Remove custom connector ${a.label}`}
+														>
+															<IconTrash size={16} />
+														</ActionIcon>
+													</span>
+												</Tooltip>
+											)}
+										</Group>
+									</Group>
+								</Card>
+							);
+						})}
+					</Stack>
+				</Stack>
+			)}
 			<GitHubConnect ws={ws} admin={admin} />
 			{adding && <AddTables ws={ws} connection={adding} onClose={() => setAdding(null)} />}
 			{keyFor && (
@@ -574,6 +741,7 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 function ConnectionCard({
 	c,
 	brand,
+	custom,
 	health,
 	inSandbox,
 	connecting,
@@ -585,6 +753,7 @@ function ConnectionCard({
 }: {
 	c: Connection;
 	brand?: ConnectorBrand;
+	custom?: boolean;
 	health?: Health;
 	inSandbox: boolean;
 	connecting: boolean;
@@ -602,6 +771,11 @@ function ConnectionCard({
 					<div>
 						<Group gap={6}>
 							<Text fw={600}>{c.connectorLabel}</Text>
+							{custom && (
+								<Badge size="xs" variant="light" color="gray">
+									Custom
+								</Badge>
+							)}
 							{c.status === 'needs_reconnect' && (
 								<Badge color="orange" variant="light">
 									Connect again

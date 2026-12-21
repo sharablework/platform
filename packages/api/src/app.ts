@@ -733,6 +733,11 @@ export function createApp(
 			body.options && typeof body.options === 'object' && !Array.isArray(body.options)
 				? (body.options as Record<string, unknown>)
 				: undefined;
+		// A custom connector that needs no credentials: one test read, then save.
+		if (body.noAuth === true)
+			return c.json({
+				connection: await core.connections.connectWithoutAuth(c.get('principal'), String(body.connector ?? '')),
+			});
 		// A system that connects with an API key: no sign-in page, the key is tried and kept.
 		if (typeof body.apiKey === 'string')
 			return c.json({
