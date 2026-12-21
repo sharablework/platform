@@ -8,7 +8,19 @@ import { isAdmin, type Principal, ProblemError, type TableDef } from '@sharablew
 import { sql } from 'kysely';
 import { audit } from './audit.ts';
 import type { DefinitionsService } from './definitions.ts';
+import { appRecordTypes, isAppBuilder } from './records/access.ts';
 import { clearEnvironmentRecords, copyMaskedSamples } from './records/samples.ts';
+import type { PublishResult, VersionsService } from './versions.ts';
+
+export interface PromotionDiff {
+	app: string;
+	fromEnvironment: string;
+	targetEnvironment: string;
+	liveVersion: number | null;
+	changes: { kind: string; name: string; status: 'added' | 'changed' | 'removed' }[];
+	missingConnections: string[];
+	ready: boolean;
+}
 
 export interface EnvironmentSummary {
 	name: string;
@@ -42,6 +54,7 @@ export class EnvironmentsService {
 	constructor(
 		private readonly db: Db,
 		private readonly definitions: DefinitionsService,
+		private readonly versions?: VersionsService,
 	) {}
 
 	async list(p: Principal): Promise<EnvironmentSummary[]> {
@@ -176,6 +189,118 @@ export class EnvironmentsService {
 			return r;
 		});
 		return { environment: env, records: result.records, masked: result.masked, tables: result.byTable };
+	}
+
+	/**
+	 * Compare an app's draft (tested in sandbox) against its live production version and verify all required
+	 * production connections exist before promoting (Phase 12c).
+	 */
+	async promotionDiff(p: Principal, appSlug: string, opts: { from?: string } = {}): Promise<PromotionDiff> {
+		const fromEnv = opts.from ?? (await this.previewEnvironment(p.workspaceId));
+		const draftSnap = await this.definitions.snapshot({ ...p, environment: 'production' });
+		const app = draftSnap.requireApp(appSlug);
+		if (!isAppBuilder(p, app)) {
+			throw new ProblemError('forbidden', 'Only app builders can inspect promotion diffs.');
+		}
+		const live = await this.db
+			.forWorkspace({ workspaceId: p.workspaceId, environment: 'production' }, 'promo-diff')
+			.run(async (tx) => {
+				const liveRow = this.versions ? await this.versions.liveRow(tx, app.id) : undefined;
+				const liveSnap =
+					liveRow && this.versions ? await this.versions.snapshotFor(tx, p, { app: app.slug }) : undefined;
+				const activeConns = await tx
+					.selectFrom('connections')
+					.select('name')
+					.where('workspace_id', '=', p.workspaceId)
+					.where('environment', '=', 'production')
+					.where('status', '=', 'active')
+					.execute();
+				return { liveRow, liveSnap, activeConns: new Set(activeConns.map((c) => c.name)) };
+			});
+
+		const changes: PromotionDiff['changes'] = [];
+		const liveApp = live.liveSnap?.apps.get(app.slug);
+		const checkDef = (kind: string, name: string, def: unknown, prev: unknown) => {
+			if (!live.liveRow) {
+				changes.push({ kind, name, status: 'added' });
+				return;
+			}
+			if (!prev) changes.push({ kind, name, status: 'added' });
+			else if (JSON.stringify(prev) !== JSON.stringify(def)) changes.push({ kind, name, status: 'changed' });
+		};
+		checkDef('app', app.slug, app, liveApp);
+		const rtNames = [...appRecordTypes(app)];
+		const currentRtSet = new Set(rtNames);
+		const currentTableSet = new Set<string>();
+		const requiredConns = new Set<string>();
+		for (const rtName of rtNames) {
+			const rt = draftSnap.recordType(rtName);
+			if (!rt) continue;
+			checkDef('recordType', rt.name, rt, live.liveSnap?.recordType(rt.name));
+			const t = draftSnap.table(rt.table);
+			if (t) {
+				currentTableSet.add(t.name);
+				checkDef('table', t.name, t, live.liveSnap?.table(t.name));
+				if (t.connection?.connection) requiredConns.add(t.connection.connection);
+			}
+		}
+		if (liveApp && live.liveSnap) {
+			for (const prevRtName of appRecordTypes(liveApp)) {
+				if (!currentRtSet.has(prevRtName)) {
+					changes.push({ kind: 'recordType', name: prevRtName, status: 'removed' });
+				}
+				const prevRt = live.liveSnap.recordType(prevRtName);
+				if (prevRt && !currentTableSet.has(prevRt.table)) {
+					changes.push({ kind: 'table', name: prevRt.table, status: 'removed' });
+				}
+			}
+		}
+		const missingConnections = [...requiredConns].filter((c) => !live.activeConns.has(c));
+		return {
+			app: app.slug,
+			fromEnvironment: fromEnv,
+			targetEnvironment: 'production',
+			liveVersion: live.liveRow?.number ?? null,
+			changes,
+			missingConnections,
+			ready: missingConnections.length === 0,
+		};
+	}
+
+	/**
+	 * Promote a tested app from a sandbox/staging environment to production (Phase 12c): verifies production
+	 * connections exist, publishes an immutable version via `VersionsService`, and records an `environment.promote`
+	 * audit entry.
+	 */
+	async promote(
+		p: Principal,
+		appSlug: string,
+		opts: { from?: string; note?: string } = {},
+	): Promise<{ diff: PromotionDiff; published: PublishResult }> {
+		if (!this.versions) throw new ProblemError('unavailable', 'Promotion is not configured.');
+		const diff = await this.promotionDiff(p, appSlug, { from: opts.from });
+		if (diff.missingConnections.length) {
+			throw new ProblemError(
+				'validation',
+				`Connect ${diff.missingConnections.join(', ')} in production before promoting '${appSlug}'.`,
+			);
+		}
+		const note = opts.note?.trim() || `Promoted from ${diff.fromEnvironment}`;
+		const published = await this.versions.publish({ ...p, environment: 'production' }, appSlug, { note });
+		await this.db.writeAs({ ...p, environment: 'production' }).run((tx) =>
+			audit(tx, p, {
+				action: 'environment.promote',
+				targetKind: 'app',
+				targetId: appSlug,
+				detail: {
+					from: diff.fromEnvironment,
+					to: 'production',
+					version: published.version.number,
+					changes: diff.changes.length,
+				},
+			}),
+		);
+		return { diff, published };
 	}
 
 	private async sandbox(p: Principal, name: string): Promise<string> {

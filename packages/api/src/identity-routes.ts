@@ -222,7 +222,7 @@ export function scimRoutes(core: Core, urls: Urls): Hono {
 	r.get('/ResourceTypes', (c) =>
 		send(c, {
 			schemas: ['urn:ietf:params:scim:api:messages:2.0:ListResponse'],
-			totalResults: 1,
+			totalResults: 2,
 			Resources: [
 				{
 					schemas: ['urn:ietf:params:scim:schemas:core:2.0:ResourceType'],
@@ -231,13 +231,41 @@ export function scimRoutes(core: Core, urls: Urls): Hono {
 					endpoint: '/Users',
 					schema: 'urn:ietf:params:scim:schemas:core:2.0:User',
 				},
+				{
+					schemas: ['urn:ietf:params:scim:schemas:core:2.0:ResourceType'],
+					id: 'Group',
+					name: 'Group',
+					endpoint: '/Groups',
+					schema: 'urn:ietf:params:scim:schemas:core:2.0:Group',
+				},
 			],
 		}),
 	);
-	// Groups aren't provisioned (yet): an empty list keeps identity providers that look for them happy.
-	r.get('/Groups', (c) =>
-		send(c, { schemas: ['urn:ietf:params:scim:api:messages:2.0:ListResponse'], totalResults: 0, Resources: [] }),
+	// SCIM 2.0 /Groups provisioning (Phase 12a)
+	r.get('/Groups', async (c) =>
+		send(
+			c,
+			await core.groups.listScimGroups(c.get('workspaceId'), base, {
+				...(c.req.query('filter') ? { filter: c.req.query('filter') } : {}),
+			}),
+		),
 	);
+	r.post('/Groups', async (c) =>
+		send(c, await core.groups.createScimGroup(c.get('workspaceId'), base, await body(c)), 201),
+	);
+	r.get('/Groups/:id', async (c) =>
+		send(c, await core.groups.getScimGroup(c.get('workspaceId'), base, c.req.param('id'))),
+	);
+	r.put('/Groups/:id', async (c) =>
+		send(c, await core.groups.replaceScimGroup(c.get('workspaceId'), base, c.req.param('id'), await body(c))),
+	);
+	r.patch('/Groups/:id', async (c) =>
+		send(c, await core.groups.patchScimGroup(c.get('workspaceId'), base, c.req.param('id'), await body(c))),
+	);
+	r.delete('/Groups/:id', async (c) => {
+		await core.groups.deleteScimGroup(c.get('workspaceId'), c.req.param('id'));
+		return c.body(null, 204);
+	});
 	r.get('/Users', async (c) =>
 		send(
 			c,

@@ -14,6 +14,8 @@ export interface Principal {
 	workspaceId: string;
 	environment: string;
 	workspaceRole?: WorkspaceRole;
+	/** Workspace group/team names this member belongs to (Phase 12a, synced via Admin or SCIM 2.0). */
+	groups?: string[];
 	appRoles: string[];
 	actor: 'user' | 'automation' | 'function' | 'public';
 	onBehalfOf?: string;

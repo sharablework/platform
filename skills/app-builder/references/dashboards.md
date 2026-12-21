@@ -9,6 +9,8 @@ Summaries always run as the person looking, so they only ever count records that
      (number fields).
    - `groupBy: [{field, bucket?}]` for charts and tables: a choice, a link, yes/no, or a date with
      `bucket: "day" | "week" | "month" | "quarter" | "year"`.
+   - `joins: [{via, as?}]`: join across a single-cardinality link field (e.g. `{via: "company"}`) so `groupBy` and
+     `measures` can reference joined fields as `company.tier` without creating a derived pipeline table.
    - `filter` like a list's (for example open deals only), and `sort: [{field, direction}]` on a group field or a
      measure name.
 2. `upsert_page` with the blocks in reading order, each `{span, block}` (12 columns a row: 3 a quarter, 4 a third,

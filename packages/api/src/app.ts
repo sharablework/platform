@@ -851,6 +851,55 @@ export function createApp(
 			}),
 		);
 	});
+	// Environment release promotion (Phase 12c): diff draft vs live + promote to production.
+	admin.get('/apps/:app/promote/diff', async (c) =>
+		c.json(
+			await core.environments.promotionDiff(c.get('principal'), c.req.param('app'), {
+				...(c.req.query('from') ? { from: c.req.query('from') } : {}),
+			}),
+		),
+	);
+	admin.post('/apps/:app/promote', async (c) => {
+		const body = await jsonBody(c);
+		return c.json(
+			await core.environments.promote(c.get('principal'), c.req.param('app'), {
+				...(typeof body.from === 'string' ? { from: body.from } : {}),
+				...(typeof body.note === 'string' ? { note: body.note } : {}),
+			}),
+			201,
+		);
+	});
+	// Workspace Groups / Teams (Phase 12a)
+	admin.get('/groups', async (c) => c.json({ items: await core.groups.list(c.get('principal')) }));
+	admin.post('/groups', async (c) => {
+		const body = await jsonBody(c);
+		return c.json(
+			await core.groups.create(c.get('principal'), {
+				...(typeof body.name === 'string' ? { name: body.name } : {}),
+				displayName: String(body.displayName ?? ''),
+				...(Array.isArray(body.memberIds) ? { memberIds: body.memberIds.map(String) } : {}),
+			}),
+			201,
+		);
+	});
+	admin.patch('/groups/:id', async (c) => {
+		const body = await jsonBody(c);
+		return c.json(
+			await core.groups.update(c.get('principal'), c.req.param('id'), {
+				...(typeof body.displayName === 'string' ? { displayName: body.displayName } : {}),
+				...(typeof body.name === 'string' ? { name: body.name } : {}),
+			}),
+		);
+	});
+	admin.put('/groups/:id/members', async (c) => {
+		const body = await jsonBody(c);
+		const memberIds = Array.isArray(body.memberIds) ? body.memberIds.map(String) : [];
+		return c.json(await core.groups.setMembers(c.get('principal'), c.req.param('id'), memberIds));
+	});
+	admin.delete('/groups/:id', async (c) => {
+		await core.groups.remove(c.get('principal'), c.req.param('id'));
+		return c.body(null, 204);
+	});
 	// Moving a data type onto another table (§10.9 rebind_record_type): the plan, or (apply) the move.
 	admin.post('/record-types/:name/rebind', async (c) => {
 		const body = await jsonBody(c);

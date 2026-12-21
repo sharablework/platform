@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { type FieldDef, type FilterOp, FilterOp as FilterOpSchema, isNumeric, MEMBER_TARGET, Value } from './fields.ts';
 import type { PathError } from './problem.ts';
 
-export const ContextRef = z.object({ context: z.enum(['currentUser', 'today', 'now']) });
+export const ContextRef = z.object({ context: z.enum(['currentUser', 'currentUserGroups', 'today', 'now']) });
 export type ContextRef = z.infer<typeof ContextRef>;
 export const ParamRef = z.object({ param: z.string().min(1) });
 export type ParamRef = z.infer<typeof ParamRef>;
@@ -130,6 +130,10 @@ function validateConditionValue(c: Condition, field: FieldDef, path: string, par
 			const ok = field.type === 'reference' && field.reference?.targets.includes(MEMBER_TARGET);
 			return ok ? [] : err(`'currentUser' only compares with a member reference field.`);
 		}
+		if (c.value.context === 'currentUserGroups') {
+			const ok = ['text', 'select', 'multiSelect'].includes(field.type) && ['in', 'notIn'].includes(c.op);
+			return ok ? [] : err(`'currentUserGroups' compares with text or choice fields using 'in' or 'notIn'.`);
+		}
 		return ['date', 'datetime'].includes(field.type) ? [] : err(`'${c.value.context}' only compares with dates.`);
 	}
 	if (c.op === 'lastDays' || c.op === 'nextDays') {
@@ -153,6 +157,8 @@ function validateConditionValue(c: Condition, field: FieldDef, path: string, par
 
 export interface FilterContext {
 	currentUser?: string;
+	/** Group/team names the current user belongs to (Phase 12a). */
+	currentUserGroups?: string[];
 	params?: Record<string, unknown>;
 	now?: Date;
 	/** YYYY-MM-DD of today in the workspace time zone. */
@@ -177,6 +183,7 @@ export function resolveFilterValue(v: FilterValue | undefined, ctx: FilterContex
 	if (isContextRef(v)) {
 		const now = ctx.now ?? new Date();
 		if (v.context === 'currentUser') return ctx.currentUser;
+		if (v.context === 'currentUserGroups') return ctx.currentUserGroups ?? [];
 		if (v.context === 'now') return now.toISOString();
 		return ctx.today ?? now.toISOString().slice(0, 10);
 	}
