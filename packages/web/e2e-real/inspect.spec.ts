@@ -56,7 +56,7 @@ test('Build with AI: simplified 3D Inspect opens straight into the building, has
 	await modeGroup.locator('label', { hasText: 'Inspect' }).click();
 	await expect(inspectRadio).toBeChecked();
 	await expect(page.getByText('Floor 2 · Engine Room')).toBeVisible();
-	await expect(page.getByText('Floor 3 · Data Vaults & External Docks')).toBeVisible();
+	await expect(page.getByText('Floor 3 · Data Vaults')).toBeVisible();
 
 	// Clutter controls are gone, and the right pane is dedicated to Data & Flow only (no Configure tab) with a resize handle.
 	await expect(page.getByRole('navigation', { name: 'Where you are in the app building' })).toHaveCount(0);
@@ -208,4 +208,340 @@ test('Build with AI: simplified 3D Inspect opens straight into the building, has
 	await page.locator('[data-zoom-backdrop]').click({ position: { x: 8, y: 8 } });
 	await expect(page.locator('[data-zoom-header]')).toHaveCount(0);
 	await expect(page.getByText('Floor 2 · Engine Room')).toBeVisible();
+});
+
+test('Build with AI: connected external systems render on Floor 4 with port-to-port flows passing through every floor', async ({
+	page,
+}) => {
+	const ws = await openBuildCrm(page);
+	const now = new Date().toISOString();
+	const mockMachine = {
+		app: { slug: 'crm', name: 'Sales Pipeline Dashboard' },
+		blockCount: 14,
+		layers: [
+			{
+				id: 'surfaces',
+				name: 'Surfaces',
+				caption: '',
+				blocks: [
+					{ ref: 'surface:web', layer: 'surfaces', kind: 'surface', label: 'Web app', sub: 'Workspace', summary: [] },
+				],
+			},
+			{
+				id: 'views',
+				name: 'Views',
+				caption: '',
+				blocks: [
+					{
+						ref: 'page:dashboard',
+						layer: 'views',
+						kind: 'page',
+						label: 'Pipeline Dashboard',
+						sub: 'Dashboard',
+						summary: [],
+					},
+					{
+						ref: 'view:accounts',
+						layer: 'views',
+						kind: 'list',
+						label: 'Accounts',
+						sub: 'Table · Cards · Board · Calendar',
+						summary: [],
+					},
+					{
+						ref: 'view:opportunities',
+						layer: 'views',
+						kind: 'list',
+						label: 'Opportunities',
+						sub: 'Table · Cards · Board · Calendar',
+						summary: [],
+					},
+					{
+						ref: 'view:sf_accounts_form',
+						layer: 'views',
+						kind: 'formView',
+						label: 'Salesforce Accounts',
+						sub: 'Form',
+						summary: [],
+					},
+					{
+						ref: 'view:sf_opps_form',
+						layer: 'views',
+						kind: 'formView',
+						label: 'Salesforce Opportunities',
+						sub: 'Form',
+						summary: [],
+					},
+				],
+			},
+			{ id: 'logic', name: 'Logic', caption: '', blocks: [] },
+			{
+				id: 'types',
+				name: 'Types',
+				caption: '',
+				blocks: [
+					{
+						ref: 'recordType:opportunities',
+						layer: 'types',
+						kind: 'dataType',
+						label: 'Opportunities',
+						sub: '46 fields',
+						summary: [],
+					},
+					{
+						ref: 'recordType:accounts',
+						layer: 'types',
+						kind: 'dataType',
+						label: 'Accounts',
+						sub: '64 fields',
+						summary: [],
+					},
+					{
+						ref: 'policy:pii',
+						layer: 'types',
+						kind: 'dataRule',
+						label: 'Data rule',
+						sub: 'Personal data is partly hidden anywhere for guests',
+						summary: [],
+					},
+				],
+			},
+			{
+				id: 'tables',
+				name: 'Tables',
+				caption: '',
+				blocks: [
+					{
+						ref: 'table:opportunities',
+						layer: 'tables',
+						kind: 'table',
+						label: 'Opportunities',
+						sub: 'Live · 46 columns',
+						summary: [],
+					},
+					{
+						ref: 'table:accounts',
+						layer: 'tables',
+						kind: 'table',
+						label: 'Accounts',
+						sub: 'Live · 64 columns',
+						summary: [],
+					},
+				],
+			},
+			{
+				id: 'storage',
+				name: 'Storage',
+				caption: '',
+				blocks: [
+					{
+						ref: 'connection:salesforce',
+						layer: 'storage',
+						kind: 'connection',
+						label: 'Salesforce (Stephen Wood)',
+						sub: 'Connected system',
+						summary: [],
+					},
+				],
+			},
+		],
+		wires: [
+			{ from: 'page:dashboard', to: 'view:opportunities' },
+			{ from: 'page:dashboard', to: 'view:accounts' },
+			{ from: 'view:opportunities', to: 'recordType:opportunities' },
+			{ from: 'view:accounts', to: 'recordType:accounts' },
+			{ from: 'recordType:opportunities', to: 'table:opportunities' },
+			{ from: 'recordType:accounts', to: 'table:accounts' },
+			{ from: 'table:opportunities', to: 'connection:salesforce' },
+			{ from: 'table:accounts', to: 'connection:salesforce' },
+		],
+	};
+	const mockActivity = {
+		window: 'day',
+		blocks: {
+			'table:opportunities': { passed: 75, stopped: 0 },
+			'table:accounts': { passed: 13, stopped: 0 },
+			'connection:salesforce': { passed: 88, stopped: 0 },
+		},
+	};
+	const trailOpp = {
+		id: 'trl_opp_1',
+		app: 'crm',
+		at: now,
+		surface: 'surface:web',
+		channel: 'ui',
+		principal: 'm1',
+		recordType: 'opportunities',
+		recordId: 'o1',
+		recordTitle: 'Kasasa',
+		operation: 'update',
+		outcome: 'ok',
+		stoppedAt: null,
+		durationMs: 142,
+		summary: 'Updated Kasasa',
+		recordCount: null,
+		steps: [
+			{
+				seq: 0,
+				at: now,
+				ms: 0,
+				block: 'surface:web',
+				layer: 'surfaces',
+				kind: 'surface',
+				outcome: 'ok',
+				title: 'Web app',
+				detail: null,
+			},
+			{
+				seq: 1,
+				at: now,
+				ms: 1,
+				block: 'view:opportunities',
+				layer: 'views',
+				kind: 'view',
+				outcome: 'ok',
+				title: 'Opportunities',
+				detail: null,
+			},
+			{
+				seq: 2,
+				at: now,
+				ms: 120,
+				block: 'connection:salesforce',
+				layer: 'storage',
+				kind: 'connector',
+				outcome: 'ok',
+				title: "Written to Opportunities's system",
+				detail: { object: 'Opportunity' },
+			},
+			{
+				seq: 3,
+				at: now,
+				ms: 2,
+				block: 'table:opportunities',
+				layer: 'tables',
+				kind: 'table',
+				outcome: 'ok',
+				title: '1 column changed',
+				detail: { changed: ['Stage'] },
+			},
+		],
+	};
+	const trailAcc = {
+		id: 'trl_acc_1',
+		app: 'crm',
+		at: now,
+		surface: 'surface:web',
+		channel: 'ui',
+		principal: 'm1',
+		recordType: 'accounts',
+		recordId: 'a1',
+		recordTitle: 'Edge Communications',
+		operation: 'update',
+		outcome: 'ok',
+		stoppedAt: null,
+		durationMs: 118,
+		summary: 'Updated Edge Communications',
+		recordCount: null,
+		steps: [
+			{
+				seq: 0,
+				at: now,
+				ms: 0,
+				block: 'surface:web',
+				layer: 'surfaces',
+				kind: 'surface',
+				outcome: 'ok',
+				title: 'Web app',
+				detail: null,
+			},
+			{
+				seq: 1,
+				at: now,
+				ms: 1,
+				block: 'view:accounts',
+				layer: 'views',
+				kind: 'view',
+				outcome: 'ok',
+				title: 'Accounts',
+				detail: null,
+			},
+			{
+				seq: 2,
+				at: now,
+				ms: 105,
+				block: 'connection:salesforce',
+				layer: 'storage',
+				kind: 'connector',
+				outcome: 'ok',
+				title: "Written to Accounts's system",
+				detail: { object: 'Account' },
+			},
+			{
+				seq: 3,
+				at: now,
+				ms: 2,
+				block: 'table:accounts',
+				layer: 'tables',
+				kind: 'table',
+				outcome: 'ok',
+				title: '1 column changed',
+				detail: { changed: ['Phone'] },
+			},
+		],
+	};
+
+	await page.route('**/machine', (route) => route.fulfill({ json: mockMachine }));
+	await page.route('**/activity*', (route) => route.fulfill({ json: mockActivity }));
+	await page.route('**/trails?*', (route) => route.fulfill({ json: { items: [trailOpp, trailAcc] } }));
+	await page.route('**/trails/trl_opp_1', (route) => route.fulfill({ json: trailOpp }));
+	await page.route('**/trails/trl_acc_1', (route) => route.fulfill({ json: trailAcc }));
+
+	await page.goto(`/w/${ws}/build?app=crm`);
+	const bar = page.getByRole('toolbar', { name: 'Preview' });
+	await expect(bar).toBeVisible({ timeout: 15_000 });
+	await bar.getByRole('radiogroup', { name: 'Preview mode' }).locator('label', { hasText: 'Inspect' }).click();
+
+	await expect(page.getByText('Floor 3 · Data Vaults')).toBeVisible();
+	await expect(page.getByText(/Floor 4 · External Systems/)).toBeVisible();
+	const sfNode = page.locator('[data-floor="external"] [data-arch-node="connection:salesforce"]');
+	await expect(sfNode).toBeVisible();
+	await expect(page.locator('svg[role="presentation"] [data-trail-flow]').first()).toBeVisible({ timeout: 10_000 });
+	await page.waitForTimeout(300);
+
+	// Verify all inter-floor segments stay cleanly in bounds and render above the 3D floor slabs.
+	const stats = await page.evaluate(() => {
+		const svg = document.querySelector('svg[role="presentation"]');
+		if (!svg) return { flows: 0, bad: 0, zIndex: '' };
+		const box = svg.getBoundingClientRect();
+		let bad = 0;
+		for (const p of svg.querySelectorAll('path')) {
+			const d = p.getAttribute('d') ?? '';
+			for (const m of d.matchAll(/(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/g)) {
+				const x = Number(m[1]);
+				const y = Number(m[2]);
+				if (x < -10 || y < -10 || x > box.width + 10 || y > box.height + 10) bad++;
+			}
+		}
+		return {
+			flows: svg.querySelectorAll('g[data-trail-flow] > path').length,
+			bad,
+			zIndex: getComputedStyle(svg).zIndex,
+		};
+	});
+	expect(stats.bad).toBe(0);
+	expect(Number(stats.zIndex)).toBeGreaterThan(20);
+
+	// Clicking a transaction plays smoothly through Floor 1 → Floor 2 → Floor 3 → Floor 4 (Salesforce).
+	await page
+		.getByRole('list', { name: 'Recent transactions' })
+		.getByRole('button', { name: /Kasasa/ })
+		.click();
+	await expect(page.getByText('Following transaction')).toBeVisible();
+	const steps = page.getByRole('list', { name: 'Transaction steps' }).locator('button');
+	await expect(steps).toHaveCount(4);
+	await expect(steps.nth(0)).toContainText('Opportunities');
+	await expect(steps.nth(1)).toContainText('Passed Opportunities checks');
+	await expect(steps.nth(2)).toContainText('1 column changed');
+	await expect(steps.nth(3)).toContainText("Written to Opportunities's system");
 });

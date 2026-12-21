@@ -1,17 +1,17 @@
 // biome-ignore-all lint/a11y/noStaticElementInteractions: 3D CAD canvas; HUD and keyboard Esc provide accessible navigation
 // biome-ignore-all lint/a11y/useKeyWithClickEvents: as above
 /**
- * Unified 3D Spatial Inspect World: one continuous 3D camera space linking the live end-user app and its 3-floor
- * architecture (`Screens & Summaries → Engine Room → Data Vaults & External Docks`).
+ * Unified 3D Spatial Inspect World: one continuous 3D camera space linking the live end-user app and its multi-floor
+ * architecture (`Screens & Summaries → Engine Room → Data Vaults → External Systems`).
  *
  * - Turning Inspect ON (or clicking "Back to 3D" / "Play in 3D") smoothly leans the live screen back in 3D space
- *   and lands it onto Floor 1 while neighbouring screens and Floors 2 & 3 emerge beneath it.
+ *   and lands it onto Floor 1 while neighbouring screens and Floors 2–4 emerge beneath it.
  * - Clicking the live screen on Floor 1 (or turning Inspect OFF) smoothly flies that screen forward off the stack
  *   until it fills the viewport 1:1, then hands off seamlessly to native sharp rendering.
- * - Clicking any floor zooms face-forward onto that floor (while gently spreading the other floors so all 3 remain
- *   visible and directly clickable); clicking empty canvas or pressing Esc zooms back out to the 3-floor overview.
- * - Only real captured data flows (write transactions) appear as curved flow lines; clicking any flow line or dot
- *   plays that transaction step-by-step.
+ * - Clicking any floor zooms face-forward onto that floor (while gently spreading the other floors so all remain
+ *   visible and directly clickable); clicking empty canvas or pressing Esc zooms back out to the full overview.
+ * - Only real captured data flows (write transactions) appear as curved port-to-port flow lines passing visibly
+ *   through each block; clicking any flow line or dot plays that transaction step-by-step.
  */
 
 import type {
@@ -60,8 +60,8 @@ export interface MachineApi {
 	trail(id: string): Promise<TrailDetail>;
 }
 
-export type InspectViewMode = 'in-room' | 'building' | 'screens' | 'engine' | 'vaults';
-type FocusMode = 'building' | 'screens' | 'engine' | 'vaults';
+export type InspectViewMode = 'in-room' | 'building' | 'screens' | 'engine' | 'vaults' | 'external';
+type FocusMode = 'building' | 'screens' | 'engine' | 'vaults' | 'external';
 type FlightPhase = 'flat' | 'to-3d' | 'in-3d' | 'to-flat';
 
 /** Interactive data-flow button/action/component inside the live app screen on Floor 1. */
@@ -118,7 +118,147 @@ interface CapturedSegment {
 	from: string;
 	to: string;
 	trail: TrailSummary;
+	trailIds: Set<string>;
 	failed: boolean;
+}
+
+interface CapturedChain {
+	trail: TrailSummary;
+	nodeIds: string[];
+	failed: boolean;
+}
+
+interface Pt {
+	x: number;
+	y: number;
+}
+
+interface NodeAnchors {
+	top: Pt;
+	bottom: Pt;
+	left: Pt;
+	right: Pt;
+	center: Pt;
+	inList: boolean;
+}
+
+type PortDir = 'down' | 'up' | 'left' | 'right';
+
+interface CubicCurve {
+	p0: Pt;
+	c1: Pt;
+	c2: Pt;
+	p3: Pt;
+	d: string;
+}
+
+const FLOOR_RANK: Record<ArchFloorId, number> = {
+	screens: 1,
+	engine: 2,
+	vaults: 3,
+	external: 4,
+};
+
+function readPort(el: HTMLElement, name: 'top' | 'bottom' | 'left' | 'right', vr: DOMRect, fallback: Pt): Pt {
+	const p = el.querySelector<HTMLElement>(`:scope > [data-port="${name}"]`);
+	if (!p) return fallback;
+	const r = p.getBoundingClientRect();
+	return { x: r.left + r.width / 2 - vr.left, y: r.top + r.height / 2 - vr.top };
+}
+
+function inBounds(pt: Pt, vr: DOMRect): boolean {
+	return pt.x >= -2 && pt.y >= -2 && pt.x <= vr.width + 2 && pt.y <= vr.height + 2;
+}
+
+function pickSegmentPorts(
+	a: NodeAnchors,
+	b: NodeAnchors,
+	floorA: ArchFloorId,
+	floorB: ArchFloorId,
+): { start: Pt; end: Pt; startDir: PortDir; endDir: PortDir } {
+	const fa = FLOOR_RANK[floorA];
+	const fb = FLOOR_RANK[floorB];
+	if (fb > fa) {
+		// Floor 1's right-hand screen list is tightly stacked vertically: exit from the left accent edge when the target
+		// sits to the left so the port belongs unmistakably to that specific screen row.
+		if (a.inList && b.top.x < a.left.x + 24) {
+			return { start: a.left, end: b.top, startDir: 'left', endDir: 'down' };
+		}
+		return { start: a.bottom, end: b.top, startDir: 'down', endDir: 'down' };
+	}
+	if (fb < fa) {
+		return { start: a.top, end: b.bottom, startDir: 'up', endDir: 'up' };
+	}
+	if (b.center.x >= a.center.x) {
+		return { start: a.right, end: b.left, startDir: 'right', endDir: 'right' };
+	}
+	return { start: a.left, end: b.right, startDir: 'left', endDir: 'left' };
+}
+
+function buildSegmentCurve(start: Pt, end: Pt, startDir: PortDir, endDir: PortDir): CubicCurve {
+	const dx = end.x - start.x;
+	const dy = end.y - start.y;
+	let c1: Pt;
+	let c2: Pt;
+	if (startDir === 'down' && endDir === 'down') {
+		const pull = Math.min(Math.max(14, Math.abs(dy) * 0.48), Math.max(0, dy));
+		c1 = { x: start.x, y: start.y + pull };
+		c2 = { x: end.x, y: end.y - pull };
+	} else if (startDir === 'left' && endDir === 'down') {
+		c1 = { x: start.x + dx * 0.52, y: start.y };
+		c2 = { x: end.x, y: start.y + dy * 0.46 };
+	} else if (startDir === 'up' && endDir === 'up') {
+		const pull = Math.min(Math.max(14, Math.abs(dy) * 0.48), Math.max(0, -dy));
+		c1 = { x: start.x, y: start.y - pull };
+		c2 = { x: end.x, y: end.y + pull };
+	} else {
+		const midX = (start.x + end.x) / 2;
+		c1 = { x: midX, y: start.y };
+		c2 = { x: midX, y: end.y };
+	}
+	const d = `M${start.x.toFixed(1)},${start.y.toFixed(1)} C${c1.x.toFixed(1)},${c1.y.toFixed(1)} ${c2.x.toFixed(1)},${c2.y.toFixed(1)} ${end.x.toFixed(1)},${end.y.toFixed(1)}`;
+	return { p0: start, c1, c2, p3: end, d };
+}
+
+function cubicAt(c: CubicCurve, t: number): Pt {
+	const o = 1 - t;
+	return {
+		x: o * o * o * c.p0.x + 3 * o * o * t * c.c1.x + 3 * o * t * t * c.c2.x + t * t * t * c.p3.x,
+		y: o * o * o * c.p0.y + 3 * o * o * t * c.c1.y + 3 * o * t * t * c.c2.y + t * t * t * c.p3.y,
+	};
+}
+
+/** Small crisp directional arrowhead tucked just ahead of the entry port socket. */
+function entryChevronPath(end: Pt, dir: PortDir): string {
+	const tipOff = 4.5;
+	const back = 5.2;
+	const wing = 3.8;
+	if (dir === 'down') {
+		const ty = end.y - tipOff;
+		return `M${(end.x - wing).toFixed(1)},${(ty - back).toFixed(1)} L${end.x.toFixed(1)},${ty.toFixed(1)} L${(end.x + wing).toFixed(1)},${(ty - back).toFixed(1)}`;
+	}
+	if (dir === 'up') {
+		const ty = end.y + tipOff;
+		return `M${(end.x - wing).toFixed(1)},${(ty + back).toFixed(1)} L${end.x.toFixed(1)},${ty.toFixed(1)} L${(end.x + wing).toFixed(1)},${(ty + back).toFixed(1)}`;
+	}
+	if (dir === 'right') {
+		const tx = end.x - tipOff;
+		return `M${(tx - back).toFixed(1)},${(end.y - wing).toFixed(1)} L${tx.toFixed(1)},${end.y.toFixed(1)} L${(tx - back).toFixed(1)},${(end.y + wing).toFixed(1)}`;
+	}
+	const tx = end.x + tipOff;
+	return `M${(tx + back).toFixed(1)},${(end.y - wing).toFixed(1)} L${tx.toFixed(1)},${end.y.toFixed(1)} L${(tx + back).toFixed(1)},${(end.y + wing).toFixed(1)}`;
+}
+
+/** Zero-size edge anchors projected cleanly by the browser's 3D CSS matrix so flow ports sit exact on tilted edges. */
+function NodePorts() {
+	return (
+		<>
+			<span data-port="top" aria-hidden="true" className="pointer-events-none absolute top-0 left-1/2 size-0" />
+			<span data-port="bottom" aria-hidden="true" className="pointer-events-none absolute bottom-0 left-1/2 size-0" />
+			<span data-port="left" aria-hidden="true" className="pointer-events-none absolute top-1/2 left-0 size-0" />
+			<span data-port="right" aria-hidden="true" className="pointer-events-none absolute top-1/2 right-0 size-0" />
+		</>
+	);
 }
 
 interface ConfigViewState {
@@ -137,10 +277,11 @@ const HUD_MAX_W = 640;
 const FLOOR_LABEL: Record<ArchFloorId, string> = {
 	screens: 'Floor 1 · Screens & Summaries',
 	engine: 'Floor 2 · Engine Room',
-	vaults: 'Floor 3 · Data Vaults & Docks',
+	vaults: 'Floor 3 · Data Vaults',
+	external: 'Floor 4 · External Systems',
 };
 
-/** Physical geometry of the 3-floor building (fixed so the structure stays rigid during camera flights). */
+/** Physical geometry of the multi-floor building (fixed so the structure stays rigid during camera flights). */
 const BOARD_W = 580;
 const BOARD_PAD = 12;
 const SLOT_W = 342;
@@ -149,9 +290,12 @@ const FL0_DY = -20;
 const FL1_DY = 4;
 const FL2_DX = 14;
 const FL2_DY = 28;
+const FL3_DX = 28;
+const FL3_DY = 52;
 const Z_FLOOR_1 = 220;
 const Z_FLOOR_2 = 0;
 const Z_FLOOR_3 = -150;
+const Z_FLOOR_4 = -300;
 /** Center of the live screen slot in `scene` coordinates (for pixel-exact flat ↔ 3D camera flights). */
 const SLOT_CX = BOARD_PAD + SLOT_W / 2 - BOARD_W / 2 + FL0_DX; // -121
 const SLOT_CY = FL0_DY; // -20
@@ -166,6 +310,7 @@ const PRESETS: Record<FocusMode, Cam> = {
 	screens: { rx: 15, rz: -5, scale: 1.08, tx: 14, ty: -36, tz: -Z_FLOOR_1 },
 	engine: { rx: 15, rz: -5, scale: 1.12, tx: 0, ty: 12, tz: -Z_FLOOR_2 },
 	vaults: { rx: 15, rz: -5, scale: 1.12, tx: -14, ty: 75, tz: -Z_FLOOR_3 },
+	external: { rx: 15, rz: -5, scale: 1.06, tx: -12, ty: 82, tz: -Z_FLOOR_4 },
 };
 
 /** Exact camera that puts Floor 1's live screen slot 1:1 on the viewport (or inside the `ZOOM_PAD` buffer) at 0° tilt. */
@@ -223,6 +368,20 @@ const FLOOR_COLORS = {
 			edge: 'oklch(0.38 0.055 157)',
 			ink: 'oklch(0.82 0.09 157)',
 			stripe: 'oklch(0.66 0.13 157)',
+		},
+	},
+	external: {
+		light: {
+			face: 'oklch(0.965 0.018 250)',
+			edge: 'oklch(0.82 0.06 250)',
+			ink: 'oklch(0.41 0.1 250)',
+			stripe: 'oklch(0.54 0.13 250)',
+		},
+		dark: {
+			face: 'oklch(0.24 0.032 250)',
+			edge: 'oklch(0.39 0.055 250)',
+			ink: 'oklch(0.82 0.09 250)',
+			stripe: 'oklch(0.67 0.13 250)',
 		},
 	},
 } as const;
@@ -305,13 +464,16 @@ export function InspectWorld({
 	const fl0Ref = useRef<HTMLDivElement>(null);
 	const fl1Ref = useRef<HTMLDivElement>(null);
 	const fl2Ref = useRef<HTMLDivElement>(null);
+	const fl3Ref = useRef<HTMLDivElement>(null);
 	const liveSlotRef = useRef<HTMLDivElement>(null);
 	const scrollListRef = useRef<HTMLDivElement>(null);
 	const pipesRef = useRef<SVGSVGElement>(null);
+	const hoveredTrailIdRef = useRef<string | undefined>(undefined);
 	const dragRef = useRef<{ x: number; y: number; rx: number; rz: number; moved: boolean } | null>(null);
 	const trailClickRef = useRef<{ id: string; x: number; y: number } | null>(null);
 	const [dragging, setDragging] = useState(false);
-	const [boardHeights, setBoardHeights] = useState({ h1: 260, h2: 120, h3: 110 });
+	const [boardHeights, setBoardHeights] = useState({ h1: 260, h2: 120, h3: 110, h4: 96 });
+	const hasFloor4Ref = useRef(false);
 	const flightTimers = useRef<{ raf1?: number; raf2?: number; settle?: ReturnType<typeof setTimeout> }>({});
 	const phaseRef = useRef(phase);
 	phaseRef.current = phase;
@@ -450,18 +612,20 @@ export function InspectWorld({
 	const presetFor = useCallback((mode: FocusMode, withHud: boolean, customHudW?: number): Cam => {
 		const base = PRESETS[mode];
 		const { w, h } = vpSizeRef.current;
-		const { h1, h2, h3 } = heightsRef.current;
+		const { h1, h2, h3, h4 } = heightsRef.current;
+		const hasF4 = hasFloor4Ref.current;
 		const panelW = customHudW ?? hudWRef.current;
 		const hudTakesSpace = withHud && w > 640;
 		const openW = hudTakesSpace ? Math.max(320, w - panelW) : w;
 		const shiftX = hudTakesSpace ? -Math.round(panelW / 2) : 0;
 
 		if (mode === 'building') {
-			// Fit all 3 floors generously inside the open canvas without clipping even when Floor 2 has multiple rows.
-			const estH = Math.max(520, (h1 + h2 + h3) * 0.85 + 88);
+			// Fit all floors generously inside the open canvas without clipping even when Floor 2 has multiple rows or Floor 4 is present.
+			const estH = Math.max(520, (h1 + h2 + h3 + (hasF4 ? h4 + 44 : 0)) * 0.85 + 88);
 			const fit = Math.min((openW * 0.86) / 660, (h * 0.86) / estH);
-			const scale = Math.max(0.72, Math.min(1.24, fit));
-			return { ...base, scale, tx: shiftX, ty: Math.round(base.ty * (scale / base.scale)) };
+			const scale = Math.max(0.64, Math.min(1.24, fit));
+			const buildingTy = hasF4 ? -6 : base.ty;
+			return { ...base, scale, tx: shiftX, ty: Math.round(buildingTy * (scale / base.scale)) };
 		}
 
 		// Face-forward single-layer focus: zoom cleanly onto that floor with comfortable horizontal margin so Floor 1 never clips.
@@ -632,26 +796,60 @@ export function InspectWorld({
 		[recentDetailQueries],
 	);
 
-	const capturedSegments = useMemo<CapturedSegment[]>(() => {
-		if (!model || !recentDetails.length) return [];
-		const seen = new Set<string>();
-		const out: CapturedSegment[] = [];
+	const { capturedSegments, capturedChains, flowingNodeIds } = useMemo(() => {
+		if (!model || !recentDetails.length) {
+			return {
+				capturedSegments: [] as CapturedSegment[],
+				capturedChains: [] as CapturedChain[],
+				flowingNodeIds: new Set<string>(),
+			};
+		}
+		const segMap = new Map<string, CapturedSegment>();
+		const chainKeys = new Set<string>();
+		const chains: CapturedChain[] = [];
+		const activeNodes = new Set<string>();
+
 		for (const detail of recentDetails) {
 			const trailHops = transactionPath(model, detail);
+			const chainNodes: string[] = [];
 			for (const h of trailHops) {
+				if (chainNodes.at(-1) !== h.nodeId) chainNodes.push(h.nodeId);
 				if (!h.fromNodeId) continue;
+				activeNodes.add(h.fromNodeId);
+				activeNodes.add(h.nodeId);
 				const key = `${h.fromNodeId}>${h.nodeId}`;
-				if (seen.has(key)) continue;
-				seen.add(key);
-				out.push({
-					from: h.fromNodeId,
-					to: h.nodeId,
-					trail: detail,
-					failed: h.step.outcome === 'stopped' || detail.outcome !== 'ok',
-				});
+				const existing = segMap.get(key);
+				const failed = h.step.outcome === 'stopped' || detail.outcome !== 'ok';
+				if (existing) {
+					existing.trailIds.add(detail.id);
+					if (failed) existing.failed = true;
+				} else {
+					segMap.set(key, {
+						from: h.fromNodeId,
+						to: h.nodeId,
+						trail: detail,
+						trailIds: new Set([detail.id]),
+						failed,
+					});
+				}
+			}
+			if (chainNodes.length >= 2) {
+				const ck = chainNodes.join('>');
+				if (!chainKeys.has(ck)) {
+					chainKeys.add(ck);
+					chains.push({
+						trail: detail,
+						nodeIds: chainNodes,
+						failed: detail.outcome !== 'ok',
+					});
+				}
 			}
 		}
-		return out;
+		return {
+			capturedSegments: [...segMap.values()],
+			capturedChains: chains,
+			flowingNodeIds: activeNodes,
+		};
 	}, [model, recentDetails]);
 
 	// Fetch the full step-by-step detail of the isolated transaction (shares cache with `recentDetailQueries`).
@@ -912,7 +1110,20 @@ export function InspectWorld({
 	);
 	const f2Nodes = model?.floors[1].nodes ?? [];
 	const f3Nodes = model?.floors[2].nodes ?? [];
-	const f3Docks = model?.floors[2].sides ?? [];
+	const f4Nodes = model?.floors.find((f) => f.id === 'external')?.nodes ?? [];
+	const hasFloor4 = f4Nodes.length > 0;
+	hasFloor4Ref.current = hasFloor4;
+
+	// Re-fit the building overview camera once when Floor 4 appears after initial model load so all 4 floors center cleanly.
+	const prevHasFloor4 = useRef(hasFloor4);
+	useEffect(() => {
+		if (hasFloor4 === prevHasFloor4.current) return;
+		prevHasFloor4.current = hasFloor4;
+		if (phaseRef.current === 'in-3d' && viewMode === 'building') {
+			setSmooth(!reduced);
+			setCam(presetFor('building', hudOpenRef.current));
+		}
+	}, [hasFloor4, viewMode, presetFor, reduced]);
 
 	const stateRef = useRef({
 		model,
@@ -922,6 +1133,7 @@ export function InspectWorld({
 		hopIndex,
 		stepDurationMs,
 		capturedSegments,
+		capturedChains,
 	});
 	stateRef.current = {
 		model,
@@ -931,9 +1143,12 @@ export function InspectWorld({
 		hopIndex,
 		stepDurationMs,
 		capturedSegments,
+		capturedChains,
 	};
 
 	// Project SVG data flow lines only when settled/flying in `in-3d` (hidden while Live View modal is open).
+	// Rendered ABOVE the 3D floor boards with exact 3D-projected edge ports, directional arrowheads, and subtle
+	// through-block conduits so every line visibly passes THROUGH the exact blocks data flows through.
 	useEffect(() => {
 		if (!show3DWorld || liveModalOpen) {
 			if (pipesRef.current) pipesRef.current.innerHTML = '';
@@ -949,32 +1164,65 @@ export function InspectWorld({
 			if (svg && vp && m) {
 				const vr = vp.getBoundingClientRect();
 				const scrollBox = scrollListRef.current?.getBoundingClientRect();
-				const pts: Record<string, { x: number; y: number }> = {};
+				const anchors: Record<string, NodeAnchors> = {};
 
-				// Always anchor the live screen cleanly at its center so "Show all" and isolated playback align identically.
-				const liveRect = liveSlotRef.current?.getBoundingClientRect();
-				if (liveRect && m.originId) {
-					pts[m.originId] = {
+				// Anchor Floor 1's active live preview slot using its exact 3D edge ports.
+				const liveEl = liveSlotRef.current;
+				const liveRect = liveEl?.getBoundingClientRect();
+				if (liveEl && liveRect && liveRect.width > 0 && liveRect.height > 0 && m.originId) {
+					const center = {
 						x: liveRect.left + liveRect.width / 2 - vr.left,
-						y: liveRect.top + liveRect.height * 0.58 - vr.top,
+						y: liveRect.top + liveRect.height / 2 - vr.top,
+					};
+					anchors[m.originId] = {
+						top: readPort(liveEl, 'top', vr, { x: center.x, y: liveRect.top - vr.top }),
+						bottom: readPort(liveEl, 'bottom', vr, { x: center.x, y: liveRect.bottom - vr.top }),
+						left: readPort(liveEl, 'left', vr, { x: liveRect.left - vr.left, y: center.y }),
+						right: readPort(liveEl, 'right', vr, { x: liveRect.right - vr.left, y: center.y }),
+						center,
+						inList: false,
 					};
 				}
 
 				for (const el of vp.querySelectorAll<HTMLElement>('[data-arch-node]')) {
 					const id = el.dataset.archNode ?? '';
-					if (!id || pts[id]) continue;
+					if (!id || anchors[id]) continue;
 					const r = el.getBoundingClientRect();
 					if (r.width === 0 || r.height === 0) continue;
-					if (scrollBox && scrollListRef.current?.contains(el)) {
+					const inList = Boolean(scrollBox && scrollListRef.current?.contains(el));
+					if (inList && scrollBox) {
 						if (r.top < scrollBox.top - 2 || r.bottom > scrollBox.bottom + 2) continue;
 					}
-					pts[id] = {
-						x: r.left + r.width / 2 - vr.left,
-						y: r.top + r.height / 2 - vr.top,
+					const center = { x: r.left + r.width / 2 - vr.left, y: r.top + r.height / 2 - vr.top };
+					anchors[id] = {
+						top: readPort(el, 'top', vr, { x: center.x, y: r.top - vr.top }),
+						bottom: readPort(el, 'bottom', vr, { x: center.x, y: r.bottom - vr.top }),
+						left: readPort(el, 'left', vr, { x: r.left - vr.left, y: center.y }),
+						right: readPort(el, 'right', vr, { x: r.right - vr.left, y: center.y }),
+						center,
+						inList,
 					};
 				}
 
-				const pieces: string[] = [];
+				const conduitPieces: string[] = [];
+				const curvePieces: string[] = [];
+				const portPieces: string[] = [];
+				const pulsePieces: string[] = [];
+				const drawnPorts = new Set<string>();
+
+				const pushPort = (pt: Pt, stroke: string, kind: 'exit' | 'entry' | 'sink', opacity = 0.96, filled = false) => {
+					const key = `${Math.round(pt.x)},${Math.round(pt.y)},${kind}`;
+					if (drawnPorts.has(key)) return;
+					drawnPorts.add(key);
+					if (kind === 'sink') {
+						portPieces.push(
+							`<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="7.5" fill="${stroke}" opacity="${(opacity * 0.2).toFixed(2)}" style="pointer-events:none" />`,
+						);
+					}
+					portPieces.push(
+						`<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="3.6" fill="${filled ? stroke : 'var(--ui-surface)'}" stroke="${stroke}" stroke-width="2" opacity="${opacity.toFixed(2)}" style="pointer-events:none" />`,
+					);
+				};
 
 				if (st.isolatedTrailId && st.hops.length > 0) {
 					const curIdx = Math.min(st.hopIndex, st.hops.length - 1);
@@ -982,86 +1230,213 @@ export function InspectWorld({
 						? 1
 						: Math.min(1, Math.max(0, (now - hopStartedRef.current) / Math.min(st.stepDurationMs * 0.65, 950)));
 
+					// Track entry and exit ports on each node along the isolated path so pass-through nodes show a clear conduit.
+					const nodeIn = new Map<string, { pt: Pt; stroke: string; opacity: number }>();
+					const nodeOut = new Map<string, { pt: Pt; stroke: string; opacity: number }>();
+
 					for (let i = 0; i < st.hops.length; i++) {
 						const h = st.hops[i];
 						if (!h.fromNodeId) continue;
-						const a = pts[h.fromNodeId];
-						const b = pts[h.nodeId];
-						if (!a || !b) continue;
+						const a = anchors[h.fromNodeId];
+						const b = anchors[h.nodeId];
+						const na = m.nodesById[h.fromNodeId];
+						const nb = m.nodesById[h.nodeId];
+						if (!a || !b || !na || !nb) continue;
+						const { start, end, startDir, endDir } = pickSegmentPorts(a, b, na.floor, nb.floor);
+						if (!inBounds(start, vr) || !inBounds(end, vr)) continue;
+						const curve = buildSegmentCurve(start, end, startDir, endDir);
 						const failed = h.step.outcome === 'stopped';
 						const isPast = i < curIdx;
 						const isCurr = i === curIdx;
-						const midY = (a.y + b.y) / 2;
-						const d = `M${a.x.toFixed(1)},${a.y.toFixed(1)} C${a.x.toFixed(1)},${midY.toFixed(1)} ${b.x.toFixed(1)},${midY.toFixed(1)} ${b.x.toFixed(1)},${b.y.toFixed(1)}`;
 						const stroke = failed ? 'var(--ui-danger)' : 'var(--ui-ring)';
-						const opacity = isCurr ? 0.98 : isPast ? 0.85 : 0.28;
-						const width = isCurr ? 3 : isPast ? 2.4 : 1.5;
-						pieces.push(
-							`<path d="${d}" fill="none" stroke="${stroke}" stroke-width="${width}" opacity="${opacity}"${!isPast && !isCurr ? ' stroke-dasharray="4 5"' : ''} stroke-linecap="round" />`,
+						const opacity = isCurr ? 0.98 : isPast ? 0.88 : 0.3;
+						const width = isCurr ? 3 : isPast ? 2.4 : 1.6;
+
+						nodeOut.set(h.fromNodeId, { pt: start, stroke, opacity });
+						nodeIn.set(h.nodeId, { pt: end, stroke, opacity });
+
+						// Surface casing keeps flow curves crisp over floor borders and headers.
+						curvePieces.push(
+							`<path d="${curve.d}" fill="none" stroke="var(--ui-surface)" stroke-width="${(width + 2.8).toFixed(1)}" opacity="${(opacity * 0.72).toFixed(2)}" stroke-linecap="round" style="pointer-events:none" />`,
 						);
+						curvePieces.push(
+							`<path d="${curve.d}" fill="none" stroke="${stroke}" stroke-width="${width}" opacity="${opacity}"${!isPast && !isCurr ? ' stroke-dasharray="4 5"' : ''} stroke-linecap="round" style="pointer-events:none" />`,
+						);
+						if (isPast || isCurr) {
+							curvePieces.push(
+								`<path d="${entryChevronPath(end, endDir)}" fill="none" stroke="${stroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="${opacity}" style="pointer-events:none" />`,
+							);
+						}
+
+						pushPort(start, stroke, 'exit', opacity, isPast || isCurr);
+						pushPort(end, stroke, i === st.hops.length - 1 ? 'sink' : 'entry', opacity);
 
 						if (isCurr) {
 							const tt = failed ? Math.min(segProgress, 0.88) : segProgress;
-							const o = 1 - tt;
-							const px = o * o * o * a.x + 3 * o * o * tt * a.x + 3 * o * tt * tt * b.x + tt * tt * tt * b.x;
-							const py = o * o * o * a.y + 3 * o * o * tt * midY + 3 * o * tt * tt * midY + tt * tt * tt * b.y;
-							pieces.push(
-								`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="10" fill="${stroke}" opacity="0.22" />` +
-									`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="5" fill="${failed ? 'var(--ui-danger)' : '#ffffff'}" stroke="${stroke}" stroke-width="2.4" />`,
+							const pt = cubicAt(curve, tt);
+							pulsePieces.push(
+								`<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="10" fill="${stroke}" opacity="0.24" />` +
+									`<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="5" fill="${failed ? 'var(--ui-danger)' : '#ffffff'}" stroke="${stroke}" stroke-width="2.4" />`,
 							);
 						}
 					}
 
-					const curHop = st.hops[curIdx];
-					if (curHop && !curHop.fromNodeId && pts[curHop.nodeId]) {
-						const pt = pts[curHop.nodeId];
-						const failed = curHop.step.outcome === 'stopped';
-						const stroke = failed ? 'var(--ui-danger)' : 'var(--ui-ring)';
-						pieces.push(
-							`<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="10" fill="${stroke}" opacity="0.22" />` +
-								`<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="5" fill="${failed ? 'var(--ui-danger)' : '#ffffff'}" stroke="${stroke}" stroke-width="2.4" />`,
+					// Subtle through-block conduit linking entry port → exit port across every pass-through block.
+					for (const [nodeId, entry] of nodeIn) {
+						const exit = nodeOut.get(nodeId);
+						if (!exit) continue;
+						const conduitOp = Math.min(entry.opacity, exit.opacity) * 0.48;
+						conduitPieces.push(
+							`<path d="M${entry.pt.x.toFixed(1)},${entry.pt.y.toFixed(1)} L${exit.pt.x.toFixed(1)},${exit.pt.y.toFixed(1)}" fill="none" stroke="${entry.stroke}" stroke-width="2" stroke-dasharray="3.5 3.5" opacity="${conduitOp.toFixed(2)}" stroke-linecap="round" style="pointer-events:none" />`,
 						);
 					}
+
+					const curHop = st.hops[curIdx];
+					if (curHop && !curHop.fromNodeId && anchors[curHop.nodeId]) {
+						const pt = anchors[curHop.nodeId].bottom;
+						if (inBounds(pt, vr)) {
+							const failed = curHop.step.outcome === 'stopped';
+							const stroke = failed ? 'var(--ui-danger)' : 'var(--ui-ring)';
+							pulsePieces.push(
+								`<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="10" fill="${stroke}" opacity="0.24" />` +
+									`<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="5" fill="${failed ? 'var(--ui-danger)' : '#ffffff'}" stroke="${stroke}" stroke-width="2.4" />`,
+							);
+						}
+					}
 				} else {
-					// "Show all" mode: render ONLY real captured write data flows — clickable anywhere along the curve to Play!
-					if (!reduced) anim = (anim + 0.006) % 1;
-					st.capturedSegments.forEach((seg, idx) => {
-						const a = pts[seg.from];
-						const b = pts[seg.to];
-						if (!a || !b) return;
-						const midY = (a.y + b.y) / 2;
-						const d = `M${a.x.toFixed(1)},${a.y.toFixed(1)} C${a.x.toFixed(1)},${midY.toFixed(1)} ${b.x.toFixed(1)},${midY.toFixed(1)} ${b.x.toFixed(1)},${b.y.toFixed(1)}`;
+					// "Show all" mode: render ONLY real captured write data flows — port-to-port with visible pass-through conduits!
+					if (!reduced) anim = (anim + 0.0032) % 1;
+					const hoveredTrail = hoveredTrailIdRef.current;
+
+					// Pre-index entry & exit points per node across all visible segments to draw through-block conduits & sink halos.
+					const nodeIn = new Map<string, { pt: Pt; stroke: string; hovered: boolean }>();
+					const nodeOut = new Map<string, { pt: Pt; stroke: string; hovered: boolean }>();
+
+					for (const seg of st.capturedSegments) {
+						const a = anchors[seg.from];
+						const b = anchors[seg.to];
+						const na = m.nodesById[seg.from];
+						const nb = m.nodesById[seg.to];
+						if (!a || !b || !na || !nb) continue;
+						const { start, end, startDir, endDir } = pickSegmentPorts(a, b, na.floor, nb.floor);
+						if (!inBounds(start, vr) || !inBounds(end, vr)) continue;
+
+						const isHovered = Boolean(hoveredTrail && seg.trailIds.has(hoveredTrail));
+						const isDimmed = Boolean(hoveredTrail && !isHovered);
 						const stroke = seg.failed ? 'var(--ui-danger)' : 'var(--ui-ring)';
+						const opacity = isHovered ? 1 : isDimmed ? 0.25 : 0.88;
+						const width = isHovered ? 3 : 2.2;
+
+						const prevOut = nodeOut.get(seg.from);
+						nodeOut.set(seg.from, { pt: start, stroke, hovered: Boolean(prevOut?.hovered || isHovered) });
+						const prevIn = nodeIn.get(seg.to);
+						nodeIn.set(seg.to, { pt: end, stroke, hovered: Boolean(prevIn?.hovered || isHovered) });
+
+						const curve = buildSegmentCurve(start, end, startDir, endDir);
 						const tip = escapeXml(`${trailShortLabel(seg.trail)} — click to play`);
-						// Build a trimmed middle-section hit path (t = 0.2..0.8) so clicking the flow line between floors plays it,
-						// without ever intercepting clicks on the block cards at either endpoint!
-						const hitPts = [0.2, 0.35, 0.5, 0.65, 0.8].map((t) => {
-							const o = 1 - t;
-							const x = o * o * o * a.x + 3 * o * o * t * a.x + 3 * o * t * t * b.x + t * t * t * b.x;
-							const y = o * o * o * a.y + 3 * o * o * t * midY + 3 * o * t * t * midY + t * t * t * b.y;
-							return `${x.toFixed(1)},${y.toFixed(1)}`;
+						// Trimmed middle-section hit path (t = 0.14..0.86) plays the flow without intercepting block card clicks.
+						const hitPts = [0.14, 0.32, 0.5, 0.68, 0.86].map((t) => {
+							const p = cubicAt(curve, t);
+							return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
 						});
 						const hitD = `M${hitPts[0]} L${hitPts.slice(1).join(' L')}`;
-						let dot = '';
-						if (!reduced) {
-							const u = (anim + idx * 0.19) % 1;
-							const tt = seg.failed ? Math.min(u * 1.25, 0.84) : u;
-							const o = 1 - tt;
-							const px = o * o * o * a.x + 3 * o * o * tt * a.x + 3 * o * tt * tt * b.x + tt * tt * tt * b.x;
-							const py = o * o * o * a.y + 3 * o * o * tt * midY + 3 * o * tt * tt * midY + tt * tt * tt * b.y;
-							const dotHit = tt > 0.16 && tt < 0.84 ? 'pointer-events:auto;cursor:pointer' : 'pointer-events:none';
-							dot = `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="4.2" fill="${seg.failed ? 'var(--ui-danger)' : '#ffffff'}" stroke="${stroke}" stroke-width="2.2" opacity="0.98" style="${dotHit}" />`;
-						}
-						pieces.push(
+
+						curvePieces.push(
 							`<g data-trail-flow="${escapeXml(seg.trail.id)}" style="pointer-events:none">` +
-								`<path d="${d}" fill="none" stroke="${stroke}" stroke-width="2.2" opacity="0.82"${seg.failed ? ' stroke-dasharray="4 4"' : ''} stroke-linecap="round" style="pointer-events:none" />` +
+								`<path d="${curve.d}" fill="none" stroke="var(--ui-surface)" stroke-width="${(width + 2.8).toFixed(1)}" opacity="${(opacity * 0.75).toFixed(2)}" stroke-linecap="round" style="pointer-events:none" />` +
+								`<path d="${curve.d}" fill="none" stroke="${stroke}" stroke-width="${width}" opacity="${opacity}"${seg.failed ? ' stroke-dasharray="4 4"' : ''} stroke-linecap="round" style="pointer-events:none" />` +
+								`<path d="${entryChevronPath(end, endDir)}" fill="none" stroke="${stroke}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" opacity="${opacity}" style="pointer-events:none" />` +
 								`<path d="${hitD}" fill="none" stroke="transparent" stroke-width="18" stroke-linecap="round" style="pointer-events:stroke;cursor:pointer"><title>${tip}</title></path>` +
-								dot +
 								`</g>`,
 						);
-					});
+					}
+
+					// Pass-through conduits: connect top entry port → bottom exit port straight across intermediate cards!
+					for (const [nodeId, entry] of nodeIn) {
+						const exit = nodeOut.get(nodeId);
+						if (!exit) continue;
+						const dimmed = Boolean(hoveredTrail && !entry.hovered && !exit.hovered);
+						const op = entry.hovered || exit.hovered ? 0.68 : dimmed ? 0.14 : 0.44;
+						conduitPieces.push(
+							`<path d="M${entry.pt.x.toFixed(1)},${entry.pt.y.toFixed(1)} L${exit.pt.x.toFixed(1)},${exit.pt.y.toFixed(1)}" fill="none" stroke="${entry.stroke}" stroke-width="1.8" stroke-dasharray="3.5 3.5" opacity="${op.toFixed(2)}" stroke-linecap="round" style="pointer-events:none" />`,
+						);
+					}
+
+					// Crisp edge-mounted port sockets on every connected origin, pass-through, and destination block.
+					for (const [nodeId, exit] of nodeOut) {
+						const isOrigin = !nodeIn.has(nodeId);
+						const op = hoveredTrail && !exit.hovered ? 0.3 : 0.96;
+						pushPort(exit.pt, exit.stroke, 'exit', op, isOrigin);
+					}
+					for (const [nodeId, entry] of nodeIn) {
+						const isSink = !nodeOut.has(nodeId);
+						const op = hoveredTrail && !entry.hovered ? 0.3 : 0.96;
+						pushPort(entry.pt, entry.stroke, isSink ? 'sink' : 'entry', op, false);
+					}
+
+					// Continuous multi-hop animated pulse traveling along each full captured flow chain (including through blocks!).
+					if (!reduced) {
+						st.capturedChains.forEach((chain, chainIdx) => {
+							type StepSeg =
+								| { kind: 'curve'; curve: CubicCurve; weight: number }
+								| { kind: 'through'; from: Pt; to: Pt; weight: number };
+							const steps: StepSeg[] = [];
+							let lastEntry: Pt | undefined;
+							for (let i = 0; i < chain.nodeIds.length - 1; i++) {
+								const fromId = chain.nodeIds[i];
+								const toId = chain.nodeIds[i + 1];
+								const a = anchors[fromId];
+								const b = anchors[toId];
+								const na = m.nodesById[fromId];
+								const nb = m.nodesById[toId];
+								if (!a || !b || !na || !nb) continue;
+								const { start, end, startDir, endDir } = pickSegmentPorts(a, b, na.floor, nb.floor);
+								if (!inBounds(start, vr) || !inBounds(end, vr)) continue;
+								if (lastEntry) {
+									steps.push({ kind: 'through', from: lastEntry, to: start, weight: 0.35 });
+								}
+								steps.push({ kind: 'curve', curve: buildSegmentCurve(start, end, startDir, endDir), weight: 1 });
+								lastEntry = end;
+							}
+							if (steps.length === 0) return;
+							const totalW = steps.reduce((sum, s) => sum + s.weight, 0);
+							const u = (anim + chainIdx * 0.37) % 1;
+							const targetW = (chain.failed ? Math.min(u * 1.15, 0.94) : u) * totalW;
+							let acc = 0;
+							let activeStep = steps[steps.length - 1];
+							let localT = 1;
+							for (const s of steps) {
+								if (targetW <= acc + s.weight) {
+									activeStep = s;
+									localT = Math.max(0, Math.min(1, (targetW - acc) / s.weight));
+									break;
+								}
+								acc += s.weight;
+							}
+							const stroke = chain.failed ? 'var(--ui-danger)' : 'var(--ui-ring)';
+							const isDimmed = Boolean(hoveredTrail && hoveredTrail !== chain.trail.id);
+							const op = isDimmed ? 0.25 : 1;
+							if (activeStep.kind === 'through') {
+								const px = activeStep.from.x + (activeStep.to.x - activeStep.from.x) * localT;
+								const py = activeStep.from.y + (activeStep.to.y - activeStep.from.y) * localT;
+								pulsePieces.push(
+									`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="3.2" fill="${chain.failed ? 'var(--ui-danger)' : '#ffffff'}" stroke="${stroke}" stroke-width="1.8" opacity="${(op * 0.6).toFixed(2)}" style="pointer-events:none" />`,
+								);
+							} else {
+								const p = cubicAt(activeStep.curve, localT);
+								const dotHit =
+									localT > 0.14 && localT < 0.86 ? 'pointer-events:auto;cursor:pointer' : 'pointer-events:none';
+								pulsePieces.push(
+									`<g data-trail-flow="${escapeXml(chain.trail.id)}" style="pointer-events:none">` +
+										`<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="8" fill="${stroke}" opacity="${(op * 0.2).toFixed(2)}" style="pointer-events:none" />` +
+										`<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4.2" fill="${chain.failed ? 'var(--ui-danger)' : '#ffffff'}" stroke="${stroke}" stroke-width="2.2" opacity="${(op * 0.98).toFixed(2)}" style="${dotHit}" />` +
+										`</g>`,
+								);
+							}
+						});
+					}
 				}
-				svg.innerHTML = pieces.join('');
+				svg.innerHTML = [...conduitPieces, ...curvePieces, ...portPieces, ...pulsePieces].join('');
 			}
 			raf = requestAnimationFrame(draw);
 		};
@@ -1069,7 +1444,7 @@ export function InspectWorld({
 		return () => cancelAnimationFrame(raf);
 	}, [show3DWorld, liveModalOpen, reduced]);
 
-	// Measure actual rendered heights of the 3 floors so non-overlapping vertical spacing adapts to any app size.
+	// Measure actual rendered heights of all floors so non-overlapping vertical spacing adapts to any app size.
 	const inBoard3D = inScene3D && !liveModalOpen;
 	useEffect(() => {
 		if (!inBoard3D) return;
@@ -1077,15 +1452,19 @@ export function InspectWorld({
 			const h1 = fl0Ref.current?.offsetHeight || 260;
 			const h2 = fl1Ref.current?.offsetHeight || 120;
 			const h3 = fl2Ref.current?.offsetHeight || 110;
-			setBoardHeights((prev) => (prev.h1 === h1 && prev.h2 === h2 && prev.h3 === h3 ? prev : { h1, h2, h3 }));
+			const h4 = fl3Ref.current?.offsetHeight || 96;
+			setBoardHeights((prev) =>
+				prev.h1 === h1 && prev.h2 === h2 && prev.h3 === h3 && prev.h4 === h4 ? prev : { h1, h2, h3, h4 },
+			);
 		};
 		measure();
 		const ro = new ResizeObserver(measure);
 		if (fl0Ref.current) ro.observe(fl0Ref.current);
 		if (fl1Ref.current) ro.observe(fl1Ref.current);
 		if (fl2Ref.current) ro.observe(fl2Ref.current);
+		if (fl3Ref.current) ro.observe(fl3Ref.current);
 		return () => ro.disconnect();
-	}, [inBoard3D, f2Nodes.length, f3Nodes.length]);
+	}, [inBoard3D, f2Nodes.length, f3Nodes.length, f4Nodes.length]);
 
 	// Match Floor 1's live slot aspect ratio to the viewport so flat ↔ 3D scaling is 1:1 with zero stretch or jump.
 	const slotH = Math.max(180, Math.min(276, Math.round((SLOT_W * vpSize.h) / Math.max(1, vpSize.w))));
@@ -1126,11 +1505,12 @@ export function InspectWorld({
 	const f1Colors = FLOOR_COLORS.screens[scheme];
 	const f2Colors = FLOOR_COLORS.engine[scheme];
 	const f3Colors = FLOOR_COLORS.vaults[scheme];
+	const f4Colors = FLOOR_COLORS.external[scheme];
 
 	// Compute exact non-overlapping vertical offsets from measured floor heights so floors NEVER cover each other's
-	// labels or cards (whether Floor 2 has 1 row or 4 rows) and all 3 layers remain directly clickable.
-	const { fl0ExtraY, fl1ExtraY, fl2ExtraY } = useMemo(() => {
-		if (!show3DWorld || viewMode === 'in-room') return { fl0ExtraY: 0, fl1ExtraY: 0, fl2ExtraY: 0 };
+	// labels or cards (whether Floor 2 has 1 row or 4 rows, and whether Floor 4 is present) and every layer is directly clickable.
+	const { fl0ExtraY, fl1ExtraY, fl2ExtraY, fl3ExtraY } = useMemo(() => {
+		if (!show3DWorld || viewMode === 'in-room') return { fl0ExtraY: 0, fl1ExtraY: 0, fl2ExtraY: 0, fl3ExtraY: 0 };
 		const rxRad = (PRESETS[viewMode].rx * Math.PI) / 180;
 		const sinX = Math.sin(rxRad);
 		const cosX = Math.cos(rxRad);
@@ -1138,34 +1518,53 @@ export function InspectWorld({
 		const y0Nat = -Z_FLOOR_1 * sinX + FL0_DY * cosX;
 		const y1Nat = -Z_FLOOR_2 * sinX + FL1_DY * cosX;
 		const y2Nat = -Z_FLOOR_3 * sinX + FL2_DY * cosX;
+		const y3Nat = -Z_FLOOR_4 * sinX + FL3_DY * cosX;
 		const d01 = ((boardHeights.h1 + boardHeights.h2) / 2) * cosX + gap;
 		const d12 = ((boardHeights.h2 + boardHeights.h3) / 2) * cosX + gap;
+		const d23 = ((boardHeights.h3 + boardHeights.h4) / 2) * cosX + gap;
 
 		if (viewMode === 'screens') {
 			const y1 = Math.max(y1Nat, y0Nat + d01);
 			const y2 = Math.max(y2Nat, y1 + d12);
+			const y3 = Math.max(y3Nat, y2 + d23);
 			return {
 				fl0ExtraY: 0,
 				fl1ExtraY: Math.round((y1 - y1Nat) / cosX),
 				fl2ExtraY: Math.round((y2 - y2Nat) / cosX),
+				fl3ExtraY: Math.round((y3 - y3Nat) / cosX),
 			};
 		}
 		if (viewMode === 'vaults') {
 			const y1 = Math.min(y1Nat, y2Nat - d12);
 			const y0 = Math.min(y0Nat, y1 - d01);
+			const y3 = Math.max(y3Nat, y2Nat + d23);
 			return {
 				fl0ExtraY: Math.round((y0 - y0Nat) / cosX),
 				fl1ExtraY: Math.round((y1 - y1Nat) / cosX),
 				fl2ExtraY: 0,
+				fl3ExtraY: Math.round((y3 - y3Nat) / cosX),
 			};
 		}
-		// 'building' or 'engine': keep Floor 2 anchored at 0 and ensure Floor 1 above & Floor 3 below never overlap it.
+		if (viewMode === 'external') {
+			const y2 = Math.min(y2Nat, y3Nat - d23);
+			const y1 = Math.min(y1Nat, y2 - d12);
+			const y0 = Math.min(y0Nat, y1 - d01);
+			return {
+				fl0ExtraY: Math.round((y0 - y0Nat) / cosX),
+				fl1ExtraY: Math.round((y1 - y1Nat) / cosX),
+				fl2ExtraY: Math.round((y2 - y2Nat) / cosX),
+				fl3ExtraY: 0,
+			};
+		}
+		// 'building' or 'engine': keep Floor 2 anchored at 0 and ensure Floors 1, 3, and 4 never overlap it or each other.
 		const y0 = Math.min(y0Nat, y1Nat - d01);
 		const y2 = Math.max(y2Nat, y1Nat + d12);
+		const y3 = Math.max(y3Nat, y2 + d23);
 		return {
 			fl0ExtraY: Math.round((y0 - y0Nat) / cosX),
 			fl1ExtraY: 0,
 			fl2ExtraY: Math.round((y2 - y2Nat) / cosX),
+			fl3ExtraY: Math.round((y3 - y3Nat) / cosX),
 		};
 	}, [show3DWorld, viewMode, boardHeights]);
 	const canAnimateFloor = smooth && !reduced;
@@ -1185,7 +1584,15 @@ export function InspectWorld({
 						: `inset 0 0 0 1px ${f1Colors.edge}`
 					: 'none',
 				transform: `translate(calc(-50% + ${FL0_DX}px), calc(-50% + ${FL0_DY + fl0ExtraY}px)) translateZ(${Z_FLOOR_1}px)`,
-				opacity: !show3DWorld ? 1 : viewMode === 'engine' ? 0.45 : viewMode === 'vaults' ? 0.35 : 1,
+				opacity: !show3DWorld
+					? 1
+					: viewMode === 'engine'
+						? 0.45
+						: viewMode === 'vaults'
+							? 0.35
+							: viewMode === 'external'
+								? 0.3
+								: 1,
 				pointerEvents: show3DWorld ? 'auto' : 'none',
 				cursor: show3DWorld && viewMode !== 'screens' ? 'pointer' : 'default',
 				transition: canAnimateFloor
@@ -1225,7 +1632,13 @@ export function InspectWorld({
 		background: f2Colors.face,
 		boxShadow: viewMode === 'engine' ? `inset 0 0 0 1.5px ${f2Colors.stripe}` : `inset 0 0 0 1px ${f2Colors.edge}`,
 		transform: `translate(-50%, calc(-50% + ${FL1_DY + fl1ExtraY}px)) translateZ(${Z_FLOOR_2}px)`,
-		opacity: !show3DWorld ? 0 : viewMode === 'screens' || viewMode === 'vaults' ? 0.45 : 1,
+		opacity: !show3DWorld
+			? 0
+			: viewMode === 'screens' || viewMode === 'vaults'
+				? 0.45
+				: viewMode === 'external'
+					? 0.38
+					: 1,
 		pointerEvents: show3DWorld ? 'auto' : 'none',
 		cursor: viewMode !== 'engine' ? 'pointer' : 'default',
 		transition: canAnimateFloor ? `transform ${flightMs}ms ${EASE}, opacity 420ms ease, box-shadow 300ms ease` : 'none',
@@ -1241,10 +1654,44 @@ export function InspectWorld({
 		background: f3Colors.face,
 		boxShadow: viewMode === 'vaults' ? `inset 0 0 0 1.5px ${f3Colors.stripe}` : `inset 0 0 0 1px ${f3Colors.edge}`,
 		transform: `translate(calc(-50% + ${FL2_DX}px), calc(-50% + ${FL2_DY + fl2ExtraY}px)) translateZ(${Z_FLOOR_3}px)`,
-		opacity: !show3DWorld ? 0 : viewMode === 'screens' ? 0.35 : viewMode === 'engine' ? 0.5 : 1,
+		opacity: !show3DWorld
+			? 0
+			: viewMode === 'screens'
+				? 0.35
+				: viewMode === 'engine'
+					? 0.5
+					: viewMode === 'external'
+						? 0.55
+						: 1,
 		pointerEvents: show3DWorld ? 'auto' : 'none',
 		cursor: viewMode !== 'vaults' ? 'pointer' : 'default',
 		transition: canAnimateFloor ? `transform ${flightMs}ms ${EASE}, opacity 420ms ease, box-shadow 300ms ease` : 'none',
+	};
+
+	const fl3Style: CSSProperties = {
+		position: 'absolute',
+		top: 0,
+		left: 0,
+		width: BOARD_W,
+		padding: BOARD_PAD,
+		borderRadius: 10,
+		background: f4Colors.face,
+		border: viewMode === 'external' ? `1.5px solid ${f4Colors.stripe}` : `1.5px dashed ${f4Colors.edge}`,
+		transform: `translate(calc(-50% + ${FL3_DX}px), calc(-50% + ${FL3_DY + fl3ExtraY}px)) translateZ(${Z_FLOOR_4}px)`,
+		opacity: !show3DWorld
+			? 0
+			: viewMode === 'screens'
+				? 0.3
+				: viewMode === 'engine'
+					? 0.4
+					: viewMode === 'vaults'
+						? 0.55
+						: 1,
+		pointerEvents: show3DWorld ? 'auto' : 'none',
+		cursor: viewMode !== 'external' ? 'pointer' : 'default',
+		transition: canAnimateFloor
+			? `transform ${flightMs}ms ${EASE}, opacity 420ms ease, border-color 300ms ease`
+			: 'none',
 	};
 
 	const originLabel =
@@ -1314,6 +1761,7 @@ export function InspectWorld({
 	const renderNode = (node: ArchNode, stripe: string, line: string) => {
 		const isSelected = activeId === node.id;
 		const isStuck = node.stopped > 0;
+		const hasFlow = !isolatedTrailId && flowingNodeIds.has(node.id);
 		const dimmed = Boolean(isolatedTrailId && hops.length > 0 && !isolatedNodeIds.has(node.id));
 		return (
 			<button
@@ -1331,9 +1779,12 @@ export function InspectWorld({
 						? `inset 3.5px 0 0 var(--ui-danger), 0 0 0 1.8px var(--ui-danger)`
 						: isSelected
 							? `inset 3.5px 0 0 var(--ui-ring), 0 0 0 2px var(--ui-ring)`
-							: `inset 3px 0 0 ${stripe}, inset 0 0 0 1px ${line}`,
+							: hasFlow
+								? `inset 3px 0 0 ${stripe}, inset 0 0 0 1px color-mix(in oklch, var(--ui-ring) 55%, ${line}), 0 0 0 2px color-mix(in oklch, var(--ui-ring) 14%, transparent)`
+								: `inset 3px 0 0 ${stripe}, inset 0 0 0 1px ${line}`,
 				}}
 			>
+				<NodePorts />
 				<div className="flex items-center gap-1.5">
 					<BlockIcon kind={nodeIconKind(node)} size={13} className="shrink-0 opacity-75" />
 					<span className="line-clamp-1 text-[11px] leading-tight font-semibold">{node.label}</span>
@@ -1463,19 +1914,45 @@ export function InspectWorld({
 							boxShadow:
 								viewMode === 'vaults' ? `inset 0 0 0 1.5px ${f3Colors.stripe}` : `inset 0 0 0 1px ${f3Colors.edge}`,
 							transform: `translate(calc(-50% + ${FL2_DX}px), calc(-50% + ${FL2_DY + fl2ExtraY}px)) translateZ(${Z_FLOOR_3}px)`,
-							opacity: viewMode === 'screens' ? 0.35 : viewMode === 'engine' ? 0.5 : 1,
+							opacity: viewMode === 'screens' ? 0.35 : viewMode === 'engine' ? 0.5 : viewMode === 'external' ? 0.55 : 1,
 						}}
 					>
 						<div
 							className="absolute -top-5 left-1 font-mono text-[9.5px] font-bold tracking-[0.09em] uppercase"
 							style={{ color: f3Colors.ink }}
 						>
-							Floor 3 · Data Vaults &amp; External Docks
+							Floor 3 · Data Vaults
 						</div>
 						<div className="flex flex-wrap gap-2" style={{ minHeight: 68 }}>
 							{f3Nodes.map((n) => renderNode(n, f3Colors.stripe, f3Colors.edge))}
 						</div>
 					</div>
+					{hasFloor4 && (
+						<div
+							style={{
+								position: 'absolute',
+								top: 0,
+								left: 0,
+								width: BOARD_W,
+								padding: BOARD_PAD,
+								borderRadius: 10,
+								background: f4Colors.face,
+								border: viewMode === 'external' ? `1.5px solid ${f4Colors.stripe}` : `1.5px dashed ${f4Colors.edge}`,
+								transform: `translate(calc(-50% + ${FL3_DX}px), calc(-50% + ${FL3_DY + fl3ExtraY}px)) translateZ(${Z_FLOOR_4}px)`,
+								opacity: viewMode === 'screens' ? 0.3 : viewMode === 'engine' ? 0.4 : viewMode === 'vaults' ? 0.55 : 1,
+							}}
+						>
+							<div
+								className="absolute -top-5 left-1 font-mono text-[9.5px] font-bold tracking-[0.09em] uppercase"
+								style={{ color: f4Colors.ink }}
+							>
+								Floor 4 · External Systems
+							</div>
+							<div className="flex flex-wrap gap-2" style={{ minHeight: 64 }}>
+								{f4Nodes.map((n) => renderNode(n, f4Colors.stripe, f4Colors.edge))}
+							</div>
+						</div>
+					)}
 				</div>
 			)}
 
@@ -1577,7 +2054,8 @@ export function InspectWorld({
 											e.stopPropagation();
 											// Clicking Floor 1 from a lower focused floor moves to Floor 1 first; clicking when already on
 											// Floor 1 (or overview) zooms just this view into a framed modal while the 3D stack stays still.
-											if (viewMode === 'engine' || viewMode === 'vaults') focusFloor('screens');
+											if (viewMode === 'engine' || viewMode === 'vaults' || viewMode === 'external')
+												focusFloor('screens');
 											else openLiveModal();
 										}
 									: undefined
@@ -1600,6 +2078,7 @@ export function InspectWorld({
 									: undefined
 							}
 						>
+							{inBoard3D && <NodePorts />}
 							{inBoard3D && (
 								<div
 									className={cn(
@@ -1721,19 +2200,22 @@ export function InspectWorld({
 													if (idx >= 0) setHopIndex(idx);
 												}
 												if (!isCurrent) onNavigateScreen?.(n.blockRef);
-												if (viewMode === 'engine' || viewMode === 'vaults') flyTo3D('screens', true);
+												if (viewMode === 'engine' || viewMode === 'vaults' || viewMode === 'external')
+													flyTo3D('screens', true);
 												else {
 													setSmooth(!reduced);
 													setCam(presetFor(viewMode === 'in-room' ? 'building' : viewMode, true));
 												}
 											}}
 											className={cn(
-												'flex shrink-0 flex-col rounded-[6px] border px-2 py-1.5 text-left transition-colors hover:border-ring',
+												'relative flex shrink-0 flex-col rounded-[6px] border px-2 py-1.5 text-left transition-colors hover:border-ring',
 												isCurrent
 													? 'border-primary bg-primary/10 ring-1 ring-primary/40'
 													: activeId === n.id
 														? 'border-ring bg-surface ring-2 ring-ring/40'
-														: 'border-line bg-surface/95 hover:bg-surface',
+														: !isolatedTrailId && flowingNodeIds.has(n.id)
+															? 'border-ring/60 bg-surface'
+															: 'border-line bg-surface/95 hover:bg-surface',
 											)}
 											style={{
 												opacity: dimmed ? 0.22 : 1,
@@ -1741,6 +2223,7 @@ export function InspectWorld({
 												borderLeftColor: isCurrent ? 'var(--ui-primary)' : f1Colors.stripe,
 											}}
 										>
+											<NodePorts />
 											<span className="flex items-center gap-1.5 truncate text-[10.5px] font-semibold text-fg">
 												{isCurrent && <span className="size-1.5 shrink-0 rounded-full bg-primary" />}
 												<span className="truncate">{n.label}</span>
@@ -1782,7 +2265,7 @@ export function InspectWorld({
 					</div>
 				)}
 
-				{/* FLOOR 3: DATA VAULTS & EXTERNAL DOCKS */}
+				{/* FLOOR 3: DATA VAULTS */}
 				{inBoard3D && model && (
 					<div
 						ref={fl2Ref}
@@ -1802,40 +2285,56 @@ export function InspectWorld({
 							className="pointer-events-auto absolute -top-5 left-1 cursor-pointer rounded px-1 font-mono text-[9.5px] font-bold tracking-[0.09em] uppercase hover:underline"
 							style={{ color: f3Colors.ink }}
 						>
-							Floor 3 · Data Vaults &amp; External Docks
+							Floor 3 · Data Vaults
 						</button>
 						<div className="flex flex-wrap gap-2" style={{ minHeight: 68 }}>
 							{f3Nodes.map((n) => renderNode(n, f3Colors.stripe, f3Colors.edge))}
 						</div>
-						{f3Docks.length > 0 && (
-							<div className="absolute top-3 -right-[94px] flex w-[84px] flex-col gap-1.5">
-								{f3Docks.map((d) => (
-									<button
-										key={d.id}
-										type="button"
-										data-arch-node={d.id}
-										onClick={(e) => {
-											e.stopPropagation();
-											jumpToNode(d.id, true, true);
-										}}
-										className={cn(
-											'rounded-[6px] border border-dashed border-success bg-surface px-2 py-1.5 text-center text-[9.5px] font-semibold text-success shadow-xs',
-											activeId === d.id && 'ring-2 ring-ring/40',
-										)}
-									>
-										{d.label} ⇄
-									</button>
-								))}
-							</div>
-						)}
+					</div>
+				)}
+
+				{/* FLOOR 4: EXTERNAL SYSTEMS (shown whenever the app connects to external systems like Salesforce) */}
+				{inBoard3D && model && hasFloor4 && (
+					<div
+						ref={fl3Ref}
+						data-floor="external"
+						style={fl3Style}
+						onClick={(e) => {
+							e.stopPropagation();
+							focusFloor('external');
+						}}
+					>
+						<button
+							type="button"
+							onClick={(e) => {
+								e.stopPropagation();
+								focusFloor('external');
+							}}
+							className="pointer-events-auto absolute -top-5 left-1 cursor-pointer rounded px-1 font-mono text-[9.5px] font-bold tracking-[0.09em] uppercase hover:underline"
+							style={{ color: f4Colors.ink }}
+						>
+							Floor 4 · External Systems — connected apps &amp; databases
+						</button>
+						<div className="flex flex-wrap gap-2" style={{ minHeight: 64 }}>
+							{f4Nodes.map((n) => renderNode(n, f4Colors.stripe, f4Colors.edge))}
+						</div>
 					</div>
 				)}
 			</div>
 
-			{/* Real-time 3D-projected SVG data flows — clickable anywhere along a line or dot to Play! */}
+			{/* Real-time 3D-projected SVG data flows (above the 3D floors so lines visibly enter, pass through, and exit each block!) */}
 			{inBoard3D && (
 				<svg
 					ref={pipesRef}
+					onPointerOver={(e) => {
+						const flow = (e.target as Element).closest?.('[data-trail-flow]');
+						hoveredTrailIdRef.current = flow?.getAttribute('data-trail-flow') ?? undefined;
+					}}
+					onPointerOut={(e) => {
+						const related = e.relatedTarget as Element | null;
+						const flow = related?.closest?.('[data-trail-flow]');
+						hoveredTrailIdRef.current = flow?.getAttribute('data-trail-flow') ?? undefined;
+					}}
 					onPointerDown={(e) => {
 						const flow = (e.target as Element).closest?.('[data-trail-flow]');
 						const id = flow?.getAttribute('data-trail-flow');
@@ -1853,7 +2352,7 @@ export function InspectWorld({
 							startTransaction(id);
 						}
 					}}
-					className="pointer-events-none absolute inset-0 z-10 h-full w-full"
+					className="pointer-events-none absolute inset-0 z-25 h-full w-full"
 					style={{ opacity: show3DWorld ? 1 : 0, transition: reduced ? 'none' : 'opacity 260ms ease' }}
 					role="presentation"
 				/>

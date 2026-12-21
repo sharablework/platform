@@ -1,12 +1,13 @@
 /**
- * The 3-floor architectural projection of a Sharable app's machine:
+ * The multi-floor architectural projection of a Sharable app's machine:
  *
  * - Floor 1 (Screens & Summaries): pages, lists, forms, record pages and summaries. (Data API and AI assistants are
  *   surfaced as transaction channel badges rather than sideways wires across the building.)
  * - Floor 2 (Engine Room): validation rules as physical gates, formulas as calculators, workspace data rules as
  *   privacy shields, and automations/buttons right beside the data they govern.
- * - Floor 3 (Data Vaults & External Docks): native tables in Sharable storage and connected tables wired to
- *   external system docks (Salesforce, Snowflake, Google Sheets, Airtable).
+ * - Floor 3 (Data Vaults): native tables in Sharable storage and connected live/synced table vaults.
+ * - Floor 4 (External Systems): connected external systems (Salesforce, Snowflake, Google Sheets, Airtable), shown
+ *   as a dedicated floor beneath Floor 3 whenever the app connects to external systems.
  *
  * Pure functions over the existing `Machine`, `MachineActivity`, `TrailSummary[]` and `TrailDetail` API payloads.
  */
@@ -19,7 +20,7 @@ import type {
 	TrailSummary,
 } from '@sharablework/metadata';
 
-export type ArchFloorId = 'screens' | 'engine' | 'vaults';
+export type ArchFloorId = 'screens' | 'engine' | 'vaults' | 'external';
 
 export type ArchNodeKind =
 	| 'page'
@@ -66,7 +67,7 @@ export interface ArchNode {
 
 export interface ArchFloor {
 	id: ArchFloorId;
-	number: 1 | 2 | 3;
+	number: 1 | 2 | 3 | 4;
 	name: string;
 	caption: string;
 	nodes: ArchNode[];
@@ -98,10 +99,11 @@ export interface TransactionHop {
 	step: TrailStepView;
 }
 
-const FLOOR_META: Record<ArchFloorId, { number: 1 | 2 | 3; name: string; caption: string }> = {
+const FLOOR_META: Record<ArchFloorId, { number: 1 | 2 | 3 | 4; name: string; caption: string }> = {
 	screens: { number: 1, name: 'Screens & Summaries', caption: 'what people see' },
 	engine: { number: 2, name: 'Engine Room', caption: 'rules, formulas & automations' },
-	vaults: { number: 3, name: 'Data Vaults & Docks', caption: 'where records live' },
+	vaults: { number: 3, name: 'Data Vaults', caption: 'where records live' },
+	external: { number: 4, name: 'External Systems', caption: 'connected apps & databases' },
 };
 
 /** Only changes (writes & actions) appear in the transaction player for now; reads (`list`, `get`) are left out. */
@@ -158,8 +160,8 @@ export function buildArchitecture(
 		return w ? blockByRef.get(w.to)?.label : undefined;
 	};
 	const nodesById: Record<string, ArchNode> = {};
-	const floorNodes: Record<ArchFloorId, ArchNode[]> = { screens: [], engine: [], vaults: [] };
-	const floorSides: Record<ArchFloorId, ArchNode[]> = { screens: [], engine: [], vaults: [] };
+	const floorNodes: Record<ArchFloorId, ArchNode[]> = { screens: [], engine: [], vaults: [], external: [] };
+	const floorSides: Record<ArchFloorId, ArchNode[]> = { screens: [], engine: [], vaults: [], external: [] };
 	/** Maps each original `MachineBlock.ref` to the node id(s) representing it in the 3-floor model. */
 	const refTargets = new Map<string, string[]>();
 
@@ -345,7 +347,7 @@ export function buildArchitecture(
 		}
 	}
 
-	// 3. Floor 3: Data Vaults & External Docks
+	// 3. Floor 3 (Data Vaults) & Floor 4 (External Systems)
 	for (const b of blocks) {
 		if (b.layer === 'tables') {
 			const st = stats(b.ref);
@@ -370,8 +372,7 @@ export function buildArchitecture(
 			pushNode({
 				id: b.ref,
 				blockRef: b.ref,
-				floor: 'vaults',
-				side: 'dock',
+				floor: 'external',
 				kind: 'connection',
 				label: b.label,
 				sub: b.sub,
@@ -412,7 +413,9 @@ export function buildArchitecture(
 		floorNodes.screens.find((n) => n.kind === 'page')?.id ??
 		floorNodes.screens[0]?.id;
 
-	const floors: ArchFloor[] = (['screens', 'engine', 'vaults'] as const).map((id) => {
+	const floorIds: ArchFloorId[] =
+		floorNodes.external.length > 0 ? ['screens', 'engine', 'vaults', 'external'] : ['screens', 'engine', 'vaults'];
+	const floors: ArchFloor[] = floorIds.map((id) => {
 		const nodes = floorNodes[id];
 		const sides = floorSides[id];
 		const stuck = [...nodes, ...sides].reduce((sum, n) => sum + n.stopped, 0);
@@ -495,23 +498,38 @@ export function transactionPath(model: ArchModel, trail: TrailDetail): Transacti
 		});
 	}
 
-	// If a write went straight from Floor 1 (Screen) to Floor 3 (Vault) with no custom rules/formulas logged on
-	// Floor 2, route it cleanly through the data type's Engine Room node so the 3-floor flow stays continuous.
+	// Connected write-through trails log the external connector call (`floor: 'external'`) inside `writeThrough()`
+	// right before `traceWrite()` logs `data_rule` / `table:*` (`floor: 'vaults'`). Reorder so the architectural flow
+	// travels cleanly down the stack: Floor 1 (Screen) → Floor 2 (Engine) → Floor 3 (Data Vault) → Floor 4 (External).
+	for (let i = 0; i < hops.length; i++) {
+		if (hops[i].floor !== 'external') continue;
+		let lastVault = -1;
+		for (let j = i + 1; j < hops.length; j++) {
+			if (hops[j].step.kind === 'after' || hops[j].step.kind === 'hook') break;
+			if (hops[j].floor === 'vaults') lastVault = j;
+		}
+		if (lastVault > i) {
+			const [extHop] = hops.splice(i, 1);
+			hops.splice(lastVault, 0, extHop);
+			i--;
+		}
+	}
+
+	// If a write went straight from Floor 1 (Screen) to Floor 3 (Vault) or Floor 4 (External) with no custom
+	// rules/formulas logged on Floor 2, route it cleanly through the data type's Engine Room node so the flow stays continuous.
 	if (trail.recordType && hops.length >= 2 && !hops.some((h) => h.floor === 'engine')) {
 		const engineId = resolveArchNode(model, `recordType:${trail.recordType}`);
 		const engineNode = engineId ? model.nodesById[engineId] : undefined;
-		const vaultIdx = hops.findIndex((h) => h.floor === 'vaults');
-		if (engineNode && engineNode.floor === 'engine' && vaultIdx > 0) {
-			const before = hops[vaultIdx - 1];
-			const vault = hops[vaultIdx];
-			hops.splice(vaultIdx, 0, {
+		const lowerIdx = hops.findIndex((h) => h.floor === 'vaults' || h.floor === 'external');
+		if (engineNode && engineNode.floor === 'engine' && lowerIdx > 0) {
+			const target = hops[lowerIdx];
+			hops.splice(lowerIdx, 0, {
 				stepIndex: -1,
 				nodeId: engineNode.id,
 				floor: 'engine',
-				fromNodeId: before.nodeId,
 				step: {
 					seq: -1,
-					at: vault.step.at,
+					at: target.step.at,
 					ms: 0,
 					block: engineNode.blockRef,
 					layer: 'types',
@@ -521,8 +539,52 @@ export function transactionPath(model: ArchModel, trail: TrailDetail): Transacti
 					detail: { message: 'Schema, required fields and permissions verified.' },
 				},
 			});
-			hops[vaultIdx + 1] = { ...vault, fromNodeId: engineNode.id };
 		}
+	}
+
+	// If a connected write reached Floor 4 (External) without a Floor 3 (Vault) step (e.g. stopped at the external
+	// system before `traceWrite` ran), route it cleanly through its table vault on Floor 3 so no floor is skipped.
+	if (
+		trail.recordType &&
+		hops.length >= 2 &&
+		!hops.some((h) => h.floor === 'vaults') &&
+		hops.some((h) => h.floor === 'external')
+	) {
+		const rtRef = `recordType:${trail.recordType}`;
+		const vaultPipe = model.pipes.find(
+			(p) => model.nodesById[p.from]?.blockRef === rtRef && model.nodesById[p.to]?.floor === 'vaults',
+		);
+		const vaultNode =
+			(vaultPipe ? model.nodesById[vaultPipe.to] : undefined) ?? model.nodesById[`table:${trail.recordType}`];
+		const extIdx = hops.findIndex((h) => h.floor === 'external');
+		if (vaultNode && vaultNode.floor === 'vaults' && extIdx > 0) {
+			const ext = hops[extIdx];
+			hops.splice(extIdx, 0, {
+				stepIndex: -2,
+				nodeId: vaultNode.id,
+				floor: 'vaults',
+				step: {
+					seq: -2,
+					at: ext.step.at,
+					ms: 0,
+					block: vaultNode.blockRef,
+					layer: 'tables',
+					kind: 'table',
+					outcome: 'ok',
+					title: `Mapped to ${vaultNode.label}`,
+					detail: { message: 'Prepared connected table write.' },
+				},
+			});
+		}
+	}
+
+	// Recompute `fromNodeId` cleanly across the normalized sequence so every segment matches the rendered order.
+	for (let i = 0; i < hops.length; i++) {
+		const prev = i > 0 ? hops[i - 1].nodeId : undefined;
+		hops[i] = {
+			...hops[i],
+			...(prev && prev !== hops[i].nodeId ? { fromNodeId: prev } : { fromNodeId: undefined }),
+		};
 	}
 
 	return hops;
