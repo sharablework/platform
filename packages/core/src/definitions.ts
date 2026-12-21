@@ -327,6 +327,7 @@ export class DefinitionsService {
 				opts,
 			});
 		});
+		this.onChange?.(p.workspaceId, kind);
 	}
 
 	/** The changes one Studio assistant conversation made, newest first, with whether each can be undone now. */
@@ -389,6 +390,7 @@ export class DefinitionsService {
 					opts,
 				});
 			});
+			this.onChange?.(p.workspaceId, kind);
 		} else if (!row.before) {
 			// It was created: remove it again.
 			await this.archive(p, kind, row.name, write);
@@ -450,6 +452,12 @@ export class DefinitionsService {
 		if (kind === 'view') {
 			for (const [n, a] of snap.apps)
 				if (JSON.stringify(a.navigation).includes(`"view":"${name}"`)) out.push({ kind: 'app', name: n });
+		}
+		if (kind === 'connector') {
+			const slug = name.replace(/_/g, '-');
+			for (const [n, t] of snap.tables) {
+				if (t.fields.some((f) => f.source?.connector === slug)) out.push({ kind: 'table', name: n });
+			}
 		}
 		return out;
 	}

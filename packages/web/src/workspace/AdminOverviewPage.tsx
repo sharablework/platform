@@ -49,7 +49,7 @@ const SECTION_GROUPS: { title: string; items: SectionSummary[] }[] = [
 			{
 				slug: 'data-flows',
 				label: 'Data flows',
-				description: 'Sync schedules and pipelines that keep records moving.',
+				description: 'Pipelines that clean, combine, and transform tables into new derived tables.',
 				icon: IconArrowsShuffle,
 			},
 			{
@@ -298,7 +298,7 @@ export function AdminOverviewPage({
 
 						{/* Column 1: External Sources */}
 						<a href={`${root}/connections`} onClick={go(`${root}/connections`)} className="sharable-arch-node">
-							<rect x="30" y="174" width="214" height="62" rx="8" className="sharable-arch-card" />
+							<rect x="30" y="174" width="206" height="62" rx="8" className="sharable-arch-card" />
 							<text x="44" y="197" className="sharable-arch-title">
 								Connections
 							</text>
@@ -308,14 +308,14 @@ export function AdminOverviewPage({
 							{connectionCount !== undefined && (
 								<g>
 									<rect
-										x="170"
+										x="164"
 										y="182"
-										width="64"
+										width="62"
 										height="20"
 										rx="10"
 										className="sharable-arch-pill sharable-arch-pill-mint"
 									/>
-									<text x="202" y="195.5" textAnchor="middle" className="sharable-arch-pill-text">
+									<text x="195" y="195.5" textAnchor="middle" className="sharable-arch-pill-text">
 										{connectionCount} active
 									</text>
 								</g>
@@ -323,7 +323,7 @@ export function AdminOverviewPage({
 						</a>
 
 						<a href={`${root}/shared-tables`} onClick={go(`${root}/shared-tables`)} className="sharable-arch-node">
-							<rect x="30" y="250" width="214" height="60" rx="8" className="sharable-arch-card" />
+							<rect x="30" y="250" width="206" height="60" rx="8" className="sharable-arch-card" />
 							<text x="44" y="273" className="sharable-arch-title">
 								Shared tables
 							</text>
@@ -332,100 +332,118 @@ export function AdminOverviewPage({
 							</text>
 						</a>
 
-						{/* Column 2: Data Flows */}
-						<a href={`${root}/data-flows`} onClick={go(`${root}/data-flows`)} className="sharable-arch-node">
-							<rect x="292" y="174" width="174" height="62" rx="8" className="sharable-arch-card" />
-							<text x="306" y="197" className="sharable-arch-title">
-								Data flows
-							</text>
-							<text x="306" y="214" className="sharable-arch-sub">
-								Syncs &amp; pipelines
-							</text>
-						</a>
-
-						{/* Column 3: Core Tables (One Data Plane hub) */}
+						{/* Column 2: Core Tables (One Data Plane hub) */}
 						<a href={`${root}/tables`} onClick={go(`${root}/tables`)} className="sharable-arch-node">
 							<rect
-								x="514"
+								x="318"
 								y="174"
 								width="216"
 								height="136"
 								rx="8"
 								className="sharable-arch-card sharable-arch-card-primary"
 							/>
-							<text x="530" y="200" className="sharable-arch-title">
+							<text x="334" y="200" className="sharable-arch-title">
 								Tables
 							</text>
-							<text x="530" y="218" className="sharable-arch-sub">
+							<text x="334" y="218" className="sharable-arch-sub">
 								One data plane for every app
 							</text>
 							<g>
-								<rect x="530" y="236" width="56" height="22" rx="5" className="sharable-arch-tag" />
-								<text x="558" y="250.5" textAnchor="middle" className="sharable-arch-tag-text">
+								<rect x="334" y="236" width="56" height="22" rx="5" className="sharable-arch-tag" />
+								<text x="362" y="250.5" textAnchor="middle" className="sharable-arch-tag-text">
 									Native
 								</text>
-								<rect x="592" y="236" width="46" height="22" rx="5" className="sharable-arch-tag" />
-								<text x="615" y="250.5" textAnchor="middle" className="sharable-arch-tag-text">
+								<rect x="396" y="236" width="46" height="22" rx="5" className="sharable-arch-tag" />
+								<text x="419" y="250.5" textAnchor="middle" className="sharable-arch-tag-text">
 									Live
 								</text>
-								<rect x="644" y="236" width="58" height="22" rx="5" className="sharable-arch-tag" />
-								<text x="673" y="250.5" textAnchor="middle" className="sharable-arch-tag-text">
+								<rect x="448" y="236" width="58" height="22" rx="5" className="sharable-arch-tag" />
+								<text x="477" y="250.5" textAnchor="middle" className="sharable-arch-tag-text">
 									Synced
 								</text>
 							</g>
 							<rect
-								x="530"
+								x="334"
 								y="272"
 								width="84"
 								height="22"
 								rx="11"
 								className="sharable-arch-pill sharable-arch-pill-mint"
 							/>
-							<text x="572" y="287" textAnchor="middle" className="sharable-arch-pill-text">
+							<text x="376" y="287" textAnchor="middle" className="sharable-arch-pill-text">
 								{plural(tableCount, 'table')}
+							</text>
+						</a>
+
+						{/* Column 3: Data Flows (Transforms Native/Synced Tables → Derived Tables) */}
+						<a href={`${root}/data-flows`} onClick={go(`${root}/data-flows`)} className="sharable-arch-node">
+							<rect x="602" y="174" width="158" height="136" rx="8" className="sharable-arch-card" />
+							<text x="618" y="200" className="sharable-arch-title">
+								Data flows
+							</text>
+							<text x="618" y="218" className="sharable-arch-sub">
+								Clean, join &amp;
+							</text>
+							<text x="618" y="234" className="sharable-arch-sub">
+								transform tables
+							</text>
+							<rect x="618" y="256" width="92" height="22" rx="5" className="sharable-arch-tag" />
+							<text x="664" y="270.5" textAnchor="middle" className="sharable-arch-tag-text">
+								Derived tables
 							</text>
 						</a>
 
 						{/* Column 4: Library */}
 						<a href={`${root}/library`} onClick={go(`${root}/library`)} className="sharable-arch-node">
-							<rect x="762" y="174" width="168" height="136" rx="8" className="sharable-arch-card" />
-							<text x="778" y="200" className="sharable-arch-title">
+							<rect x="782" y="174" width="148" height="136" rx="8" className="sharable-arch-card" />
+							<text x="798" y="200" className="sharable-arch-title">
 								Library
 							</text>
-							<text x="778" y="218" className="sharable-arch-sub">
+							<text x="798" y="218" className="sharable-arch-sub">
 								Reusable blocks
 							</text>
-							<text x="778" y="234" className="sharable-arch-sub">
+							<text x="798" y="234" className="sharable-arch-sub">
 								&amp; shared assets
 							</text>
 						</a>
 
 						{/* Orthogonal flow wires inside Data Plane */}
-						{/* Connections → Data flows */}
-						<line x1="244" y1="205" x2="288" y2="205" className="sharable-arch-wire" markerEnd="url(#arch-arrow)" />
-						{/* Data flows → Tables */}
-						<line x1="466" y1="205" x2="510" y2="205" className="sharable-arch-wire" markerEnd="url(#arch-arrow)" />
-						{/* Connections → Tables (direct live read path) */}
-						<path
-							d="M 244 222 L 266 222 L 266 254 L 510 254"
-							fill="none"
+						{/* Connections → Tables (live or synced via streams) */}
+						<line x1="236" y1="205" x2="314" y2="205" className="sharable-arch-wire" markerEnd="url(#arch-arrow)" />
+						<text x="275" y="197" textAnchor="middle" className="sharable-arch-wire-label">
+							live or synced
+						</text>
+						{/* Shared tables → Tables */}
+						<line
+							x1="236"
+							y1="280"
+							x2="314"
+							y2="280"
 							className="sharable-arch-wire sharable-arch-wire-dashed"
 							markerEnd="url(#arch-arrow)"
 						/>
-						<text x="380" y="248" textAnchor="middle" className="sharable-arch-wire-label">
+						<text x="275" y="272" textAnchor="middle" className="sharable-arch-wire-label">
 							live read
 						</text>
-						{/* Shared tables → Tables */}
-						<line x1="244" y1="282" x2="510" y2="282" className="sharable-arch-wire" markerEnd="url(#arch-arrow)" />
+						{/* Tables → Data flows (read Native/Synced tables) */}
+						<line x1="534" y1="224" x2="598" y2="224" className="sharable-arch-wire" markerEnd="url(#arch-arrow)" />
+						<text x="566" y="216" textAnchor="middle" className="sharable-arch-wire-label">
+							read
+						</text>
+						{/* Data flows → Tables (writes derived Native table) */}
+						<line x1="602" y1="264" x2="538" y2="264" className="sharable-arch-wire" markerEnd="url(#arch-arrow)" />
+						<text x="570" y="256" textAnchor="middle" className="sharable-arch-wire-label">
+							new table
+						</text>
 					</g>
 
 					{/* Upward connectors: Tables & Library → Workspace Apps */}
-					<path d="M 556 174 L 556 112" fill="none" className="sharable-arch-wire" markerEnd="url(#arch-arrow)" />
-					<text x="546" y="131" textAnchor="end" className="sharable-arch-wire-label">
+					<path d="M 426 174 L 426 112" fill="none" className="sharable-arch-wire" markerEnd="url(#arch-arrow)" />
+					<text x="416" y="131" textAnchor="end" className="sharable-arch-wire-label">
 						powers apps
 					</text>
 					<path
-						d="M 846 174 L 846 126 L 580 126 L 580 112"
+						d="M 856 174 L 856 126 L 568 126 L 568 112"
 						fill="none"
 						className="sharable-arch-wire sharable-arch-wire-dashed"
 						markerEnd="url(#arch-arrow)"
@@ -488,25 +506,33 @@ export function AdminOverviewPage({
 
 					{/* Governance foundation stems up to Data Plane */}
 					<line
-						x1="137"
+						x1="133"
 						y1="362"
-						x2="137"
+						x2="133"
 						y2="330"
 						className="sharable-arch-wire sharable-arch-wire-dashed"
 						markerEnd="url(#arch-arrow)"
 					/>
 					<line
-						x1="622"
+						x1="426"
 						y1="362"
-						x2="622"
+						x2="426"
 						y2="330"
 						className="sharable-arch-wire sharable-arch-wire-dashed"
 						markerEnd="url(#arch-arrow)"
 					/>
 					<line
-						x1="846"
+						x1="681"
 						y1="362"
-						x2="846"
+						x2="681"
+						y2="330"
+						className="sharable-arch-wire sharable-arch-wire-dashed"
+						markerEnd="url(#arch-arrow)"
+					/>
+					<line
+						x1="856"
+						y1="362"
+						x2="856"
 						y2="330"
 						className="sharable-arch-wire sharable-arch-wire-dashed"
 						markerEnd="url(#arch-arrow)"

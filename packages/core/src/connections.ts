@@ -176,9 +176,12 @@ export class ConnectionsService {
 	async availableFor(p: Principal): Promise<
 		{
 			name: string;
+			definitionName?: string;
 			label: string;
 			auth?: string;
 			help?: string;
+			baseUrl?: string;
+			missingSecret?: string;
 			custom?: boolean;
 			site?: { label: string; placeholder: string; help: string };
 			connectOptions?: ConnectOptionField[];
@@ -190,13 +193,20 @@ export class ConnectionsService {
 			...this.available(),
 			...own.defs
 				.filter((d) => own.handles.has(restConnectorName(d.name)))
-				.map((d) => ({
-					name: restConnectorName(d.name),
-					label: d.label,
-					auth: d.auth.kind,
-					...(d.auth.kind === 'apiKey' && d.auth.help ? { help: d.auth.help } : {}),
-					custom: true,
-				})),
+				.map((d) => {
+					const slug = restConnectorName(d.name);
+					const missingSecret = own.missingSecrets.get(slug);
+					return {
+						name: slug,
+						definitionName: d.name,
+						label: d.label,
+						auth: d.auth.kind,
+						...(d.auth.kind === 'apiKey' && d.auth.help ? { help: d.auth.help } : {}),
+						baseUrl: d.kind === 'rest' ? d.baseUrl : d.network.join(', '),
+						...(missingSecret ? { missingSecret } : {}),
+						custom: true,
+					};
+				}),
 		];
 	}
 

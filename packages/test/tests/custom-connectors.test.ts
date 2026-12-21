@@ -108,7 +108,15 @@ describe('custom connectors', () => {
 	it('connect with an API key typed in Studio, never in the chat', async () => {
 		const offered = (await maker.request('GET', admin('/connections'))).body.available;
 		expect(offered).toEqual(
-			expect.arrayContaining([expect.objectContaining({ name: 'helpdesk', auth: 'apiKey', custom: true })]),
+			expect.arrayContaining([
+				expect.objectContaining({
+					name: 'helpdesk',
+					definitionName: 'helpdesk',
+					baseUrl: 'https://api.helpdesk.example',
+					auth: 'apiKey',
+					custom: true,
+				}),
+			]),
 		);
 		const link = await call('connect', { connector: 'helpdesk' });
 		expect(link.connectUrl).toMatch(/\/workspace\/connections\?from=claude&key=helpdesk$/);
@@ -171,6 +179,17 @@ describe('custom connectors', () => {
 		expect(created.next).toMatch(/PARTNER_OAUTH_SECRET/);
 
 		// Calling connect before the secret exists fails cleanly with a validation error instead of opening a broken popup.
+		const offeredBefore = (await maker.request('GET', admin('/connections'))).body.available;
+		expect(offeredBefore).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					name: 'partner-crm',
+					definitionName: 'partner_crm',
+					missingSecret: 'PARTNER_OAUTH_SECRET',
+					custom: true,
+				}),
+			]),
+		);
 		const blocked = await builder.callTool({ name: 'connect', arguments: { connector: 'partner-crm' } });
 		expect(blocked.isError).toBe(true);
 		expect((blocked.content as { text: string }[])[0].text).toMatch(/PARTNER_OAUTH_SECRET/);
@@ -180,6 +199,17 @@ describe('custom connectors', () => {
 		expect(setSecret.status).toBe(204);
 		const started = await call('connect', { connector: 'partner-crm' });
 		expect(started.connectUrl).toMatch(/^https:\/\/auth\.partner\.example\/oauth\/authorize\?/);
+
+		// Archiving a custom connector that is still used by an installed table is refused.
+		const usedErr = await maker.request('DELETE', admin('/connectors/helpdesk'));
+		expect(usedErr.status).toBe(422);
+		expect(usedErr.body.detail).toMatch(/still used/);
+
+		// Archiving an unused custom connector succeeds and immediately invalidates the connections cache.
+		const removed = await maker.request('DELETE', admin('/connectors/partner_crm'));
+		expect(removed.status).toBe(204);
+		const offeredAfter = (await maker.request('GET', admin('/connections'))).body.available;
+		expect(offeredAfter.some((a: any) => a.name === 'partner-crm')).toBe(false);
 	});
 
 	it('refuses to build a custom connector for a system that already has a built-in connector', async () => {
