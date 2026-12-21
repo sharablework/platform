@@ -13,6 +13,7 @@ export type IdPrefix =
 	| 'trl' // record trail (§12.9)
 	| 'acc' // access list entry (§11.6)
 	| 'rgr' // record grant (§11.6.3)
+	| 'cmt' // record comment (Phase 11a)
 	| 'ntf' // notification (§11.6.7)
 	| 'inv' // invitation (§11.6)
 	| 'req' // access request (§11.6)

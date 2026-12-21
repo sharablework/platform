@@ -814,6 +814,21 @@ export interface UserTable {
 	email: string;
 }
 
+export interface RecordCommentsTable {
+	workspace_id: string;
+	environment: string;
+	id: string;
+	table_id: string;
+	record_id: string;
+	author_member_id: string;
+	author_name: string;
+	body: string;
+	mentions: ColumnType<string[], string, string>;
+	created_at: Generated<Date>;
+	updated_at: Generated<Date>;
+	deleted_at: Date | null;
+}
+
 export interface Database {
 	workspaces: WorkspacesTable;
 	members: MembersTable;
@@ -828,6 +843,7 @@ export interface Database {
 	link_tokens: LinkTokensTable;
 	app_access: AppAccessTable;
 	record_grants: RecordGrantsTable;
+	record_comments: RecordCommentsTable;
 	notifications: NotificationsTable;
 	invitations: InvitationsTable;
 	access_requests: AccessRequestsTable;

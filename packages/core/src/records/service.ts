@@ -255,6 +255,12 @@ export class RecordsService {
 	onTableChanged?: (workspaceId: string, environment: string, table: string) => Promise<void>;
 	/** Told of each saved change by id (outbound events); set by core. */
 	onChanges?: (workspaceId: string, environment: string, table: string, changes: string[]) => Promise<void>;
+	/** Live server-push (Phase 11b): notifies subscribed SSE clients after native writes commit. */
+	onRealtime?: (
+		workspaceId: string,
+		appSlug: string,
+		event: { recordType: string; id: string; operation: string },
+	) => Promise<void>;
 	/** Where record trails go (§12.9); set by core. */
 	trails?: TrailSink;
 
@@ -1984,6 +1990,13 @@ export class RecordsService {
 		}
 		await this.hooks?.changed(p.workspaceId, p.environment, ctx.table.name, [changeId]);
 		await this.onChanges?.(p.workspaceId, p.environment, ctx.table.name, [changeId]);
+		if (ctx.app) {
+			await this.onRealtime?.(p.workspaceId, ctx.app.slug, {
+				recordType: ctx.recordType.name,
+				id: recordId,
+				operation,
+			});
+		}
 	}
 }
 

@@ -227,6 +227,7 @@ export const Section = z.discriminatedUnion('kind', [
 		listView: z.string().optional(),
 	}),
 	z.object({ kind: z.literal('history'), label: z.string().optional() }),
+	z.object({ kind: z.literal('comments'), label: z.string().optional() }),
 	z.object({
 		kind: z.literal('component'),
 		component: z.string(),

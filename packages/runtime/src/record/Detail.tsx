@@ -5,9 +5,19 @@
  */
 
 import type { DetailViewDef, ResolvedField, ResolvedRecordType, Section } from '@sharablework/metadata';
-import { type RecordRow, useRecord, useRecordHistory, viewFor, visibleFields } from '@sharablework/renderer';
+import { api, type RecordRow, useRecord, useRecordHistory, viewFor, visibleFields } from '@sharablework/renderer';
 import { Button, Chip, Confirm, cn, EmptyState, Expand, Skeleton, Timeline, Tooltip } from '@sharablework/ui';
-import { IconArrowBackUp, IconChevronDown, IconHistory, IconLock, IconPencil, IconTrash } from '@tabler/icons-react';
+import {
+	IconArrowBackUp,
+	IconChevronDown,
+	IconHistory,
+	IconLock,
+	IconMessageCircle,
+	IconPencil,
+	IconSend,
+	IconTrash,
+} from '@tabler/icons-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { ActionButtons } from '../actions/ActionButtons.tsx';
@@ -333,6 +343,7 @@ function DetailSection({
 	}
 	if (section.kind === 'history')
 		return <HistorySection rt={rt} id={row.id} label={section.label} version={row.version} />;
+	if (section.kind === 'comments') return <CommentsSection rt={rt} id={row.id} label={section.label} />;
 	if (section.kind === 'component')
 		return (
 			<section className="rounded-ui border border-line bg-surface p-4 shadow-ui">
@@ -518,6 +529,114 @@ function HistorySection({
 						</Button>
 					)}
 				</>
+			)}
+		</section>
+	);
+}
+
+interface RecordCommentItem {
+	id: string;
+	authorMemberId: string;
+	authorName: string;
+	body: string;
+	createdAt: string;
+}
+
+function CommentsSection({ rt, id, label }: { rt: ResolvedRecordType; id: string; label?: string }) {
+	const env = useRuntimeEnv();
+	const qc = useQueryClient();
+	const [draftBody, setDraftBody] = useState('');
+	const endpoint = `${env.source.base}/${rt.name}/${id}/_comments`;
+	const queryKey = ['comments', env.source.key, rt.name, id];
+
+	const q = useQuery({
+		queryKey,
+		queryFn: () => api.get<{ items: RecordCommentItem[] }>(endpoint),
+	});
+
+	const post = useMutation({
+		mutationFn: (body: string) => api.post<RecordCommentItem>(endpoint, { body }),
+		onSuccess: () => {
+			setDraftBody('');
+			void qc.invalidateQueries({ queryKey });
+		},
+	});
+
+	const remove = useMutation({
+		mutationFn: (commentId: string) => api.delete(`${endpoint}/${commentId}`),
+		onSuccess: () => {
+			void qc.invalidateQueries({ queryKey });
+		},
+	});
+
+	const items = q.data?.items ?? [];
+	const submit = () => {
+		const trimmed = draftBody.trim();
+		if (!trimmed || post.isPending) return;
+		post.mutate(trimmed);
+	};
+
+	return (
+		<section className="rounded-ui border border-line bg-surface p-5 shadow-ui">
+			<h2 className="mb-4 flex items-center gap-2 text-sm font-semibold">
+				<IconMessageCircle className="size-4 text-muted" />
+				{label ?? 'Comments'}
+				{items.length > 0 && <span className="text-xs font-normal text-muted">({items.length})</span>}
+			</h2>
+			{q.isPending ? (
+				<div className="space-y-3">
+					<Skeleton className="h-4 w-56" />
+					<Skeleton className="h-4 w-40" />
+				</div>
+			) : (
+				<div className="space-y-3">
+					{items.length === 0 ? (
+						<p className="text-sm text-muted">No comments yet. Mention teammates with @email.</p>
+					) : (
+						<ul className="space-y-3">
+							{items.map((c) => (
+								<li key={c.id} className="group rounded-control border border-line bg-subtle/40 px-3.5 py-2.5">
+									<div className="mb-1 flex items-center justify-between gap-2 text-xs text-muted">
+										<span className="font-medium text-ink">{c.authorName}</span>
+										<div className="flex items-center gap-2">
+											<time dateTime={c.createdAt} title={new Date(c.createdAt).toLocaleString()}>
+												{relativeTime(c.createdAt)}
+											</time>
+											<button
+												type="button"
+												aria-label="Delete comment"
+												onClick={() => remove.mutate(c.id)}
+												className="opacity-0 transition-opacity hover:text-danger group-hover:opacity-100 focus:opacity-100"
+											>
+												<IconTrash className="size-3.5" />
+											</button>
+										</div>
+									</div>
+									<p className="whitespace-pre-wrap text-sm text-ink">{c.body}</p>
+								</li>
+							))}
+						</ul>
+					)}
+					<div className="flex items-end gap-2 pt-1">
+						<textarea
+							rows={2}
+							value={draftBody}
+							onChange={(e) => setDraftBody(e.target.value)}
+							onKeyDown={(e) => {
+								if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+									e.preventDefault();
+									submit();
+								}
+							}}
+							placeholder="Write a comment… (mention with @email, ⌘Enter to send)"
+							className="min-h-[60px] flex-1 resize-y rounded-control border border-line bg-canvas px-3 py-2 text-sm text-ink outline-none placeholder:text-muted focus:border-accent focus:ring-2 focus:ring-ring/25"
+						/>
+						<Button size="sm" onClick={submit} disabled={!draftBody.trim() || post.isPending}>
+							<IconSend className="size-3.5" />
+							Post
+						</Button>
+					</div>
+				</div>
 			)}
 		</section>
 	);
