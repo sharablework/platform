@@ -308,6 +308,7 @@ export function AppRuntimePage({ preview = false, visitor = false }: { preview?:
 		inBuildFrame
 			? `/w/${ws}/build?app=${runtime.app.slug}&inspect=1&trail=${trail}`
 			: `/w/${ws}/p/${runtime.app.slug}?inspect=1&trail=${trail}`;
+	const themeOpen = canDesign && !inspecting && panelOpen && (Boolean(anchor) || !target || target.kind === 'look');
 	const builder: PreviewState = {
 		appLabel: runtime.app.name,
 		environment: runtime.environment,
@@ -316,6 +317,7 @@ export function AppRuntimePage({ preview = false, visitor = false }: { preview?:
 		designing,
 		inspecting,
 		panelOpen,
+		themeOpen,
 		previewAs,
 		previewAsLabel: runtime.previewAs,
 		roles: runtime.appRoles ?? [],
@@ -405,7 +407,7 @@ export function AppRuntimePage({ preview = false, visitor = false }: { preview?:
 		<Stack h="100dvh" gap={0} className="sharable-surround">
 			<Group px="md" gap="md" wrap="nowrap">
 				<WorkspaceLogoLink ws={ws} />
-				<BuilderBar ws={ws} app={runtime.app.slug} state={builder} onCommand={command} />
+				<BuilderBar ws={ws} app={runtime.app.slug} state={builder} onCommand={command} showTheme />
 			</Group>
 			<Box px={12} pb={12} style={{ flex: 1, minHeight: 0 }}>
 				<Paper withBorder radius={20} h="100%" className="sharable-preview-card" style={{ overflow: 'hidden' }}>

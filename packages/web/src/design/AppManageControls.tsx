@@ -1,7 +1,8 @@
 /**
  * App-level controls mounted directly inside `BuilderBar` (Build with AI and standalone Preview):
- * Collaborate (invite builders), Publish (with audience picker / reminder), and the overflow menu for
- * Versions & rollback, Sharing & compliance, Connect & API, How this app works, Files & GitHub sync, and Notices.
+ * Collaborate (invite builders), Publish (with audience picker / reminder), and the Advanced drawer button for
+ * Versions & rollback, Sharing & compliance, Roles & rules, Connect & API, How this app works, Files & GitHub sync,
+ * General, and Notices.
  */
 import {
 	ActionIcon,
@@ -16,7 +17,6 @@ import {
 	Indicator,
 	List,
 	Loader,
-	Menu,
 	Modal,
 	NavLink,
 	Paper,
@@ -40,10 +40,8 @@ import {
 	IconAdjustmentsHorizontal,
 	IconCheck,
 	IconCloudUpload,
-	IconDots,
 	IconExternalLink,
 	IconLink,
-	IconPalette,
 	IconRestore,
 	IconSparkles,
 	IconUsers,
@@ -148,14 +146,12 @@ export function AppManageControls({
 	ws,
 	app,
 	onAskAi,
-	onOpenAppSettings,
 	onNavigatePage,
 	onPreviewAs,
 }: {
 	ws: string;
 	app: string;
 	onAskAi?: (prompt: string) => void;
-	onOpenAppSettings?: () => void;
 	onNavigatePage?: (page: string) => void;
 	onPreviewAs?: (as: string) => void;
 }) {
@@ -163,16 +159,7 @@ export function AppManageControls({
 	const [search, setSearch] = useSearchParams();
 	const [publishOpened, publishModal] = useDisclosure();
 	const [collaborateOpened, collaborateModal] = useDisclosure();
-	const [menuOpened, setMenuOpened] = useState(false);
 	const [drawerTab, setDrawerTab] = useState<AppManageTab | null>(null);
-
-	// Close the overflow menu when focus moves outside the parent window (e.g. clicking inside the preview iframe).
-	useEffect(() => {
-		if (!menuOpened) return;
-		const close = () => setMenuOpened(false);
-		window.addEventListener('blur', close);
-		return () => window.removeEventListener('blur', close);
-	}, [menuOpened]);
 
 	const base = `/api/admin/v1/w/${ws}/apps/${app}`;
 	const versions = useQuery({
@@ -240,59 +227,38 @@ export function AppManageControls({
 		<>
 			<Button
 				size="sm"
+				variant="subtle"
+				color="gray"
+				leftSection={<IconUsers size={15} />}
+				onClick={collaborateModal.open}
+				style={{ border: '1px solid var(--mantine-color-default-border)' }}
+			>
+				Collaborate
+			</Button>
+			<Button
+				size="sm"
 				leftSection={<IconCloudUpload size={15} />}
 				onClick={publishModal.open}
 				style={{ border: '1px solid var(--mantine-color-default-border)' }}
 			>
 				Publish
 			</Button>
-			<Menu opened={menuOpened} onChange={setMenuOpened} position="bottom-end" width={200}>
-				<Tooltip label="App settings & tools" disabled={menuOpened}>
-					<Indicator disabled={advancedBadgeCount === 0} color="orange" size={8} offset={5}>
-						<Menu.Target>
-							<ActionIcon variant="subtle" color="gray" size="lg" aria-label="App options">
-								<IconDots size={18} />
-							</ActionIcon>
-						</Menu.Target>
-					</Indicator>
-				</Tooltip>
-				<Menu.Dropdown>
-					{live && (
-						<Menu.Item
-							component={Link}
-							to={`/w/${ws}/a/${app}`}
-							target="_blank"
-							rel="noopener noreferrer"
-							leftSection={<IconExternalLink size={15} />}
-						>
-							Open live app
-						</Menu.Item>
-					)}
-					{onOpenAppSettings && (
-						<Menu.Item leftSection={<IconPalette size={15} />} onClick={onOpenAppSettings}>
-							Theme
-						</Menu.Item>
-					)}
-					<Menu.Item leftSection={<IconUsers size={15} />} onClick={collaborateModal.open}>
-						Collaborate
-					</Menu.Item>
-					<Menu.Item
-						leftSection={<IconAdjustmentsHorizontal size={15} />}
-						rightSection={
-							advancedBadgeCount > 0 ? (
-								<Badge size="xs" color="orange" variant="filled">
-									{advancedBadgeCount}
-								</Badge>
-							) : undefined
-						}
+			<Tooltip label="Advanced" openDelay={200}>
+				<Indicator disabled={advancedBadgeCount === 0} color="orange" size={8} offset={5}>
+					<ActionIcon
+						variant={drawerTab ? 'light' : 'subtle'}
+						color={drawerTab ? undefined : 'gray'}
+						size={36}
+						aria-label="Advanced"
 						onClick={() =>
 							setDrawerTab(openNotices.length > 0 ? 'updates' : pendingRequestCount > 0 ? 'sharing' : 'versions')
 						}
+						style={{ border: '1px solid var(--mantine-color-default-border)' }}
 					>
-						Advanced
-					</Menu.Item>
-				</Menu.Dropdown>
-			</Menu>
+						<IconAdjustmentsHorizontal size={18} />
+					</ActionIcon>
+				</Indicator>
+			</Tooltip>
 
 			<BuildersDialog ws={ws} app={app} opened={collaborateOpened} onClose={collaborateModal.close} />
 
@@ -570,43 +536,61 @@ function VersionsView({
 	if (!versions?.length) {
 		return <Text c="dimmed">Publish to create version 1. Until then, only you see the preview.</Text>;
 	}
+	const hasLive = versions.some((v) => v.live);
 	return (
-		<Paper withBorder>
-			<Table verticalSpacing="sm">
-				<Table.Tbody>
-					{versions.map((v) => (
-						<Table.Tr key={v.id}>
-							<Table.Td w={110}>
-								<Text fw={600}>Version {v.number}</Text>
-							</Table.Td>
-							<Table.Td>
-								<Text size="sm">{v.note ?? '—'}</Text>
-								<Text size="xs" c="dimmed">
-									{v.createdBy === 'system' ? 'Updated automatically' : 'Published'} {relativeTime(v.createdAt)}
-								</Text>
-							</Table.Td>
-							<Table.Td w={130} ta="right">
-								{v.live ? (
-									<Badge color="teal" variant="light">
-										Live
-									</Badge>
-								) : (
-									<Button
-										size="xs"
-										variant="subtle"
-										leftSection={<IconRestore size={14} />}
-										loading={restore.isPending}
-										onClick={() => restore.mutate(v.number)}
-									>
-										Restore
-									</Button>
-								)}
-							</Table.Td>
-						</Table.Tr>
-					))}
-				</Table.Tbody>
-			</Table>
-		</Paper>
+		<Stack gap="sm">
+			{hasLive && (
+				<Group justify="flex-end">
+					<Button
+						size="xs"
+						variant="default"
+						component={Link}
+						to={`/w/${ws}/a/${app}`}
+						target="_blank"
+						rel="noopener noreferrer"
+						leftSection={<IconExternalLink size={14} />}
+					>
+						Open live app
+					</Button>
+				</Group>
+			)}
+			<Paper withBorder>
+				<Table verticalSpacing="sm">
+					<Table.Tbody>
+						{versions.map((v) => (
+							<Table.Tr key={v.id}>
+								<Table.Td w={110}>
+									<Text fw={600}>Version {v.number}</Text>
+								</Table.Td>
+								<Table.Td>
+									<Text size="sm">{v.note ?? '—'}</Text>
+									<Text size="xs" c="dimmed">
+										{v.createdBy === 'system' ? 'Updated automatically' : 'Published'} {relativeTime(v.createdAt)}
+									</Text>
+								</Table.Td>
+								<Table.Td w={130} ta="right">
+									{v.live ? (
+										<Badge color="teal" variant="light">
+											Live
+										</Badge>
+									) : (
+										<Button
+											size="xs"
+											variant="subtle"
+											leftSection={<IconRestore size={14} />}
+											loading={restore.isPending}
+											onClick={() => restore.mutate(v.number)}
+										>
+											Restore
+										</Button>
+									)}
+								</Table.Td>
+							</Table.Tr>
+						))}
+					</Table.Tbody>
+				</Table>
+			</Paper>
+		</Stack>
 	);
 }
 
@@ -914,7 +898,7 @@ function PublishModal({
 					{showAudiencePicker && (
 						<Text size="xs" c="dimmed">
 							Once published, share the app or invite users from the link menu inside the live app. You can adjust
-							compliance rules anytime under <strong>⋯ → Sharing &amp; compliance</strong>.
+							compliance rules anytime under <strong>Advanced → Sharing &amp; compliance</strong>.
 						</Text>
 					)}
 					{errors.length > 0 && (

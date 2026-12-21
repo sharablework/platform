@@ -1,8 +1,8 @@
 /**
- * Design mode's side panel (§7.8): theme and look & feel (opened via App settings in the overflow menu), plus lists,
- * menu, record pages and forms selected with their Edit handle in Edit mode. A page's blocks are set up on the page
- * itself, in a popover beside each one. Every change saves to the app's unpublished version and shows in the preview
- * at once; publishing makes it live.
+ * Design mode's side panel (§7.8): theme and look & feel (opened via Theme in the chat editor or preview bar), plus
+ * lists, menu, record pages and forms selected with their Edit handle in Edit mode. A page's blocks are set up on the
+ * page itself, in a popover beside each one. Every change saves to the app's unpublished version and shows in the
+ * preview at once; publishing makes it live.
  */
 import { CloseButton, Group, ScrollArea, Stack, Text } from '@mantine/core';
 import { IconAdjustments, IconPalette } from '@tabler/icons-react';
