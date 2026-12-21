@@ -30,15 +30,26 @@ export interface User {
 }
 
 export const WORKSPACE_SURROUNDS = [
+	'aubergine',
+	'dusk-sunset',
+	'midnight-sky',
+	'deep-forest',
 	'sunset-mist',
-	'plum-mist',
+	'berry-blossom',
+	'coastal-breeze',
+	'golden-hour',
 	'cool-slate',
-	'warm-linen',
-	'sky-wash',
 	'paper',
 ] as const;
 
 export type WorkspaceSurround = (typeof WORKSPACE_SURROUNDS)[number];
+
+/** Previous surround IDs mapped onto their upgraded equivalents so existing workspaces stay valid. */
+const LEGACY_SURROUNDS: Record<string, WorkspaceSurround> = {
+	'plum-mist': 'berry-blossom',
+	'sky-wash': 'coastal-breeze',
+	'warm-linen': 'golden-hour',
+};
 
 export interface WorkspaceSummary {
 	id: string;
@@ -50,11 +61,15 @@ export interface WorkspaceSummary {
 	surround: WorkspaceSurround;
 }
 
+export function normalizeSurround(value: unknown): WorkspaceSurround | undefined {
+	if (typeof value !== 'string') return undefined;
+	if ((WORKSPACE_SURROUNDS as readonly string[]).includes(value)) return value as WorkspaceSurround;
+	return LEGACY_SURROUNDS[value];
+}
+
 function surroundOf(settings: unknown): WorkspaceSurround {
 	const v = (settings as { surround?: unknown } | null | undefined)?.surround;
-	return typeof v === 'string' && (WORKSPACE_SURROUNDS as readonly string[]).includes(v)
-		? (v as WorkspaceSurround)
-		: 'sunset-mist';
+	return normalizeSurround(v) ?? 'sunset-mist';
 }
 
 export interface Member {
@@ -407,13 +422,13 @@ export class WorkspacesService {
 	async setSurround(p: Principal, surround: string): Promise<{ surround: WorkspaceSurround }> {
 		if (!isAdmin(p))
 			throw new ProblemError('forbidden', "Only workspace admins can change the workspace's appearance.");
-		if (!(WORKSPACE_SURROUNDS as readonly string[]).includes(surround)) {
+		const chosen = normalizeSurround(surround);
+		if (!chosen) {
 			throw validationProblem(
 				[{ path: 'surround', code: 'invalid', message: `Choose one of: ${WORKSPACE_SURROUNDS.join(', ')}.` }],
 				"That surround colour isn't available.",
 			);
 		}
-		const chosen = surround as WorkspaceSurround;
 		await this.db.writeAs(p).run(async (tx) => {
 			const row = await tx
 				.selectFrom('workspaces')
