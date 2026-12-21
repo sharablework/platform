@@ -50,9 +50,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ComponentType, lazy, Suspense, useMemo, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router';
 import { RuntimeProvider } from '../fields/RuntimeContext.tsx';
+import { readAdminAppOrigin } from '../nav-trail.ts';
 import { useMe } from '../session.tsx';
 import { type Envelope, errorMessage, TablePage } from '../studio/TableEditor.tsx';
-import { EditableWorkspaceName, WorkspaceLogoLink, WorkspaceNav } from '../WorkspaceChrome.tsx';
+import {
+	type BreadcrumbItem,
+	TopBreadcrumb,
+	WORKSPACE_SIDEBAR_WIDTH,
+	WorkspaceLogoLink,
+	WorkspaceNav,
+} from '../WorkspaceChrome.tsx';
 import { WORDS } from '../words.ts';
 import { AdminOverviewPage } from './AdminOverviewPage.tsx';
 
@@ -137,7 +144,6 @@ export function Workspace() {
 	const { ws = '' } = useParams();
 	const me = useMe();
 	const workspace = me.data?.workspaces.find((w) => w.slug === ws || w.id === ws);
-	const canRename = workspace?.role === 'owner' || workspace?.role === 'admin';
 	const workspaceName = workspace?.name ?? ws;
 
 	const runtime = useStudioRuntime(ws);
@@ -150,9 +156,16 @@ export function Workspace() {
 		() => (runtime.data ? makeEnv(runtime.data, draftSource(ws), root) : undefined),
 		[runtime.data, ws, root],
 	);
-	const { pathname } = useLocation();
+	const location = useLocation();
+	const { pathname } = location;
 	const rel = pathname.startsWith(root) ? pathname.slice(root.length) || '/' : '/';
 	const section = currentSectionLabel(rel);
+	const appOrigin = useMemo(() => readAdminAppOrigin(ws), [ws, location.key]);
+	const breadcrumbItems: BreadcrumbItem[] = [
+		{ label: workspaceName, to: `/w/${ws}` },
+		...(appOrigin ? [{ label: appOrigin.name, to: appOrigin.href }] : []),
+		...(section ? [{ label: 'Admin', to: root }, { label: section }] : [{ label: 'Admin' }]),
+	];
 
 	if (runtime.error) return <Alert color="red">{runtime.error.message}</Alert>;
 	if (!env || !tables.data) {
@@ -173,8 +186,8 @@ export function Workspace() {
 				className="sharable-surround"
 				style={{ overflow: 'hidden' }}
 			>
-				{/* Left pane: matches BuildPage and WorkspaceHome's light canvas sidebar and 60px top bar. */}
-				<Stack w={256} gap={0} style={{ flex: 'none', minHeight: 0 }}>
+				{/* Left pane: matches WorkspaceHome's sidebar width and 60px top bar. */}
+				<Stack w={WORKSPACE_SIDEBAR_WIDTH} gap={0} style={{ flex: 'none', minHeight: 0 }}>
 					<Group px="md" h={60} gap="xs" wrap="nowrap">
 						<WorkspaceLogoLink ws={ws} />
 					</Group>
@@ -245,29 +258,7 @@ export function Workspace() {
 				{/* Main pane: aligned 60px top bar + rounded white/surface card matching WorkspaceHome & BuildPage. */}
 				<Stack style={{ flex: 1, minWidth: 0, minHeight: 0 }} gap={0} pr={12} pb={12}>
 					<Group h={60} justify="space-between" wrap="nowrap" px={4}>
-						<Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
-							<EditableWorkspaceName ws={ws} name={workspaceName} canEdit={canRename} />
-							<Text size="sm" c="dimmed">
-								/
-							</Text>
-							{section ? (
-								<>
-									<Text size="sm" c="dimmed" fw={500} component={Link} to={root} style={{ textDecoration: 'none' }}>
-										Admin
-									</Text>
-									<Text size="sm" c="dimmed">
-										/
-									</Text>
-									<Text size="sm" c="dimmed" fw={500} truncate>
-										{section}
-									</Text>
-								</>
-							) : (
-								<Text size="sm" c="dimmed" fw={500} truncate>
-									Admin
-								</Text>
-							)}
-						</Group>
+						<TopBreadcrumb items={breadcrumbItems} />
 						<WorkspaceNav ws={ws} active="admin" builder />
 					</Group>
 					<Paper

@@ -295,17 +295,45 @@ body {
 	background: var(--mantine-color-default-hover);
 }
 
-/* Inline-editable title in the workspace home bar, matching BuilderBar's inline app name. */
+/* Inline-editable title in the top bar (Workspace name on Workspace home, App name on App screens). */
 .sharable-inline-name {
 	min-width: 0;
 	border-radius: 6px;
 	padding: 4px 8px;
-	margin-left: -8px;
 	cursor: text;
 	transition: background-color 120ms ease;
 }
+.sharable-inline-name:first-child {
+	margin-left: -8px;
+}
 .sharable-inline-name:hover {
 	background-color: var(--mantine-color-default-hover);
+}
+
+/* Clickable ancestor segment in the top-bar breadcrumb (Workspace, App, or Admin). */
+.sharable-breadcrumb-link {
+	display: inline-flex;
+	align-items: center;
+	min-width: 0;
+	max-width: 240px;
+	border-radius: 6px;
+	padding: 4px 8px;
+	color: var(--mantine-color-dimmed);
+	text-decoration: none;
+	transition:
+		background-color 120ms ease,
+		color 120ms ease;
+}
+.sharable-breadcrumb-link:first-child {
+	margin-left: -8px;
+}
+.sharable-breadcrumb-link:hover {
+	background-color: var(--mantine-color-default-hover);
+	color: var(--mantine-color-text);
+}
+.sharable-breadcrumb-link:focus-visible {
+	outline: 2px solid #34b0d8;
+	outline-offset: 2px;
 }
 
 /* Clickable Sharable logo in workspace top bars: returns to workspace home from any screen. */

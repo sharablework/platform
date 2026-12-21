@@ -37,7 +37,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router';
 import { clearPendingHandoff, readPendingHandoff, readQueryHandoff } from './pending-handoff.ts';
 import { canBuild, useMe } from './session.tsx';
-import { EditableWorkspaceName, WorkspaceLogoLink, WorkspaceNav } from './WorkspaceChrome.tsx';
+import { TopBreadcrumb, WorkspaceLogoLink, WorkspaceNav } from './WorkspaceChrome.tsx';
 
 interface BlueprintTable {
 	nativeName: string;
@@ -90,7 +90,6 @@ export function MigratePage() {
 	const me = useMe();
 	const workspace = me.data?.workspaces.find((w) => w.slug === ws || w.id === ws);
 	const builder = canBuild(workspace?.role);
-	const canRename = workspace?.role === 'owner' || workspace?.role === 'admin';
 	const workspaceName = workspace?.name ?? ws;
 
 	const [handoffToken, setHandoffToken] = useState<string | undefined>(() => {
@@ -188,15 +187,7 @@ export function MigratePage() {
 			<Group h={60} px="xs" justify="space-between" wrap="nowrap">
 				<Group gap="md" wrap="nowrap" style={{ minWidth: 0 }}>
 					<WorkspaceLogoLink ws={ws} />
-					<Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
-						<EditableWorkspaceName ws={ws} name={workspaceName} canEdit={canRename} />
-						<Text size="sm" c="dimmed">
-							/
-						</Text>
-						<Text size="sm" c="dimmed" fw={500} truncate>
-							Port app
-						</Text>
-					</Group>
+					<TopBreadcrumb items={[{ label: workspaceName, to: `/w/${ws}` }, { label: 'Port app' }]} />
 				</Group>
 				<WorkspaceNav ws={ws} builder={builder} />
 			</Group>

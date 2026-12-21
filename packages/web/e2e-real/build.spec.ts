@@ -77,27 +77,40 @@ test('workspace home shows all chats, projects below the fold open Build with AI
 		data: { email: 'owner@example.com', password: 'password-1234' },
 	});
 	expect(r.ok()).toBe(true);
-	const ws = (await (await page.request.get('/api/me')).json()).workspaces[0].slug;
+	const me = await (await page.request.get('/api/me')).json();
+	const ws = me.workspaces[0].slug;
+	const wsName = me.workspaces[0].name as string;
 
 	// Create a workspace-level chat (not attached to CRM) so we can verify project chat scoping later.
 	await page.goto(`/w/${ws}/build?prompt=${encodeURIComponent('Standalone booking app idea')}`);
 	await page.waitForURL(/\/build\/run_/);
 	await expect(page.locator('b', { hasText: 'Who will use it?' })).toBeVisible();
 
-	// Back to workspace home via the consistent Workspace navigation link: left pane lists previous chats, main pane has the hero prompt box and projects below.
-	await page.getByRole('link', { name: 'Workspace' }).click();
+	// Workspace name is a breadcrumb link (not editable) outside the workspace screen; clicking it returns to Workspace root.
+	const breadcrumb = page.getByRole('navigation', { name: 'Breadcrumb' });
+	await expect(page.getByRole('button', { name: /^Rename workspace / })).toHaveCount(0);
+	await expect(breadcrumb.getByRole('link', { name: wsName })).toHaveAttribute('href', `/w/${ws}`);
+	await breadcrumb.getByRole('link', { name: wsName }).click();
 	await expect(page).toHaveURL(new RegExp(`/w/${ws}$`));
 	await expect(page.getByLabel('What do you want to build?')).toBeVisible();
 	await expect(page.getByRole('link', { name: /Standalone booking app idea/ })).toBeVisible();
 
-	// Clicking Admin opens the Admin overview home page with the flat workspace architecture diagram.
+	// Clicking Admin from Workspace shows `<Workspace> › Admin`; neither Workspace nor Admin can be renamed here,
+	// and the left sidebar width stays aligned so the main card does not shift horizontally.
+	const homeCardBox = await page.locator('.sharable-preview-card').boundingBox();
 	await page.getByRole('link', { name: 'Admin', exact: true }).click();
 	await expect(page).toHaveURL(new RegExp(`/w/${ws}/workspace$`));
 	await expect(page.getByRole('img', { name: 'Sharable workspace architecture diagram' })).toBeVisible();
-	await page.getByRole('link', { name: 'Workspace', exact: true }).click();
+	const adminCardBox = await page.locator('.sharable-preview-card').boundingBox();
+	expect(Math.round(adminCardBox?.x ?? -1)).toBe(Math.round(homeCardBox?.x ?? -2));
+	await expect(breadcrumb.getByRole('link', { name: wsName })).toHaveAttribute('href', `/w/${ws}`);
+	await expect(breadcrumb.getByText('Admin', { exact: true })).toBeVisible();
+	await expect(page.getByRole('button', { name: /^Rename workspace / })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /^Rename app / })).toHaveCount(0);
+	await breadcrumb.getByRole('link', { name: wsName }).click();
 	await expect(page).toHaveURL(new RegExp(`/w/${ws}$`));
 
-	// Workspace name can be edited inline and persists across reloads.
+	// Workspace name can be edited inline only on the Workspace screen, and persists across reloads.
 	await page.getByRole('button', { name: /^Rename workspace / }).click();
 	const wsInput = page.getByRole('textbox', { name: 'Workspace name' });
 	await wsInput.fill('Acme Ops');
@@ -111,6 +124,33 @@ test('workspace home shows all chats, projects below the fold open Build with AI
 	const crmLink = page.locator('[data-project-app="crm"]').first();
 	await expect(crmLink).toBeVisible();
 	await crmLink.click();
+	await expect(page).toHaveURL(new RegExp(`/w/${ws}/build\\?app=crm$`));
+
+	// On the app screen: breadcrumb is `Acme Ops › <app name>`; only the app name is editable, not the workspace name.
+	await expect(breadcrumb.getByRole('link', { name: 'Acme Ops' })).toHaveAttribute('href', `/w/${ws}`);
+	const appRenameBtn = breadcrumb.getByRole('button', { name: /^Rename app / });
+	await expect(appRenameBtn).toBeVisible();
+	const appName = (await appRenameBtn.textContent())?.trim() ?? 'CRM';
+	await expect(page.getByRole('button', { name: /^Rename workspace / })).toHaveCount(0);
+
+	// Workspace -> App -> Admin: breadcrumb is `Acme Ops › <app name> › Admin`, none editable, and persists across sections.
+	await page.getByRole('link', { name: 'Admin', exact: true }).click();
+	await expect(page).toHaveURL(new RegExp(`/w/${ws}/workspace$`));
+	await expect(breadcrumb.getByRole('link', { name: 'Acme Ops' })).toHaveAttribute('href', `/w/${ws}`);
+	await expect(breadcrumb.getByRole('link', { name: appName })).toHaveAttribute('href', `/w/${ws}/build?app=crm`);
+	await expect(breadcrumb.getByText('Admin', { exact: true })).toBeVisible();
+	await expect(page.getByRole('button', { name: /^Rename workspace / })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /^Rename app / })).toHaveCount(0);
+
+	await page.getByRole('link', { name: 'Tables', exact: true }).first().click();
+	await expect(page).toHaveURL(new RegExp(`/w/${ws}/workspace/tables$`));
+	await expect(breadcrumb.getByRole('link', { name: 'Acme Ops' })).toBeVisible();
+	await expect(breadcrumb.getByRole('link', { name: appName })).toBeVisible();
+	await expect(breadcrumb.getByRole('link', { name: 'Admin' })).toHaveAttribute('href', `/w/${ws}/workspace`);
+	await expect(breadcrumb.getByText('Tables', { exact: true })).toBeVisible();
+
+	// Clicking the app name in the Admin breadcrumb returns directly to the app.
+	await breadcrumb.getByRole('link', { name: appName }).click();
 	await expect(page).toHaveURL(new RegExp(`/w/${ws}/build\\?app=crm$`));
 
 	// Send a first chat specifically for CRM.
@@ -153,11 +193,18 @@ test('workspace home shows all chats, projects below the fold open Build with AI
 	await page.getByRole('button', { name: 'Active', exact: true }).click();
 	await expect(page.getByRole('tab', { name: 'Active' })).toHaveAttribute('aria-selected', 'true');
 
-	// Returning to Workspace Home shows ALL build chats in the left pane (CRM + standalone).
-	await page.getByRole('link', { name: 'Workspace' }).click();
+	// Returning to Workspace Home via the root breadcrumb shows ALL build chats, and going to Admin from Workspace drops the app from the breadcrumb.
+	await breadcrumb.getByRole('link', { name: 'Acme Ops' }).click();
+	await expect(page).toHaveURL(new RegExp(`/w/${ws}$`));
 	await expect(page.getByRole('link', { name: /Add a priority field to deals/ })).toBeVisible();
 	await expect(page.getByRole('link', { name: /Show open deals on the dashboard/ })).toBeVisible();
 	await expect(page.getByRole('link', { name: /Standalone booking app idea/ })).toBeVisible();
+
+	await page.getByRole('link', { name: 'Admin', exact: true }).click();
+	await expect(page).toHaveURL(new RegExp(`/w/${ws}/workspace$`));
+	await expect(breadcrumb.getByRole('link', { name: 'Acme Ops' })).toBeVisible();
+	await expect(breadcrumb.getByRole('link', { name: appName })).toHaveCount(0);
+	await expect(breadcrumb.getByText('Admin', { exact: true })).toBeVisible();
 });
 
 test('Salesforce connect card uses branded button, Advanced popover for sandbox/domain, and popup OAuth', async ({

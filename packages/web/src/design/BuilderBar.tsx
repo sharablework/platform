@@ -20,7 +20,9 @@ import {
 } from '@mantine/core';
 import { IconEye, IconPencil, IconRadar } from '@tabler/icons-react';
 import { useEffect, useRef, useState } from 'react';
-import { WorkspaceNav } from '../WorkspaceChrome.tsx';
+import { useLocation } from 'react-router';
+import { useMe } from '../session.tsx';
+import { TopBreadcrumb, WorkspaceNav } from '../WorkspaceChrome.tsx';
 import { AppManageControls } from './AppManageControls.tsx';
 
 /** What the bar shows, from the preview. */
@@ -69,6 +71,9 @@ export function BuilderBar({
 	onCommand: (c: PreviewCommand) => void;
 	onAskAi?: (prompt: string) => void;
 }) {
+	const me = useMe();
+	const location = useLocation();
+	const workspaceName = me.data?.workspaces.find((w) => w.slug === ws || w.id === ws)?.name ?? ws;
 	const [editingName, setEditingName] = useState(false);
 	const [draftName, setDraftName] = useState(state.appLabel);
 	const [optimisticName, setOptimisticName] = useState<string | undefined>();
@@ -86,6 +91,11 @@ export function BuilderBar({
 	}, [editingName]);
 
 	const displayName = optimisticName ?? state.appLabel;
+	const appOrigin = {
+		slug: app,
+		name: displayName,
+		href: `${location.pathname}${location.search}`,
+	};
 
 	const commitName = () => {
 		const trimmed = draftName.trim();
@@ -113,6 +123,56 @@ export function BuilderBar({
 		}
 	};
 
+	const appBreadcrumbNode =
+		state.canDesign && editingName ? (
+			<TextInput
+				ref={inputRef}
+				size="sm"
+				aria-label="App name"
+				value={draftName}
+				onChange={(e) => setDraftName(e.currentTarget.value)}
+				onBlur={commitName}
+				onKeyDown={(e) => {
+					if (e.key === 'Enter') {
+						e.preventDefault();
+						commitName();
+					} else if (e.key === 'Escape') {
+						e.preventDefault();
+						cancelName();
+					}
+				}}
+				styles={{
+					input: {
+						fontWeight: 600,
+						minWidth: 160,
+						maxWidth: 280,
+						height: 32,
+						minHeight: 32,
+					},
+				}}
+			/>
+		) : state.canDesign ? (
+			<Tooltip label="Click to rename app" openDelay={350}>
+				<UnstyledButton
+					type="button"
+					aria-label={`Rename app ${displayName}`}
+					className="sharable-inline-name"
+					onClick={() => {
+						setDraftName(displayName);
+						setEditingName(true);
+					}}
+				>
+					<Text size="sm" fw={600} truncate>
+						{displayName}
+					</Text>
+				</UnstyledButton>
+			</Tooltip>
+		) : (
+			<Text size="sm" fw={600} truncate aria-current="page" style={{ padding: '4px 4px' }}>
+				{displayName}
+			</Text>
+		);
+
 	return (
 		<Group
 			role="toolbar"
@@ -121,65 +181,15 @@ export function BuilderBar({
 			wrap="nowrap"
 			gap="sm"
 			h={60}
+			px={4}
 			style={{ flex: 1, minWidth: 0 }}
 		>
-			<Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
-				{state.canDesign && editingName ? (
-					<TextInput
-						ref={inputRef}
-						size="sm"
-						aria-label="App name"
-						value={draftName}
-						onChange={(e) => setDraftName(e.currentTarget.value)}
-						onBlur={commitName}
-						onKeyDown={(e) => {
-							if (e.key === 'Enter') {
-								e.preventDefault();
-								commitName();
-							} else if (e.key === 'Escape') {
-								e.preventDefault();
-								cancelName();
-							}
-						}}
-						styles={{
-							input: {
-								fontWeight: 600,
-								minWidth: 160,
-								maxWidth: 280,
-								height: 32,
-								minHeight: 32,
-							},
-						}}
-					/>
-				) : state.canDesign ? (
-					<Tooltip label="Click to rename app" openDelay={350}>
-						<UnstyledButton
-							type="button"
-							aria-label={`Rename app ${displayName}`}
-							onClick={() => {
-								setDraftName(displayName);
-								setEditingName(true);
-							}}
-							style={{
-								minWidth: 0,
-								borderRadius: 6,
-								padding: '4px 8px',
-								marginLeft: -8,
-								cursor: 'text',
-							}}
-							className="hover:bg-black/5 dark:hover:bg-white/10"
-						>
-							<Text fw={600} truncate>
-								{displayName}
-							</Text>
-						</UnstyledButton>
-					</Tooltip>
-				) : (
-					<Text fw={600} truncate>
-						{displayName}
-					</Text>
-				)}
-			</Group>
+			<TopBreadcrumb
+				items={[
+					{ label: workspaceName, to: `/w/${ws}` },
+					{ key: 'app', node: appBreadcrumbNode },
+				]}
+			/>
 			<Group gap={6} wrap="nowrap" style={{ flex: 'none' }}>
 				{state.canDesign && (
 					<SegmentedControl
@@ -251,7 +261,7 @@ export function BuilderBar({
 					/>
 				)}
 				<Divider orientation="vertical" my="sm" />
-				<WorkspaceNav ws={ws} builder={state.canBuild} />
+				<WorkspaceNav ws={ws} builder={state.canBuild} appOrigin={appOrigin} />
 			</Group>
 		</Group>
 	);

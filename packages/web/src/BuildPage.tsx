@@ -50,8 +50,8 @@ import {
 	IconPlus,
 } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { type Conversation, ResizeHandle, useBuildPaneWidth } from './build-layout.tsx';
 import { ConnectOptionsFieldList, OAuthConnectControls } from './ConnectorConnectControls.tsx';
 import {
@@ -71,12 +71,13 @@ import {
 	type PreviewState,
 } from './design/BuilderBar.tsx';
 import { BuildInspectHost } from './design/BuildInspectHost.tsx';
+import { clearAdminAppOrigin, saveAdminAppOrigin } from './nav-trail.ts';
 import { openOAuthPopup, popupReturnTo, waitForOAuthPopup } from './oauth-popup.ts';
 import { PromptInput } from './PromptInput.tsx';
 import { clearPendingPrompt } from './pending-prompt.ts';
 import { canBuild, useMe } from './session.tsx';
 import { Markdown } from './studio/Markdown.tsx';
-import { EditableWorkspaceName, WorkspaceLogoLink, WorkspaceNav } from './WorkspaceChrome.tsx';
+import { TopBreadcrumb, WorkspaceLogoLink, WorkspaceNav } from './WorkspaceChrome.tsx';
 
 interface Step {
 	id: string;
@@ -129,6 +130,7 @@ const TEXT_LIMIT = 100_000;
 
 export function BuildPage() {
 	const { ws = '', conversation: routeConversation } = useParams();
+	const location = useLocation();
 	const [search, setSearch] = useSearchParams();
 	const routeApp = search.get('app') ?? undefined;
 	const navigate = useNavigate();
@@ -136,8 +138,15 @@ export function BuildPage() {
 	const me = useMe();
 	const workspace = me.data?.workspaces.find((w) => w.slug === ws || w.id === ws);
 	const builder = canBuild(workspace?.role);
-	const canRename = workspace?.role === 'owner' || workspace?.role === 'admin';
 	const workspaceName = workspace?.name ?? ws;
+	const appsList = useQuery({
+		queryKey: ['apps', ws],
+		queryFn: () => api.get<{ items: { slug: string; name: string }[] }>(`/api/w/${ws}/apps`),
+	});
+	const appNameBySlug = useMemo(
+		() => new Map((appsList.data?.items ?? []).map((a) => [a.slug, a.name])),
+		[appsList.data],
+	);
 	const status = useQuery({
 		queryKey: ['assistant', ws],
 		queryFn: () => api.get<{ available: boolean }>(`/api/admin/v1/w/${ws}/assistant`),
@@ -808,6 +817,17 @@ export function BuildPage() {
 															size="xs"
 															component={Link}
 															to={`/w/${ws}/workspace/connections?adminNeeded=${encodeURIComponent(adminNeeded)}`}
+															onClick={() => {
+																if (app) {
+																	saveAdminAppOrigin(ws, {
+																		slug: app,
+																		name: preview?.appLabel ?? appNameBySlug.get(app) ?? app,
+																		href: `${location.pathname}${location.search}`,
+																	});
+																} else {
+																	clearAdminAppOrigin(ws);
+																}
+															}}
 														>
 															Ask my admin
 														</Button>
@@ -945,8 +965,25 @@ export function BuildPage() {
 					</Group>
 				) : (
 					<Group h={60} justify="space-between" wrap="nowrap" px={4}>
-						<EditableWorkspaceName ws={ws} name={workspaceName} canEdit={canRename} />
-						<WorkspaceNav ws={ws} builder={builder} />
+						<TopBreadcrumb
+							items={[
+								{ label: workspaceName, to: `/w/${ws}` },
+								{ label: app ? (appNameBySlug.get(app) ?? app) : 'New app' },
+							]}
+						/>
+						<WorkspaceNav
+							ws={ws}
+							builder={builder}
+							appOrigin={
+								app
+									? {
+											slug: app,
+											name: appNameBySlug.get(app) ?? app,
+											href: `${location.pathname}${location.search}`,
+										}
+									: undefined
+							}
+						/>
 					</Group>
 				)}
 				<Paper
