@@ -468,7 +468,7 @@ export function InspectHud({
 
 				{node.shared && (
 					<div className="flex flex-wrap items-center gap-1.5 rounded-control border border-line bg-subtle/50 px-2.5 py-1.5">
-						<Chip color="indigo">Shared</Chip>
+						<Chip color="sharable">Shared</Chip>
 						<span className="text-muted">
 							{node.usedBy?.length
 								? `Also in ${node.usedBy.join(', ')}. Changes affect all of them.`

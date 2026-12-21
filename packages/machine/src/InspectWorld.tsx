@@ -331,61 +331,62 @@ function flatCameraFor(vp: { w: number; h: number }, inset = 0): Cam {
 	};
 }
 
+/** Golden Hour sunlit pastel gradient stages for the 4 architectural floors (light & dark). */
 const FLOOR_COLORS = {
 	screens: {
 		light: {
-			face: 'oklch(0.97 0.018 318)',
-			edge: 'oklch(0.84 0.06 318)',
-			ink: 'oklch(0.42 0.11 318)',
-			stripe: 'oklch(0.56 0.14 318)',
+			face: 'linear-gradient(135deg, #f8ebff 0%, #ffeff8 54%, #f4ebff 100%)',
+			edge: '#e3c0f0',
+			ink: '#6a1e78',
+			stripe: '#a8329b',
 		},
 		dark: {
-			face: 'oklch(0.25 0.035 318)',
-			edge: 'oklch(0.39 0.06 318)',
-			ink: 'oklch(0.82 0.1 318)',
-			stripe: 'oklch(0.68 0.14 318)',
+			face: 'linear-gradient(135deg, #2e153d 0%, #2b1536 54%, #241436 100%)',
+			edge: '#5d3175',
+			ink: '#eab2fa',
+			stripe: '#d98ef5',
 		},
 	},
 	engine: {
 		light: {
-			face: 'oklch(0.97 0.022 72)',
-			edge: 'oklch(0.85 0.07 72)',
-			ink: 'oklch(0.44 0.11 72)',
-			stripe: 'oklch(0.62 0.14 72)',
+			face: 'linear-gradient(135deg, #fff3cf 0%, #ffefe0 54%, #ffebf2 100%)',
+			edge: '#f0cb83',
+			ink: '#7a4800',
+			stripe: '#efa020',
 		},
 		dark: {
-			face: 'oklch(0.25 0.035 72)',
-			edge: 'oklch(0.39 0.06 72)',
-			ink: 'oklch(0.84 0.1 72)',
-			stripe: 'oklch(0.7 0.14 72)',
+			face: 'linear-gradient(135deg, #3a2611 0%, #3d211b 54%, #3a1929 100%)',
+			edge: '#704d21',
+			ink: '#ffd88f',
+			stripe: '#ffc96b',
 		},
 	},
 	vaults: {
 		light: {
-			face: 'oklch(0.97 0.02 157)',
-			edge: 'oklch(0.84 0.06 157)',
-			ink: 'oklch(0.38 0.09 157)',
-			stripe: 'oklch(0.56 0.13 157)',
+			face: 'linear-gradient(135deg, #d8fbe8 0%, #e4fcef 60%, #edfef5 100%)',
+			edge: '#90e3be',
+			ink: '#0d613b',
+			stripe: '#1cc47b',
 		},
 		dark: {
-			face: 'oklch(0.24 0.032 157)',
-			edge: 'oklch(0.38 0.055 157)',
-			ink: 'oklch(0.82 0.09 157)',
-			stripe: 'oklch(0.66 0.13 157)',
+			face: 'linear-gradient(135deg, #0f3324 0%, #123329 58%, #102e26 100%)',
+			edge: '#24634b',
+			ink: '#80f2c0',
+			stripe: '#42e69e',
 		},
 	},
 	external: {
 		light: {
-			face: 'oklch(0.965 0.018 250)',
-			edge: 'oklch(0.82 0.06 250)',
-			ink: 'oklch(0.41 0.1 250)',
-			stripe: 'oklch(0.54 0.13 250)',
+			face: 'linear-gradient(135deg, #d8f2ff 0%, #e3f5ff 58%, #ebf2ff 100%)',
+			edge: '#8fd7f5',
+			ink: '#095b78',
+			stripe: '#18b6de',
 		},
 		dark: {
-			face: 'oklch(0.24 0.032 250)',
-			edge: 'oklch(0.39 0.055 250)',
-			ink: 'oklch(0.82 0.09 250)',
-			stripe: 'oklch(0.67 0.13 250)',
+			face: 'linear-gradient(135deg, #102a3d 0%, #132d42 58%, #152b45 100%)',
+			edge: '#245e78',
+			ink: '#82e4fc',
+			stripe: '#57d8f8',
 		},
 	},
 } as const;
@@ -1813,8 +1814,8 @@ export function InspectWorld({
 						: isSelected
 							? `inset 3.5px 0 0 var(--ui-ring), 0 0 0 2px var(--ui-ring)`
 							: hasFlow
-								? `inset 3px 0 0 ${stripe}, inset 0 0 0 1px color-mix(in oklch, var(--ui-ring) 55%, ${line}), 0 0 0 2px color-mix(in oklch, var(--ui-ring) 14%, transparent)`
-								: `inset 3px 0 0 ${stripe}, inset 0 0 0 1px ${line}`,
+								? `inset 3px 0 0 ${stripe}, inset 0 0 0 1px color-mix(in oklch, var(--ui-ring) 55%, ${line}), 0 0 0 2px color-mix(in oklch, var(--ui-ring) 14%, transparent), 0 4px 12px -6px ${scheme === 'dark' ? 'rgb(0 0 0 / 0.45)' : 'rgb(107 38 153 / 0.16)'}`
+								: `inset 3px 0 0 ${stripe}, inset 0 0 0 1px ${line}, 0 3px 10px -5px ${scheme === 'dark' ? 'rgb(0 0 0 / 0.35)' : 'rgb(107 38 153 / 0.12)'}`,
 				}}
 			>
 				<NodePorts />
@@ -1869,7 +1870,9 @@ export function InspectWorld({
 							perspectiveOrigin: '50% 48%',
 							touchAction: show3DWorld ? 'none' : undefined,
 							background:
-								'radial-gradient(circle at 1px 1px, color-mix(in oklch, var(--ui-primary) 10%, transparent) 1px, transparent 1.2px) 0 0 / 22px 22px, radial-gradient(ellipse at 48% 45%, var(--ui-surface) 0%, var(--ui-subtle) 82%)',
+								scheme === 'dark'
+									? 'radial-gradient(circle at 1px 1px, rgb(217 142 245 / 0.12) 1px, transparent 1.2px) 0 0 / 22px 22px, radial-gradient(60% 48% at 24% 18%, rgb(168 50 155 / 0.14), transparent 72%), radial-gradient(56% 44% at 78% 82%, rgb(44 205 245 / 0.1), transparent 72%), var(--ui-bg)'
+									: 'radial-gradient(circle at 1px 1px, rgb(107 38 153 / 0.11) 1px, transparent 1.2px) 0 0 / 22px 22px, radial-gradient(62% 50% at 22% 16%, rgb(238 219 255 / 0.42), transparent 72%), radial-gradient(54% 46% at 80% 84%, rgb(204 239 255 / 0.36), transparent 72%), var(--ui-bg)',
 						}
 					: undefined
 			}
