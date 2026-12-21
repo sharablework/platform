@@ -57,6 +57,23 @@ const Field = z
 			.optional()
 			.describe("For reference fields: target table names, or '@member' for people in the workspace"),
 		formula: z.string().optional().describe('CEL over the record’s fields, for calculated fields'),
+		lookup: z
+			.object({
+				reference: z.string().describe('Single-cardinality reference field on this table'),
+				field: z.string().describe('Field name on the referenced table to pull across the link'),
+			})
+			.optional()
+			.describe('Pull a field from a linked parent record (computed on read, read-only)'),
+		rollup: z
+			.object({
+				table: z.string().describe('Related native or synced table to aggregate'),
+				via: z.string().describe('Reference field on that table pointing back to this table'),
+				fn: z.enum(['count', 'sum', 'avg', 'min', 'max']).describe('Aggregate function'),
+				field: z.string().optional().describe('Field on the related table to aggregate (optional for count)'),
+				filter: z.record(z.string(), z.unknown()).optional().describe('Optional Filter AST over the related table'),
+			})
+			.optional()
+			.describe('Aggregate rows from a related table linking to this record (computed on read, read-only)'),
 		defaultValue: z.unknown().optional(),
 		constraints: z.record(z.string(), z.unknown()).optional(),
 		role: z.enum(FIELD_ROLES as unknown as [string, ...string[]]).optional(),

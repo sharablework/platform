@@ -64,7 +64,17 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 		const rt = snap.recordType(name);
 		if (!rt) continue;
 		const table = snap.table(rt.table);
-		const formulas = table?.fields.filter((f) => f.formula).length ?? 0;
+		const derived = (f: { formula?: string; lookup?: unknown; rollup?: unknown }) =>
+			Boolean(f.formula || f.lookup || f.rollup);
+		const derivedDetail = (f: TableDef['fields'][number]) =>
+			f.formula
+				? f.formula
+				: f.lookup
+					? `Lookup ${f.lookup.reference}.${f.lookup.field}`
+					: f.rollup
+						? `Rollup ${f.rollup.fn}(${f.rollup.table}${f.rollup.field ? `.${f.rollup.field}` : ''}) via ${f.rollup.via}`
+						: undefined;
+		const formulas = table?.fields.filter(derived).length ?? 0;
 		const rules = rt.validations?.length ?? 0;
 		const usedBy = otherApps(name);
 		const parts: MachinePart[] = [
@@ -75,15 +85,13 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 				detail: v.rule,
 				...(v.fields?.length ? { fields: v.fields } : {}),
 			})),
-			...(table?.fields
-				.filter((f) => f.formula)
-				.map((f) => ({
-					id: `formula:${name}:${f.name}`,
-					kind: 'formula' as const,
-					label: f.label,
-					detail: f.formula,
-					fields: [f.name],
-				})) ?? []),
+			...(table?.fields.filter(derived).map((f) => ({
+				id: `formula:${name}:${f.name}`,
+				kind: 'formula' as const,
+				label: f.label,
+				detail: derivedDetail(f),
+				fields: [f.name],
+			})) ?? []),
 		];
 		add({
 			ref: `recordType:${name}`,
@@ -98,7 +106,7 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 			...(parts.length ? { parts } : {}),
 			summary: [
 				...(rt.validations ?? []).map((v) => ({ label: 'Rule', value: v.message })),
-				...(table?.fields.filter((f) => f.formula).map((f) => ({ label: 'Worked out', value: f.label })) ?? []),
+				...(table?.fields.filter(derived).map((f) => ({ label: 'Worked out', value: f.label })) ?? []),
 				{ label: 'Who can add', value: rt.operations.create ? 'Anyone with access' : 'Nobody here' },
 				{ label: 'Who can delete', value: rt.operations.delete ? 'Anyone with access' : 'Nobody here' },
 				...(rt.hooks?.length

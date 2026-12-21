@@ -16,6 +16,7 @@ import {
 	type ExposedField,
 	evaluateAudience,
 	formulaInputs,
+	mergeClassifications,
 	sensitivityWords,
 	shapeFields,
 } from '@sharablework/metadata';
@@ -48,18 +49,35 @@ export function exposureOf(snap: Snapshot, app: AppDef, surface: Surface = 'ui')
 		const byName = new Map(table.fields.map((f) => [f.name, f]));
 		const names = new Set(table.fields.map((f) => f.name));
 		const seen = new Set<string>();
+		const effectiveOf = (f: (typeof table.fields)[number]) => {
+			if (f.lookup) {
+				const refField = byName.get(f.lookup.reference);
+				const targetTable = refField?.reference?.targets[0] ? snap.table(refField.reference.targets[0]) : undefined;
+				const src = targetTable?.fields.find((x) => x.name === f.lookup?.field);
+				if (src)
+					return { classification: mergeClassifications([f.classification, src.classification]), via: src.label };
+			}
+			if (f.rollup?.field) {
+				const targetTable = snap.table(f.rollup.table);
+				const src = targetTable?.fields.find((x) => x.name === f.rollup?.field);
+				if (src)
+					return { classification: mergeClassifications([f.classification, src.classification]), via: src.label };
+			}
+			return { classification: f.classification, via: undefined };
+		};
 		const add = (fname: string, via?: string) => {
 			const f = byName.get(fname);
 			if (!f || seen.has(fname)) return;
 			seen.add(fname);
+			const eff = effectiveOf(f);
 			out.push({
 				name: f.name,
 				label: f.label,
 				type: f.type,
-				classification: f.classification,
+				classification: eff.classification,
 				recordType: rt.name,
 				recordTypeLabel: rt.pluralLabel,
-				...(via ? { via } : {}),
+				...(via ? { via } : eff.via ? { via: eff.via } : {}),
 			});
 		};
 		for (const rf of rt.fields) add(rf.field);
@@ -252,7 +270,7 @@ export function transparencyReport(
 						label: f.label,
 						...(words ? { sensitive: words } : {}),
 						...(words && f.classification?.source === 'suggested' ? { suggested: true } : {}),
-						...(f.formula ? { formula: true } : {}),
+						...(f.formula || f.lookup || f.rollup ? { formula: true } : {}),
 					},
 				];
 			}),
