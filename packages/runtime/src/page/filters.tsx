@@ -95,10 +95,10 @@ export function PageFilters({ page, children }: { page: PageDef; children: React
 			else if (p.type === 'reference' && raw === 'me') out.push({ field, op: 'eq', value: { context: 'currentUser' } });
 			else out.push({ field, op: 'eq', value: raw });
 		}
-		// Master-detail cross-filtering (Phase 11d): read `?f.<selectParam>` from any view block declaring `selectParam`.
+		// Cross-filtering (Phase 11d): read `?f.<selectParam>` from any view or chart block declaring `selectParam`.
 		for (const row of page.layout.rows) {
 			for (const cell of row.cells) {
-				const sp = cell.block?.kind === 'view' ? cell.block.selectParam : undefined;
+				const sp = cell.block?.kind === 'view' || cell.block?.kind === 'chart' ? cell.block.selectParam : undefined;
 				if (!sp || seen.has(sp)) continue;
 				seen.add(sp);
 				const raw = search.get(`f.${sp}`);
@@ -151,13 +151,24 @@ function FilterInput({ param }: { param: NonNullable<PageDef['parameters']>[numb
 			{ value: 'yes', label: 'Yes' },
 			{ value: 'no', label: 'No' },
 		];
-	else if ((param.type === 'select' || param.type === 'multiSelect') && field)
-		options = (field.options ?? []).map((o) => ({
-			value: String(o.value),
-			label: o.label,
-			color: optionColor(field, o.label, o.color),
-		}));
-	else if (param.type === 'reference')
+	else if (param.type === 'select' || param.type === 'multiSelect') {
+		if (param.options?.length) {
+			options = param.options.map((v) => {
+				const fo = field?.options?.find((o) => String(o.value) === v || o.label === v);
+				return {
+					value: v,
+					label: fo?.label ?? v,
+					color: field ? optionColor(field, fo?.label ?? v, fo?.color) : undefined,
+				};
+			});
+		} else if (field) {
+			options = (field.options ?? []).map((o) => ({
+				value: String(o.value),
+				label: o.label,
+				color: optionColor(field, o.label, o.color),
+			}));
+		}
+	} else if (param.type === 'reference')
 		options =
 			target === '@member'
 				? [{ value: 'me', label: 'Me' }, ...env.runtime.members.map((m) => ({ value: m.id, label: m.displayName }))]

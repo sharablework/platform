@@ -98,4 +98,58 @@ describe('declarative templates and page cross-filtering metadata', () => {
 		};
 		expect(validatePage(page, ctx)).toEqual([]);
 	});
+
+	it('accepts selectParam on chart blocks and explicit options on page parameters', () => {
+		const page = {
+			id: 'pg_2',
+			name: 'pipeline_board',
+			label: 'Pipeline',
+			path: '/pipeline',
+			kind: 'dashboard' as const,
+			parameters: [
+				{
+					name: 'stage',
+					label: 'Stage',
+					type: 'select' as const,
+					field: 'stage',
+					options: ['Lead', 'Proposal', 'Won'],
+				},
+			],
+			layout: {
+				columns: 12,
+				rows: [
+					{
+						cells: [
+							{
+								span: 6,
+								block: {
+									kind: 'chart' as const,
+									query: 'deals_by_stage',
+									chart: 'donut' as const,
+									x: 'stage',
+									series: ['value'],
+									selectParam: 'stage',
+									title: 'Deals by stage',
+								},
+							},
+						],
+					},
+				],
+			},
+		};
+		const chartCtx: DefinitionContext = {
+			...ctx,
+			query: (n) =>
+				n === 'deals_by_stage'
+					? {
+							id: 'qry_1',
+							name: 'deals_by_stage',
+							recordType: 'deal',
+							groupBy: [{ field: 'stage' }],
+							measures: [{ name: 'value', fn: 'count' }],
+						}
+					: undefined,
+		};
+		expect(validatePage(page, chartCtx)).toEqual([]);
+	});
 });

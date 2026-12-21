@@ -34,10 +34,20 @@ import {
 	useRecordMutations,
 	useRecords,
 } from '@sharablework/renderer';
-import { IconBooks, IconCalculator, IconExternalLink, IconPlus, IconShare, IconTrash } from '@tabler/icons-react';
+import {
+	IconBooks,
+	IconCalculator,
+	IconExternalLink,
+	IconLink,
+	IconPencil,
+	IconPlus,
+	IconShare,
+	IconTrash,
+} from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
+import { RelationalFieldModal } from '../design/RelationalFieldModal.tsx';
 import { FieldInput, referenceLabels } from '../fields/FieldInput.tsx';
 import { FieldValue } from '../fields/FieldValue.tsx';
 import { useRuntimeEnv } from '../fields/RuntimeContext.tsx';
@@ -123,7 +133,7 @@ export function TableEditor({
 					)}
 				</Tabs.Panel>
 				<Tabs.Panel value="fields" pt="md">
-					<FieldsEditor ws={ws} envelope={def.data} />
+					<FieldsEditor ws={ws} envelope={def.data} recordType={rt?.name} />
 				</Tabs.Panel>
 			</Tabs>
 		</Stack>
@@ -196,7 +206,15 @@ function DataGrid({ rt }: { rt: ResolvedRecordType }) {
 												{f.label}
 											</Text>
 											{f.computed && (
-												<Tooltip label="Calculated automatically">
+												<Tooltip
+													label={
+														f.lookup
+															? 'Lookup from linked record'
+															: f.rollup
+																? 'Rollup of linked rows'
+																: 'Calculated automatically'
+													}
+												>
 													<IconCalculator size={14} color="var(--mantine-color-dimmed)" />
 												</Tooltip>
 											)}
@@ -341,10 +359,11 @@ function CellEditor({
 // Fields
 // ---------------------------------------------------------------------------------------------------
 
-function FieldsEditor({ ws, envelope }: { ws: string; envelope: Envelope<TableDef> }) {
+function FieldsEditor({ ws, envelope, recordType }: { ws: string; envelope: Envelope<TableDef>; recordType?: string }) {
 	const qc = useQueryClient();
 	const table = envelope.definition;
 	const [opened, modal] = useDisclosure();
+	const [relational, setRelational] = useState<{ opened: boolean; field?: FieldDef }>({ opened: false });
 	const save = useMutation({
 		mutationFn: (fields: unknown[]) =>
 			api.put(
@@ -372,7 +391,7 @@ function FieldsEditor({ ws, envelope }: { ws: string; envelope: Envelope<TableDe
 							<Table.Th>Name</Table.Th>
 							<Table.Th>Type</Table.Th>
 							<Table.Th>Required</Table.Th>
-							<Table.Th w={50} />
+							<Table.Th w={76} />
 						</Table.Tr>
 					</Table.Thead>
 					<Table.Tbody>
@@ -388,7 +407,22 @@ function FieldsEditor({ ws, envelope }: { ws: string; envelope: Envelope<TableDe
 								</Table.Td>
 								<Table.Td>
 									<Group gap={6}>
-										<Text size="sm">{f.formula ? WORDS.formula.one : (FIELD_TYPE_LABELS[f.type] ?? f.type)}</Text>
+										<Text size="sm">{FIELD_TYPE_LABELS[f.type] ?? f.type}</Text>
+										{f.formula && (
+											<Badge size="xs" variant="light" color="gray">
+												Calculated
+											</Badge>
+										)}
+										{f.lookup && (
+											<Badge size="xs" variant="light" color="indigo">
+												Lookup
+											</Badge>
+										)}
+										{f.rollup && (
+											<Badge size="xs" variant="light" color="teal">
+												Rollup
+											</Badge>
+										)}
 										{f.type === 'reference' && (
 											<Badge size="xs" variant="light">
 												{f.reference?.targets[0] === '@member' ? 'people' : f.reference?.targets[0]}
@@ -404,17 +438,31 @@ function FieldsEditor({ ws, envelope }: { ws: string; envelope: Envelope<TableDe
 								<Table.Td>
 									<Checkbox
 										checked={f.required}
-										disabled={Boolean(f.formula)}
+										disabled={Boolean(f.formula || f.lookup || f.rollup)}
 										onChange={() => toggleRequired(f)}
 										aria-label="Required"
 									/>
 								</Table.Td>
 								<Table.Td>
-									<Tooltip label="Remove field">
-										<ActionIcon variant="subtle" color="red" onClick={() => removeField(f)} aria-label="Remove field">
-											<IconTrash size={14} />
-										</ActionIcon>
-									</Tooltip>
+									<Group gap={2} wrap="nowrap" justify="flex-end">
+										{(f.lookup || f.rollup) && (
+											<Tooltip label={`Edit ${f.rollup ? 'rollup' : 'lookup'}`}>
+												<ActionIcon
+													variant="subtle"
+													color="gray"
+													onClick={() => setRelational({ opened: true, field: f })}
+													aria-label={`Edit ${f.label}`}
+												>
+													<IconPencil size={14} />
+												</ActionIcon>
+											</Tooltip>
+										)}
+										<Tooltip label="Remove field">
+											<ActionIcon variant="subtle" color="red" onClick={() => removeField(f)} aria-label="Remove field">
+												<IconTrash size={14} />
+											</ActionIcon>
+										</Tooltip>
+									</Group>
 								</Table.Td>
 							</Table.Tr>
 						))}
@@ -425,6 +473,14 @@ function FieldsEditor({ ws, envelope }: { ws: string; envelope: Envelope<TableDe
 				<Button leftSection={<IconPlus size={14} />} variant="light" onClick={modal.open} loading={save.isPending}>
 					Add a field
 				</Button>
+				<Button
+					leftSection={<IconLink size={14} />}
+					variant="default"
+					onClick={() => setRelational({ opened: true })}
+					loading={save.isPending}
+				>
+					Add lookup or rollup
+				</Button>
 			</Group>
 			<AddFieldModal
 				opened={opened}
@@ -433,6 +489,14 @@ function FieldsEditor({ ws, envelope }: { ws: string; envelope: Envelope<TableDe
 					save.mutate([...table.fields, f]);
 					modal.close();
 				}}
+			/>
+			<RelationalFieldModal
+				ws={ws}
+				table={table}
+				recordType={recordType}
+				field={relational.field}
+				opened={relational.opened}
+				onClose={() => setRelational({ opened: false })}
 			/>
 		</Stack>
 	);

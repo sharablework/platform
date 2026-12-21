@@ -43,6 +43,7 @@ import {
 	IconExternalLink,
 	IconLink,
 	IconRestore,
+	IconRocket,
 	IconSparkles,
 	IconUsers,
 } from '@tabler/icons-react';
@@ -70,6 +71,7 @@ import { TemplatesEditor } from '../studio/TemplatesEditor.tsx';
 import { WebhooksView } from '../studio/WebhooksView.tsx';
 import { AppLookPanel } from './AppPanels.tsx';
 import { NewPageButton } from './PagePanels.tsx';
+import { PromoteModal } from './PromoteModal.tsx';
 import { RolesPanel } from './RolesPanel.tsx';
 import { RulesPanel } from './RulesPanel.tsx';
 
@@ -169,6 +171,7 @@ export function AppManageControls({
 	const qc = useQueryClient();
 	const [search, setSearch] = useSearchParams();
 	const [publishOpened, publishModal] = useDisclosure();
+	const [promoteOpened, promoteModal] = useDisclosure();
 	const [collaborateOpened, collaborateModal] = useDisclosure();
 	const [drawerTab, setDrawerTab] = useState<AppManageTab | null>(null);
 
@@ -176,6 +179,13 @@ export function AppManageControls({
 	const versions = useQuery({
 		queryKey: [`draft:${ws}`, 'versions', app],
 		queryFn: () => api.get<{ items: Version[] }>(`${base}/versions`),
+	});
+	const environments = useQuery({
+		queryKey: ['environments', ws],
+		queryFn: () =>
+			api.get<{ items: { name: string; kind: 'production' | 'sandbox'; previews: boolean }[] }>(
+				`/api/admin/v1/w/${ws}/environments`,
+			),
 	});
 	const notices = useQuery({
 		queryKey: [`draft:${ws}`, 'notices', app],
@@ -230,6 +240,7 @@ export function AppManageControls({
 	};
 
 	const live = versions.data?.items.find((v) => v.live);
+	const hasSandbox = (environments.data?.items ?? []).some((e) => e.kind === 'sandbox');
 	const openNotices = notices.data?.items ?? [];
 	const pendingRequestCount = requests.data?.items.length ?? 0;
 	const advancedBadgeCount = openNotices.length + pendingRequestCount;
@@ -284,8 +295,11 @@ export function AppManageControls({
 					publishModal.close();
 					setDrawerTab('sharing');
 				}}
+				onOpenPromote={hasSandbox ? promoteModal.open : undefined}
 				onAskAi={onAskAi}
 			/>
+
+			<PromoteModal ws={ws} app={app} opened={promoteOpened} onClose={promoteModal.close} onPromoted={refresh} />
 
 			<Drawer
 				opened={drawerTab !== null}
@@ -357,6 +371,7 @@ export function AppManageControls({
 								versions={versions.data?.items}
 								loading={versions.isPending}
 								onRestored={refresh}
+								onOpenPromote={hasSandbox ? promoteModal.open : undefined}
 							/>
 						</Tabs.Panel>
 
@@ -532,12 +547,14 @@ function VersionsView({
 	versions,
 	loading,
 	onRestored,
+	onOpenPromote,
 }: {
 	ws: string;
 	app: string;
 	versions?: Version[];
 	loading: boolean;
 	onRestored: () => void;
+	onOpenPromote?: () => void;
 }) {
 	const qc = useQueryClient();
 	const restore = useMutation({
@@ -552,24 +569,40 @@ function VersionsView({
 
 	if (loading) return <Loader size="sm" />;
 	if (!versions?.length) {
-		return <Text c="dimmed">Publish to create version 1. Until then, only you see the preview.</Text>;
+		return (
+			<Stack gap="sm" align="flex-start">
+				<Text c="dimmed">Publish to create version 1. Until then, only you see the preview.</Text>
+				{onOpenPromote && (
+					<Button size="xs" variant="light" leftSection={<IconRocket size={14} />} onClick={onOpenPromote}>
+						Promote from sandbox…
+					</Button>
+				)}
+			</Stack>
+		);
 	}
 	const hasLive = versions.some((v) => v.live);
 	return (
 		<Stack gap="sm">
-			{hasLive && (
-				<Group justify="flex-end">
-					<Button
-						size="xs"
-						variant="default"
-						component={Link}
-						to={`/w/${ws}/a/${app}`}
-						target="_blank"
-						rel="noopener noreferrer"
-						leftSection={<IconExternalLink size={14} />}
-					>
-						Open live app
-					</Button>
+			{(hasLive || onOpenPromote) && (
+				<Group justify="flex-end" gap="xs">
+					{onOpenPromote && (
+						<Button size="xs" variant="light" leftSection={<IconRocket size={14} />} onClick={onOpenPromote}>
+							Promote from sandbox…
+						</Button>
+					)}
+					{hasLive && (
+						<Button
+							size="xs"
+							variant="default"
+							component={Link}
+							to={`/w/${ws}/a/${app}`}
+							target="_blank"
+							rel="noopener noreferrer"
+							leftSection={<IconExternalLink size={14} />}
+						>
+							Open live app
+						</Button>
+					)}
 				</Group>
 			)}
 			<Paper withBorder>
@@ -620,6 +653,7 @@ function PublishModal({
 	onClose,
 	onPublished,
 	onOpenCompliance,
+	onOpenPromote,
 	onAskAi,
 }: {
 	ws: string;
@@ -629,6 +663,7 @@ function PublishModal({
 	onClose: () => void;
 	onPublished: () => void;
 	onOpenCompliance: () => void;
+	onOpenPromote?: () => void;
 	onAskAi?: (prompt: string) => void;
 }) {
 	const qc = useQueryClient();
@@ -953,13 +988,28 @@ function PublishModal({
 							</Stack>
 						</Alert>
 					)}
-					<Group justify="flex-end">
-						<Button variant="default" onClick={close}>
-							Cancel
-						</Button>
-						<Button loading={publish.isPending} onClick={() => publish.mutate()}>
-							{hasLive ? 'Publish' : 'Publish app'}
-						</Button>
+					<Group justify={onOpenPromote ? 'space-between' : 'flex-end'}>
+						{onOpenPromote && (
+							<Button
+								variant="subtle"
+								size="sm"
+								leftSection={<IconRocket size={15} />}
+								onClick={() => {
+									close();
+									onOpenPromote();
+								}}
+							>
+								Promote from sandbox…
+							</Button>
+						)}
+						<Group gap="xs">
+							<Button variant="default" onClick={close}>
+								Cancel
+							</Button>
+							<Button loading={publish.isPending} onClick={() => publish.mutate()}>
+								{hasLive ? 'Publish' : 'Publish app'}
+							</Button>
+						</Group>
 					</Group>
 				</Stack>
 			)}

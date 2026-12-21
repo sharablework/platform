@@ -30,10 +30,14 @@ export default function Chart({
 	result,
 	rt,
 	block,
+	selectedValue,
+	onSelect,
 }: {
 	result: QueryResult;
 	rt: ResolvedRecordType | undefined;
 	block: Extract<Block, { kind: 'chart' }>;
+	selectedValue?: string | null;
+	onSelect?: (value: string) => void;
 }) {
 	const { theme, scheme } = useTheme();
 	const motion = useMotionSettings();
@@ -44,6 +48,7 @@ export default function Chart({
 	const data: Record<string, number | string>[] = result.rows.map((row) => ({
 		...Object.fromEntries(block.series.map((s) => [s, Number(row[s] ?? 0)])),
 		__x: textOf(result, rt, block.x, row[block.x]),
+		__raw: row[block.x] === null || row[block.x] === undefined ? '' : String(row[block.x]),
 	}));
 	const colors = seriesColors(
 		theme,
@@ -84,7 +89,11 @@ export default function Chart({
 		.join(', ')}${data.length > 6 ? `, and ${data.length - 6} more` : ''}.`;
 	let chart: ReactNode;
 	if (block.chart === 'pie' || block.chart === 'donut') {
-		const pie = data.map((d) => ({ name: String(d.__x), value: Number(d[block.series[0]] ?? 0) }));
+		const pie = data.map((d) => ({
+			name: String(d.__x),
+			raw: String(d.__raw),
+			value: Number(d[block.series[0]] ?? 0),
+		}));
 		chart = (
 			<div className="flex flex-col items-center gap-3 sm:flex-row">
 				<div className="h-52 w-52 shrink-0">
@@ -102,34 +111,56 @@ export default function Chart({
 								strokeWidth={2}
 								onMouseEnter={(_, i) => setHot(i)}
 								onMouseLeave={() => setHot(null)}
+								onClick={(_, i) => onSelect && pie[i]?.raw && onSelect(pie[i].raw)}
 								{...anim}
 							>
-								{pie.map((p, i) => (
-									<Cell
-										key={p.name}
-										fill={colors[i % colors.length]}
-										fillOpacity={hot === null || hot === i ? 1 : 0.35}
-										style={{ transition: 'fill-opacity 200ms ease-out' }}
-									/>
-								))}
+								{pie.map((p, i) => {
+									const dim = (hot !== null && hot !== i) || (selectedValue && p.raw !== selectedValue);
+									return (
+										<Cell
+											key={p.name}
+											fill={colors[i % colors.length]}
+											fillOpacity={dim ? 0.35 : 1}
+											style={{ transition: 'fill-opacity 200ms ease-out', cursor: onSelect ? 'pointer' : undefined }}
+										/>
+									);
+								})}
 							</Pie>
 							{tooltip}
 						</PieChart>
 					</ResponsiveContainer>
 				</div>
 				<ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-[13px] sm:flex-col">
-					{pie.map((p, i) => (
-						<li
-							key={p.name}
-							className={cn('flex items-center gap-2 transition-opacity', hot !== null && hot !== i && 'opacity-45')}
-							onMouseEnter={() => setHot(i)}
-							onMouseLeave={() => setHot(null)}
-						>
-							<span className="size-2.5 rounded-sm" style={{ background: colors[i % colors.length] }} />
-							<span className="text-muted">{p.name}</span>
-							<span className="font-medium tabular">{format(p.value)}</span>
-						</li>
-					))}
+					{pie.map((p, i) => {
+						const dim = (hot !== null && hot !== i) || (selectedValue && p.raw !== selectedValue);
+						const content = (
+							<>
+								<span className="size-2.5 rounded-sm" style={{ background: colors[i % colors.length] }} />
+								<span className="text-muted">{p.name}</span>
+								<span className="font-medium tabular">{format(p.value)}</span>
+							</>
+						);
+						return (
+							<li
+								key={p.name}
+								className={cn('flex items-center gap-2 transition-opacity', dim && 'opacity-45')}
+								onMouseEnter={() => setHot(i)}
+								onMouseLeave={() => setHot(null)}
+							>
+								{onSelect ? (
+									<button
+										type="button"
+										className="flex cursor-pointer items-center gap-2 text-left"
+										onClick={() => p.raw && onSelect(p.raw)}
+									>
+										{content}
+									</button>
+								) : (
+									content
+								)}
+							</li>
+						);
+					})}
 				</ul>
 			</div>
 		);
@@ -203,7 +234,26 @@ export default function Chart({
 					{y}
 					{tooltip}
 					{block.series.map((s, i) => (
-						<Bar key={s} dataKey={s} name={s} fill={colors[i]} radius={[4, 4, 0, 0]} maxBarSize={48} {...anim} />
+						<Bar
+							key={s}
+							dataKey={s}
+							name={s}
+							fill={colors[i]}
+							radius={[4, 4, 0, 0]}
+							maxBarSize={48}
+							onClick={onSelect ? (_d, idx) => data[idx]?.__raw && onSelect(String(data[idx].__raw)) : undefined}
+							style={onSelect ? { cursor: 'pointer' } : undefined}
+							{...anim}
+						>
+							{onSelect &&
+								data.map((d) => (
+									<Cell
+										key={String(d.__raw || d.__x)}
+										fill={colors[i]}
+										fillOpacity={selectedValue && String(d.__raw) !== selectedValue ? 0.35 : 1}
+									/>
+								))}
+						</Bar>
 					))}
 				</BarChart>
 			);

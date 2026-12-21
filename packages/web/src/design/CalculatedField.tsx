@@ -33,9 +33,10 @@ import { api } from '@sharablework/renderer';
 import { IconPlus, IconSparkles, IconX } from '@tabler/icons-react';
 import { useState } from 'react';
 import { CelCondition } from './ConditionBuilder.tsx';
+import { RelationalFieldEditor } from './RelationalFieldModal.tsx';
 import { problemText, useRefreshDraft } from './useDefinition.ts';
 
-type Mode = FormulaTemplate['kind'] | 'ai';
+type Mode = FormulaTemplate['kind'] | 'lookup' | 'rollup' | 'ai';
 
 /** A sensible starting point for each template. */
 function starter(kind: FormulaTemplate['kind'], rt: ResolvedRecordType): FormulaTemplate {
@@ -116,7 +117,9 @@ export function CalculatedEditor({
 }) {
 	const refresh = useRefreshDraft(ws, app);
 	const existing = field?.formulaTemplate as FormulaTemplate | undefined;
-	const [mode, setMode] = useState<Mode>(existing?.kind ?? (field ? 'ai' : 'math'));
+	const [mode, setMode] = useState<Mode>(
+		field?.lookup ? 'lookup' : field?.rollup ? 'rollup' : (existing?.kind ?? (field ? 'ai' : 'math')),
+	);
 	const [template, setTemplate] = useState<FormulaTemplate>(existing ?? starter('math', rt));
 	const [label, setLabel] = useState(field?.label ?? '');
 	const [request, setRequest] = useState('');
@@ -130,11 +133,13 @@ export function CalculatedEditor({
 	const [error, setError] = useState<string>();
 	const others = rt.fields.filter((f) => f.name !== field?.name);
 
+	const isRelational = mode === 'lookup' || mode === 'rollup';
+
 	let preview: { formula: string; type: FieldType; words: string } | undefined;
 	let problem: string | undefined;
 	if (mode === 'ai') {
 		if (suggestion) preview = { formula: suggestion.formula, type: suggestion.type, words: suggestion.description };
-	} else
+	} else if (!isRelational)
 		try {
 			const made = templateToFormula(template, others);
 			preview = { ...made, words: describeTemplate(template, others) };
@@ -145,7 +150,7 @@ export function CalculatedEditor({
 	const pick = (m: Mode) => {
 		setMode(m);
 		setError(undefined);
-		if (m !== 'ai') setTemplate(existing?.kind === m ? existing : starter(m, rt));
+		if (m !== 'ai' && m !== 'lookup' && m !== 'rollup') setTemplate(existing?.kind === m ? existing : starter(m, rt));
 	};
 
 	const describe = async () => {
@@ -223,6 +228,41 @@ export function CalculatedEditor({
 		}
 	};
 
+	const modeSelect = (
+		<Select
+			label="It works out"
+			allowDeselect={false}
+			value={mode}
+			onChange={(m) => m && pick(m as Mode)}
+			data={[
+				...TEMPLATE_KINDS.map((t) => ({ value: t.kind, label: t.label })),
+				{ value: 'lookup', label: 'A field from a linked record (Lookup)' },
+				{ value: 'rollup', label: 'A summary of linked rows (Rollup)' },
+				{ value: 'ai', label: 'Something else: describe it' },
+			]}
+		/>
+	);
+
+	if (isRelational) {
+		return (
+			<Stack>
+				{modeSelect}
+				<RelationalFieldEditor
+					key={mode}
+					ws={ws}
+					app={app}
+					tableName={rt.table.name}
+					recordType={rt.name}
+					field={field?.lookup || field?.rollup ? field : undefined}
+					lockedMode={mode}
+					initialLabel={label}
+					onDone={onDone}
+					onCancel={onCancel}
+				/>
+			</Stack>
+		);
+	}
+
 	return (
 		<Stack>
 			<TextInput
@@ -231,16 +271,7 @@ export function CalculatedEditor({
 				value={label}
 				onChange={(e) => setLabel(e.currentTarget.value)}
 			/>
-			<Select
-				label="It works out"
-				allowDeselect={false}
-				value={mode}
-				onChange={(m) => m && pick(m as Mode)}
-				data={[
-					...TEMPLATE_KINDS.map((t) => ({ value: t.kind, label: t.label })),
-					{ value: 'ai', label: 'Something else: describe it' },
-				]}
-			/>
+			{modeSelect}
 
 			{mode === 'math' && template.kind === 'math' && (
 				<Group gap={4} wrap="nowrap">
