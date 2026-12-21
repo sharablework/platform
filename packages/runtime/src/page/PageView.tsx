@@ -84,7 +84,7 @@ export function PageView({ page }: { page: PageDef }) {
 			<PageFilters page={page}>
 				{env.design ? (
 					<Suspense fallback={<Skeleton className="h-60 w-full" />}>
-						<DesignGrid page={page} renderBlock={(block, at) => <BlockView block={block} page={page.name} at={at} />} />
+						<DesignGrid page={page} renderBlock={(block, at) => <BlockView block={block} page={page} at={at} />} />
 					</Suspense>
 				) : (
 					<>
@@ -100,7 +100,7 @@ export function PageView({ page }: { page: PageDef }) {
 								{row.cells.map((cell, ci) => (
 									<Reveal key={`c-${ri}-${ci}`} index={index++} className={cn('min-w-0', spanClass(cell.span))}>
 										{cell.block ? (
-											<BlockView block={cell.block} page={page.name} at={[ri, ci]} />
+											<BlockView block={cell.block} page={page} at={[ri, ci]} />
 										) : (
 											<div className="h-full min-h-16 rounded-ui border border-dashed border-line" />
 										)}
@@ -124,7 +124,7 @@ function blockInspectRef(block: Block): { ref?: string; label: string } {
 	return { label: block.kind };
 }
 
-function BlockView({ block, page, at }: { block: Block; page: string; at: [number, number] }) {
+function BlockView({ block, page, at }: { block: Block; page: PageDef; at: [number, number] }) {
 	const insp = blockInspectRef(block);
 	const isComponent = block.kind === 'component' && Boolean(insp.ref);
 	return (
@@ -142,7 +142,7 @@ function BlockView({ block, page, at }: { block: Block; page: string; at: [numbe
 	);
 }
 
-function BlockBody({ block, page, at }: { block: Block; page: string; at: [number, number] }) {
+function BlockBody({ block, page, at }: { block: Block; page: PageDef; at: [number, number] }) {
 	const env = useRuntimeEnv();
 	const [search, setSearch] = useSearchParams();
 	const pageFilter = usePageFilter();
@@ -155,6 +155,7 @@ function BlockBody({ block, page, at }: { block: Block; page: string; at: [numbe
 	if (block.kind === 'view') {
 		const resolved = env.runtime.views[block.view];
 		const sp = block.selectParam;
+		const spField = sp ? (page.parameters?.find((p) => p.name === sp)?.field ?? sp) : undefined;
 		const selectedId = sp ? search.get(`f.${sp}`) : null;
 		const toggleSelect = sp
 			? (_rt: string, id: string) => {
@@ -165,7 +166,7 @@ function BlockBody({ block, page, at }: { block: Block; page: string; at: [numbe
 				}
 			: undefined;
 		// A master list declaring `selectParam` should not filter itself by its own selection.
-		const effectiveFilter = sp ? pageFilter.filter((c) => c.field !== sp) : pageFilter;
+		const effectiveFilter = sp ? pageFilter.filter((c) => c.field !== sp && c.field !== spField) : pageFilter;
 		const list =
 			resolved?.view.kind === 'list' ? (
 				<>
@@ -198,7 +199,8 @@ function BlockBody({ block, page, at }: { block: Block; page: string; at: [numbe
 			</Frame>
 		);
 	}
-	if (block.kind === 'metric' || block.kind === 'chart' || block.kind === 'table') return <QueryBlock block={block} />;
+	if (block.kind === 'metric' || block.kind === 'chart' || block.kind === 'table')
+		return <QueryBlock block={block} page={page} />;
 	if (block.kind === 'component')
 		return (
 			<Frame title={block.title} plain={!block.title}>
@@ -219,7 +221,7 @@ function BlockBody({ block, page, at }: { block: Block; page: string; at: [numbe
 	if (block.kind === 'form')
 		return (
 			<Frame plain>
-				<PageForm page={page} formView={block.formView} title={block.title} />
+				<PageForm page={page.name} formView={block.formView} title={block.title} />
 			</Frame>
 		);
 	return (
@@ -248,10 +250,25 @@ function Frame({ title, plain, children }: { title?: string; plain?: boolean; ch
 
 type QueryBlockDef = Extract<Block, { kind: 'metric' | 'chart' | 'table' }>;
 
-function QueryBlock({ block }: { block: QueryBlockDef }) {
+function QueryBlock({ block, page }: { block: QueryBlockDef; page: PageDef }) {
 	const env = useRuntimeEnv();
+	const [search, setSearch] = useSearchParams();
 	const pageFilter = usePageFilter();
-	const filter = pageFilter.length ? pageFilter : undefined;
+	const sp = block.kind === 'chart' ? block.selectParam : undefined;
+	const spField = sp ? (page.parameters?.find((p) => p.name === sp)?.field ?? sp) : undefined;
+	const selectedValue = sp ? search.get(`f.${sp}`) : null;
+	const toggleSelect = sp
+		? (val: string) => {
+				if (!val) return;
+				const next = new URLSearchParams(search);
+				if (next.get(`f.${sp}`) === val) next.delete(`f.${sp}`);
+				else next.set(`f.${sp}`, val);
+				setSearch(next, { replace: true });
+			}
+		: undefined;
+	// A chart declaring `selectParam` should not filter itself out by its own selection.
+	const effectiveFilter = sp ? pageFilter.filter((c) => c.field !== sp && c.field !== spField) : pageFilter;
+	const filter = effectiveFilter.length ? effectiveFilter : undefined;
 	const q = useQueryResult(env.source, block.query, undefined, filter);
 	const compare = block.kind === 'metric' ? block.compare : undefined;
 	const prev = useQueryResult(env.source, compare?.query, undefined, filter);
@@ -277,9 +294,23 @@ function QueryBlock({ block }: { block: QueryBlockDef }) {
 			);
 		if (block.kind === 'table') return <QueryTable result={result} rt={rt} />;
 		return (
-			<Suspense fallback={<Skeleton className="h-60 w-full" />}>
-				<Chart result={result} rt={rt} block={block} />
-			</Suspense>
+			<>
+				{sp && selectedValue && (
+					<div className="mb-1 flex items-center gap-2 text-xs text-muted">
+						<span>Filtering other blocks by selection</span>
+						<button
+							type="button"
+							onClick={() => toggleSelect?.(selectedValue)}
+							className="font-medium text-accent underline-offset-4 hover:underline"
+						>
+							Clear
+						</button>
+					</div>
+				)}
+				<Suspense fallback={<Skeleton className="h-60 w-full" />}>
+					<Chart result={result} rt={rt} block={block} selectedValue={selectedValue} onSelect={toggleSelect} />
+				</Suspense>
+			</>
 		);
 	};
 	return <Frame title={block.title}>{body()}</Frame>;
