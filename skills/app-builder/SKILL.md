@@ -67,11 +67,14 @@ marked Lost needs a reason"), the calculated columns, what each list shows, and 
    colour when you know it).
 9. **Dashboards**, when the person wants totals, trends or an overview: a summary per number or chart with
    `upsert_query`, then `upsert_page` with the blocks (reference `dashboards`).
-10. **Automations**, only when the app must do work on a schedule that settings can't (reference `automations`):
-   `get_generated_types`, a native table for the results, `upsert_function` with code and a test, then
-   `run_function`.
-   A table that should be made from other tables and kept up to date (cleaned, combined, summarised for other apps,
-   or with sensitive values hidden) is a data flow: `create_pipeline` (reference `data-flows`).
+10. **Automations & actions.** Follow "least power first" (reference `automations`):
+   - Prefer **declarative buttons** (`upsert_action`) and **declarative workflows** (`upsert_workflow`) whenever the
+     work updates fields, creates/deletes linked rows, reacts to record events (`changedFields` + `when`), sweeps
+     records on a schedule (`findRecords` + `forEach`), or sends notifications — no TypeScript required.
+   - Use **TypeScript code** (`get_generated_types`, then `upsert_function` with code and a test) only when external
+     HTTP calls, AI generation, or complex logic can't be expressed as declarative steps.
+   - A table that should be made from other tables and kept up to date (cleaned, combined, summarised for other apps,
+     or with sensitive values hidden) is a data flow: `create_pipeline` (reference `data-flows`).
 11. **Sample data.** A new table is never left empty (live and imported tables already have real data): `add_sample_rows` with about ten realistic rows per table
    (references by the ids returned for the rows they point to; use `browse_records` to find ids).
 12. **Check.** `validate_app`. Fix every error and check again.

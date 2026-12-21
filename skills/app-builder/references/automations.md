@@ -1,7 +1,34 @@
-# Automations and actions (code)
+# Automations and actions
 
-Use code only when settings, calculated columns, rules and summaries can't do it: work that runs on a schedule and
-writes results, such as "every weekday morning, list the deals at risk". Makers call these **automations**.
+Follow **least power first**: use **declarative actions (`upsert_action`)** and **declarative workflows
+(`upsert_workflow`)** first whenever the work reads/writes Sharable records or sends notifications. Drop to TypeScript
+code (`upsert_function`) only when you need external HTTP calls, AI generation, web endpoints, or custom algorithms
+steps can't express.
+
+## Declarative actions and workflows (preferred — no code)
+
+Both `upsert_action` (buttons on records and AI tools) and `upsert_workflow` (event, schedule, manual, and hook
+automations) run directly through the data plane with zero build time and automatic capability derivation:
+
+- **Steps:** `updateRecord`, `createRecord`, `deleteRecord`, `findRecords` (with `id`, `filter`, `sort`, `limit`),
+  `forEach` (`over`, nested `steps`), `if` (`when` Filter or `cel`, `do`, `otherwise`), `sendNotification` (`to`, `title`,
+  `body?`, `path?`), and `respond` (`message`, `data?`).
+- **Dynamic values:** literals, `{context: "currentUser" | "today" | "now"}`,
+  `{ref: "record.<field>" | "input.<name>" | "steps.<id>.<field>" | "item.<field>"}`,
+  `{template: "Onboard {{ record.title }}"}` (Liquid), or `{cel: "record.amount * 0.1"}`.
+- **Event triggers with `changedFields` and `when`:** to fire only when a deal moves to Won (and not on later edits to
+  a Won deal), pass `on: { events: ["record.updated"], recordTypes: ["deal"], changedFields: ["stage"] }` and
+  `when: { field: "stage", op: "eq", value: "Won" }`.
+- **Bulk actions:** set `bulk: true` on `upsert_action` and loop with `{ step: "forEach", over: { ref: "records" }, steps: [...] }`.
+- **Before-save hooks:** pass `hookOn: [{ recordType, event: "beforeUpdate" }]` with an `updateRecord` step on the same
+  data type (no `recordId`) to stamp fields atomically before the write commits.
+
+---
+
+## Code automations and actions (TypeScript — when steps aren't enough)
+
+Use `upsert_function` when you need external `fetch` calls, secrets, `ai.generate`, web endpoints (`http`), or custom
+pipeline steps. Makers still call these **automations**.
 
 ## How to write one
 

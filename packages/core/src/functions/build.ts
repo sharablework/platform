@@ -141,7 +141,7 @@ export async function typeCheck(input: BuildInput): Promise<PathError[]> {
 		await symlink(dirname(require.resolve('zod/package.json')), join(dir, 'node_modules', 'zod'), 'dir');
 		await writeFile(join(dir, 'generated.ts'), input.types);
 		const ext = input.tsx ? 'tsx' : 'ts';
-		await writeFile(join(dir, `${file}.${ext}`), input.fn.source);
+		await writeFile(join(dir, `${file}.${ext}`), input.fn.source ?? '');
 		const files = [`${file}.${ext}`];
 		if (input.tsx) {
 			await writeFile(join(dir, 'ui-shims.d.ts'), UI_SHIMS);
@@ -264,7 +264,7 @@ export async function bundle(input: BuildInput): Promise<BuildOutput> {
 			});
 			b.onLoad({ filter: /.*/, namespace: 'fn' }, (args) => {
 				if (args.path === 'fn:entry') return { contents: entry, loader: 'ts' };
-				if (args.path === 'fn:source') return { contents: input.fn.source, loader: 'ts' };
+				if (args.path === 'fn:source') return { contents: input.fn.source ?? '', loader: 'ts' };
 				if (args.path === 'fn:test') return { contents: input.fn.test ?? '', loader: 'ts' };
 				return { contents: 'export {};', loader: 'ts' };
 			});
