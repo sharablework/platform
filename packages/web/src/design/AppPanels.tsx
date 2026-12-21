@@ -2,8 +2,10 @@
 import {
 	ActionIcon,
 	Button,
+	Collapse,
 	ColorInput,
 	ColorSwatch,
+	Divider,
 	FileButton,
 	Group,
 	Loader,
@@ -27,6 +29,7 @@ import {
 	type AppTheme,
 	accentOf,
 	type NavItem,
+	type Neutral,
 	PERSONALITIES,
 	PERSONALITY_WORDS,
 	type Personality,
@@ -34,9 +37,19 @@ import {
 	THEME_FONTS,
 	type ThemeFont,
 } from '@sharablework/metadata';
-import { loadFont } from '@sharablework/ui/fonts';
+import { loadAllPreviewFonts, loadFont } from '@sharablework/ui/fonts';
 import { FONT_STACKS, paletteOf, themeVars } from '@sharablework/ui/theme';
-import { IconArrowDown, IconArrowUp, IconCheck, IconFolderPlus, IconLink, IconPlus, IconX } from '@tabler/icons-react';
+import {
+	IconArrowDown,
+	IconArrowUp,
+	IconCheck,
+	IconChevronDown,
+	IconChevronRight,
+	IconFolderPlus,
+	IconLink,
+	IconPlus,
+	IconX,
+} from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
 import { useRuntimeEnv } from '../fields/RuntimeContext.tsx';
 import { move } from './ListPanel.tsx';
@@ -257,6 +270,24 @@ export function AppLookPanel({ ws, app }: { ws: string; app: string }) {
 }
 
 const SEGMENTS = {
+	navStyle: [
+		{ value: 'blended', label: 'Blended' },
+		{ value: 'subtle', label: 'Subtle' },
+		{ value: 'tinted', label: 'Tinted' },
+		{ value: 'dark', label: 'Dark' },
+		{ value: 'accent', label: 'Accent' },
+	],
+	neutral: [
+		{ value: 'plum', label: 'Plum' },
+		{ value: 'slate', label: 'Slate' },
+		{ value: 'stone', label: 'Stone' },
+		{ value: 'zinc', label: 'Zinc' },
+	],
+	surface: [
+		{ value: 'flat', label: 'Flat' },
+		{ value: 'bordered', label: 'Bordered' },
+		{ value: 'elevated', label: 'Elevated' },
+	],
 	radius: [
 		{ value: 'none', label: 'Square' },
 		{ value: 'small', label: 'Small' },
@@ -281,22 +312,56 @@ const SEGMENTS = {
 	],
 } as const;
 
-const FONT_LABELS: Record<ThemeFont, string> = {
-	inter: 'Inter: clear and neutral',
-	geist: 'Geist: modern and crisp',
-	rounded: 'Nunito: rounded and friendly',
-	serif: 'Source Serif: classic',
-	mono: 'JetBrains Mono: technical',
+const NEUTRAL_SWATCH: Record<Neutral, string> = {
+	plum: '#f1eaf0',
+	slate: '#e2e8f0',
+	stone: '#e7e2d8',
+	zinc: '#e4e4e7',
 };
 
+const FONT_META: Record<
+	ThemeFont,
+	{ name: string; tag: string; group: 'Sans-serif' | 'Rounded' | 'Serif' | 'Monospace' }
+> = {
+	inter: { name: 'Inter', tag: 'Clear & neutral', group: 'Sans-serif' },
+	geist: { name: 'Geist', tag: 'Modern & crisp', group: 'Sans-serif' },
+	'plus-jakarta': { name: 'Plus Jakarta Sans', tag: 'Geometric & polished', group: 'Sans-serif' },
+	'dm-sans': { name: 'DM Sans', tag: 'Clean & friendly', group: 'Sans-serif' },
+	manrope: { name: 'Manrope', tag: 'Modern & balanced', group: 'Sans-serif' },
+	'work-sans': { name: 'Work Sans', tag: 'Editorial sans', group: 'Sans-serif' },
+	'ibm-plex-sans': { name: 'IBM Plex Sans', tag: 'Crisp & technical', group: 'Sans-serif' },
+	'open-sans': { name: 'Open Sans', tag: 'Warm & legible', group: 'Sans-serif' },
+	roboto: { name: 'Roboto', tag: 'Classic UI', group: 'Sans-serif' },
+	lato: { name: 'Lato', tag: 'Approachable', group: 'Sans-serif' },
+	montserrat: { name: 'Montserrat', tag: 'Bold geometric', group: 'Sans-serif' },
+	poppins: { name: 'Poppins', tag: 'Friendly geometric', group: 'Sans-serif' },
+	outfit: { name: 'Outfit', tag: 'Sleek modern', group: 'Sans-serif' },
+	'space-grotesk': { name: 'Space Grotesk', tag: 'Expressive tech', group: 'Sans-serif' },
+	rounded: { name: 'Nunito', tag: 'Rounded & friendly', group: 'Rounded' },
+	serif: { name: 'Source Serif 4', tag: 'Classic editorial', group: 'Serif' },
+	playfair: { name: 'Playfair Display', tag: 'High-contrast serif', group: 'Serif' },
+	lora: { name: 'Lora', tag: 'Contemporary serif', group: 'Serif' },
+	merriweather: { name: 'Merriweather', tag: 'Readable book serif', group: 'Serif' },
+	mono: { name: 'JetBrains Mono', tag: 'Technical code', group: 'Monospace' },
+};
+
+const FONT_GROUPS = (['Sans-serif', 'Rounded', 'Serif', 'Monospace'] as const).map((group) => ({
+	group,
+	items: THEME_FONTS.filter((f) => FONT_META[f].group === group).map((f) => ({
+		value: f,
+		label: FONT_META[f].name,
+	})),
+}));
+
 /**
- * Look and feel (§7.8, §7.10): start from a personality, then change the accent, corners, density, font, light or
- * dark, motion and logo. Each change shows on the app beside the panel at once.
+ * Look and feel (§7.8, §7.10): pick a high-contrast preset, accent colour, appearance, sidebar style and font right up
+ * front, then open Fine-tune for neutral tone, card depth, corners, spacing, motion and logo. Every change shows live.
  */
 export function LookPanel({ ws, app }: { ws: string; app: string }) {
 	const { def, loading, save } = useDefinition<AppDef>(ws, app, 'app', app);
 	const env = useRuntimeEnv();
 	const [uploading, setUploading] = useState(false);
+	const [fineTuneOpen, setFineTuneOpen] = useState(false);
 	if (loading) return <Loader size="sm" />;
 	if (!def) return <Text c="dimmed">This app can't be edited here.</Text>;
 	const theme: AppTheme = def.theme ?? {};
@@ -332,13 +397,13 @@ export function LookPanel({ ws, app }: { ws: string; app: string }) {
 					Look and feel
 				</Text>
 				<Text size="sm" c="dimmed">
-					Changes show on the app straight away. Ask the assistant too: "make it feel more playful" or "use our brand
-					colours from acme.com".
+					Changes show on the app straight away. Ask the assistant too: "dark sidebar with warm stone cards" or "use our
+					brand colours from acme.com".
 				</Text>
 			</div>
 			<Stack gap={6}>
 				<Text size="sm" fw={500}>
-					Personality
+					Preset
 				</Text>
 				<SimpleGrid cols={2} spacing={8}>
 					{PERSONALITIES.map((p) => (
@@ -347,13 +412,12 @@ export function LookPanel({ ws, app }: { ws: string; app: string }) {
 							personality={p}
 							theme={theme}
 							selected={resolved.personality === p}
-							// A personality sets corners, spacing, font and motion; the colour, light or dark and the logo stay.
+							// Picking a preset resets layout/surface/nav/neutral defaults; your accent, appearance and logo stay.
 							onPick={() =>
 								save({
 									theme: {
 										personality: p,
 										...(theme.accent ? { accent: theme.accent } : {}),
-										...(theme.neutral ? { neutral: theme.neutral } : {}),
 										...(theme.colorScheme ? { colorScheme: theme.colorScheme } : {}),
 										...(theme.logo ? { logo: theme.logo } : {}),
 									},
@@ -367,11 +431,11 @@ export function LookPanel({ ws, app }: { ws: string; app: string }) {
 				<Text size="sm" fw={500}>
 					Colour
 				</Text>
-				<SimpleGrid cols={7} spacing={6}>
+				<SimpleGrid cols={8} spacing={6}>
 					{ACCENT_NAMES.map((c) => (
 						<Tooltip key={c} label={c.charAt(0).toUpperCase() + c.slice(1)}>
 							<UnstyledButton onClick={() => set({ accent: c })} aria-label={`Colour ${c}`}>
-								<ColorSwatch color={swatch(c)} size={28}>
+								<ColorSwatch color={swatch(c)} size={26}>
 									{c === resolved.accent && <IconCheck size={14} color="white" />}
 								</ColorSwatch>
 							</UnstyledButton>
@@ -380,66 +444,173 @@ export function LookPanel({ ws, app }: { ws: string; app: string }) {
 				</SimpleGrid>
 				<ColorInput
 					label="Or your brand colour"
-					description="If it's hard to read on buttons, it's adjusted just enough."
+					description="Drives buttons, links, charts, and accented sidebars."
 					placeholder="#4F46E5"
 					format="hex"
 					value={brand ?? ''}
 					onChangeEnd={(v) => /^#[0-9a-fA-F]{6}$/.test(v) && set({ accent: v.toLowerCase() })}
 				/>
 			</Stack>
-			{(['radius', 'density', 'colorScheme', 'motion'] as const).map((k) => (
-				<Stack gap={6} key={k}>
-					<Text size="sm" fw={500}>
-						{{ radius: 'Corners', density: 'Spacing', colorScheme: 'Light or dark', motion: 'Motion' }[k]}
-					</Text>
-					<SegmentedControl
-						size="xs"
-						fullWidth
-						value={resolved[k]}
-						onChange={(v) => set({ [k]: v } as Partial<AppTheme>)}
-						data={SEGMENTS[k] as unknown as { value: string; label: string }[]}
-					/>
-				</Stack>
-			))}
-			<Select
-				label="Font"
-				value={resolved.font}
-				onChange={(v) => v && set({ font: v as ThemeFont })}
-				data={THEME_FONTS.map((f) => ({ value: f, label: FONT_LABELS[f] }))}
-				allowDeselect={false}
-			/>
 			<Stack gap={6}>
 				<Text size="sm" fw={500}>
-					Logo
+					Appearance
 				</Text>
-				<Group gap="xs">
-					{resolved.logo && (
-						<img src={resolved.logo} alt="" style={{ height: 32, width: 32, objectFit: 'contain', borderRadius: 6 }} />
-					)}
-					<FileButton
-						onChange={(f) => void uploadLogo(f)}
-						accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
-					>
-						{(props) => (
-							<Button {...props} size="xs" variant="default" loading={uploading}>
-								{resolved.logo ? 'Change logo' : 'Add a logo'}
-							</Button>
-						)}
-					</FileButton>
-					{theme.logo && (
-						<Button size="xs" variant="subtle" color="gray" onClick={() => set({ logo: undefined })}>
-							Remove
-						</Button>
-					)}
-				</Group>
+				<SegmentedControl
+					size="xs"
+					fullWidth
+					aria-label="Appearance"
+					value={resolved.colorScheme}
+					onChange={(v) => set({ colorScheme: v as AppTheme['colorScheme'] })}
+					data={SEGMENTS.colorScheme as unknown as { value: string; label: string }[]}
+				/>
+			</Stack>
+			<Stack gap={6}>
+				<Text size="sm" fw={500}>
+					Sidebar
+				</Text>
+				<SegmentedControl
+					size="xs"
+					fullWidth
+					aria-label="Sidebar"
+					value={resolved.navStyle}
+					onChange={(v) => set({ navStyle: v as AppTheme['navStyle'] })}
+					data={SEGMENTS.navStyle as unknown as { value: string; label: string }[]}
+				/>
+			</Stack>
+			<Select
+				label="Font"
+				searchable
+				maxDropdownHeight={320}
+				value={resolved.font}
+				onDropdownOpen={() => loadAllPreviewFonts()}
+				onChange={(v) => {
+					if (!v) return;
+					const next = v as ThemeFont;
+					loadFont(next);
+					set({ font: next });
+				}}
+				data={FONT_GROUPS}
+				allowDeselect={false}
+				styles={{ input: { fontFamily: FONT_STACKS[resolved.font] } }}
+				renderOption={({ option, checked }) => {
+					const f = option.value as ThemeFont;
+					const meta = FONT_META[f];
+					return (
+						<Group justify="space-between" wrap="nowrap" gap="xs" w="100%">
+							<Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
+								{checked && <IconCheck size={14} style={{ flex: 'none' }} />}
+								<Text size="sm" truncate style={{ fontFamily: FONT_STACKS[f] }}>
+									{meta.name}
+								</Text>
+							</Group>
+							<Text size="xs" c="dimmed" style={{ fontFamily: FONT_STACKS[f], flex: 'none' }}>
+								{meta.tag}
+							</Text>
+						</Group>
+					);
+				}}
+			/>
+			<Divider />
+			<Stack gap="md">
+				<UnstyledButton
+					type="button"
+					onClick={() => setFineTuneOpen((o) => !o)}
+					aria-expanded={fineTuneOpen}
+					style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}
+				>
+					<Text size="sm" fw={600}>
+						Fine-tune
+					</Text>
+					{fineTuneOpen ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
+				</UnstyledButton>
+				<Collapse expanded={fineTuneOpen}>
+					<Stack gap="md">
+						<Stack gap={6}>
+							<Text size="sm" fw={500}>
+								Neutral tone
+							</Text>
+							<SimpleGrid cols={4} spacing={6}>
+								{SEGMENTS.neutral.map((item) => {
+									const active = resolved.neutral === item.value;
+									return (
+										<Button
+											key={item.value}
+											size="xs"
+											variant={active ? 'light' : 'default'}
+											leftSection={
+												<ColorSwatch
+													color={NEUTRAL_SWATCH[item.value]}
+													size={12}
+													withShadow={false}
+													style={{ border: '1px solid var(--mantine-color-default-border)' }}
+												/>
+											}
+											onClick={() => set({ neutral: item.value })}
+											px={6}
+										>
+											{item.label}
+										</Button>
+									);
+								})}
+							</SimpleGrid>
+						</Stack>
+						{(['surface', 'radius', 'density', 'motion'] as const).map((k) => {
+							const label = { surface: 'Cards', radius: 'Corners', density: 'Spacing', motion: 'Motion' }[k];
+							return (
+								<Stack gap={6} key={k}>
+									<Text size="sm" fw={500}>
+										{label}
+									</Text>
+									<SegmentedControl
+										size="xs"
+										fullWidth
+										aria-label={label}
+										value={resolved[k]}
+										onChange={(v) => set({ [k]: v } as Partial<AppTheme>)}
+										data={SEGMENTS[k] as unknown as { value: string; label: string }[]}
+									/>
+								</Stack>
+							);
+						})}
+						<Stack gap={6}>
+							<Text size="sm" fw={500}>
+								Logo
+							</Text>
+							<Group gap="xs">
+								{resolved.logo && (
+									<img
+										src={resolved.logo}
+										alt=""
+										style={{ height: 32, width: 32, objectFit: 'contain', borderRadius: 6 }}
+									/>
+								)}
+								<FileButton
+									onChange={(f) => void uploadLogo(f)}
+									accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
+								>
+									{(props) => (
+										<Button {...props} size="xs" variant="default" loading={uploading}>
+											{resolved.logo ? 'Change logo' : 'Add a logo'}
+										</Button>
+									)}
+								</FileButton>
+								{theme.logo && (
+									<Button size="xs" variant="subtle" color="gray" onClick={() => set({ logo: undefined })}>
+										Remove
+									</Button>
+								)}
+							</Group>
+						</Stack>
+					</Stack>
+				</Collapse>
 			</Stack>
 		</Stack>
 	);
 }
 
 /**
- * A personality to pick, with a small picture of it drawn from the kit's own values for it (the menu, a title, a
- * button and its corners), in this app's colour. The cards in a row are the same height.
+ * A personality preset card with a live mini-preview of its sidebar, canvas, cards, title and button in this app's
+ * current accent colour and light/dark mode. Cards in a row share the same height.
  */
 function PersonalityCard({
 	personality,
@@ -453,11 +624,16 @@ function PersonalityCard({
 	onPick: () => void;
 }) {
 	const studioScheme = useComputedColorScheme('light');
-	const own = resolveTheme({ ...theme, personality, radius: undefined, density: undefined, font: undefined });
+	const own = resolveTheme({
+		personality,
+		...(theme.accent ? { accent: theme.accent } : {}),
+		...(theme.colorScheme ? { colorScheme: theme.colorScheme } : {}),
+	});
 	const scheme = own.colorScheme === 'auto' ? studioScheme : own.colorScheme;
 	const v = themeVars(own, scheme);
 	const words = PERSONALITY_WORDS[personality];
 	useEffect(() => loadFont(own.font), [own.font]);
+	const miniCardRadius = own.radius === 'none' ? 0 : Math.min(Number.parseInt(v['--ui-radius'], 10) || 6, 7);
 	return (
 		<UnstyledButton onClick={onPick} aria-pressed={selected} h="100%" display="block">
 			<Paper
@@ -477,7 +653,7 @@ function PersonalityCard({
 					aria-hidden
 					style={{
 						display: 'flex',
-						height: 54,
+						height: 58,
 						borderRadius: 6,
 						overflow: 'hidden',
 						background: v['--ui-bg'],
@@ -495,33 +671,58 @@ function PersonalityCard({
 							gap: 4,
 						}}
 					>
-						<span style={{ height: 8, borderRadius: v['--ui-radius-control'], background: v['--ui-nav-active'] }} />
-						<span style={{ height: 3, width: '70%', borderRadius: 2, background: v['--ui-nav-muted'], opacity: 0.6 }} />
-						<span style={{ height: 3, width: '55%', borderRadius: 2, background: v['--ui-nav-muted'], opacity: 0.6 }} />
-					</div>
-					<div style={{ flex: 1, padding: '5px 7px', display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
+						<span style={{ height: 7, borderRadius: v['--ui-radius-control'], background: v['--ui-nav-active'] }} />
 						<span
-							style={{
-								fontFamily: FONT_STACKS[own.font],
-								fontWeight: Number(v['--ui-title-weight']),
-								letterSpacing: v['--ui-title-tracking'],
-								fontSize: 13 * Number(v['--ui-title-scale']),
-								lineHeight: 1,
-								color: v['--ui-fg'],
-								whiteSpace: 'nowrap',
-							}}
-						>
-							Aa
-						</span>
-						<span
-							style={{
-								alignSelf: 'flex-start',
-								height: 12,
-								width: 34,
-								borderRadius: v['--ui-radius-control'] === '999px' ? 999 : v['--ui-radius-control'],
-								background: v['--ui-primary'],
-							}}
+							style={{ height: 3, width: '72%', borderRadius: 2, background: v['--ui-nav-muted'], opacity: 0.65 }}
 						/>
+						<span
+							style={{ height: 3, width: '54%', borderRadius: 2, background: v['--ui-nav-muted'], opacity: 0.65 }}
+						/>
+					</div>
+					<div style={{ flex: 1, padding: '5px 6px', display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
+						<div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+							<span
+								style={{
+									fontFamily: FONT_STACKS[own.font],
+									fontWeight: Number(v['--ui-title-weight']),
+									letterSpacing: v['--ui-title-tracking'],
+									fontSize: 12 * Number(v['--ui-title-scale']),
+									lineHeight: 1,
+									color: v['--ui-fg'],
+									whiteSpace: 'nowrap',
+								}}
+							>
+								Aa
+							</span>
+							<span
+								style={{
+									height: 9,
+									width: 24,
+									borderRadius: v['--ui-radius-control'] === '999px' ? 999 : Math.min(miniCardRadius, 5),
+									background: v['--ui-primary'],
+								}}
+							/>
+						</div>
+						<div style={{ display: 'flex', gap: 4, flex: 1 }}>
+							<span
+								style={{
+									flex: 1,
+									background: v['--ui-surface'],
+									border: `1px solid ${v['--ui-border']}`,
+									borderRadius: miniCardRadius,
+									boxShadow: v['--ui-shadow'],
+								}}
+							/>
+							<span
+								style={{
+									flex: 1,
+									background: v['--ui-surface'],
+									border: `1px solid ${v['--ui-border']}`,
+									borderRadius: miniCardRadius,
+									boxShadow: v['--ui-shadow'],
+								}}
+							/>
+						</div>
 					</div>
 				</div>
 				<Text size="sm" fw={600} lh={1.2}>

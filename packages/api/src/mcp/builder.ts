@@ -26,11 +26,14 @@ import {
 	defaultAudienceForEmail,
 	FIELD_ROLES,
 	FIELD_TYPES,
+	NAV_STYLES,
 	NEUTRALS,
 	type PageDef,
 	type Principal,
 	ProblemError,
 	type RecordTypeDef,
+	SURFACES,
+	THEME_FONTS,
 	toApiName,
 } from '@sharablework/metadata';
 import { buildMigrationBlueprint, executeSupabaseMigration, verifyScannerHandoffToken } from '@sharablework/migrator';
@@ -1729,13 +1732,14 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'set_theme',
 			title: 'Set the look and feel',
 			description:
-				"Set the app's look: a personality (calm, professional, playful, bold) sets everything else; then override " +
+				"Set the app's look: a personality (calm, professional, playful, bold) sets coordinated defaults; then override " +
 				`what the request calls for: accent (${ACCENT_NAMES.join(', ')}, or a brand colour as #rrggbb, adjusted ` +
-				'automatically if it is hard to read; every app starts in sharable, the Sharable brand), neutral (plum, the ' +
-				'default, or slate, stone, zinc), radius (none, small, medium, large, full), ' +
-				'density (compact, comfortable, spacious), font (inter, geist, rounded, serif, mono), colorScheme (auto, light, ' +
-				'dark), motion (subtle, standard, lively; lively adds a small celebration when work gets done). Changing the ' +
-				'personality starts over from its defaults. Never write CSS: anything the theme cannot say is a custom block.',
+				`automatically if it is hard to read; every app starts in sharable, the Sharable brand), navStyle (${NAV_STYLES.join(', ')}; ` +
+				`accent derives a deep sidebar from the chosen accent), neutral (${NEUTRALS.join(', ')}), surface (${SURFACES.join(', ')}), ` +
+				'radius (none, small, medium, large, full), density (compact, comfortable, spacious), ' +
+				`font (${THEME_FONTS.join(', ')}), ` +
+				'colorScheme (auto, light, dark), motion (subtle, standard, lively; lively adds a small celebration when work gets done). ' +
+				'Changing the personality starts over from its defaults. Never write CSS: anything the theme cannot say is a custom block.',
 			servers: ['builder'],
 			input: {
 				workspace: ws,
@@ -1743,9 +1747,11 @@ export function builderTools(core: Core): ToolDef[] {
 				personality: z.enum(['calm', 'professional', 'playful', 'bold']).optional(),
 				accent: z.string().optional(),
 				neutral: z.enum(NEUTRALS).optional(),
+				navStyle: z.enum(NAV_STYLES).optional(),
+				surface: z.enum(SURFACES).optional(),
 				radius: z.enum(['none', 'small', 'medium', 'large', 'full']).optional(),
 				density: z.enum(['compact', 'comfortable', 'spacious']).optional(),
-				font: z.enum(['inter', 'geist', 'rounded', 'serif', 'mono']).optional(),
+				font: z.enum(THEME_FONTS).optional(),
 				colorScheme: z.enum(['auto', 'light', 'dark']).optional(),
 				motion: z.enum(['subtle', 'standard', 'lively']).optional(),
 			},

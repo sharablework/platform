@@ -52,9 +52,9 @@ test('personalities: cards alike in size, a different menu each, and a quick col
 	page,
 }) => {
 	const ws = await openPreview(page);
-	// App settings lives in the App options overflow menu and opens directly to theme / Look and feel.
+	// Theme lives in the App options overflow menu and opens directly to theme / Look and feel.
 	await page.getByRole('button', { name: 'App options' }).click();
-	await page.getByRole('menuitem', { name: 'App settings' }).click();
+	await page.getByRole('menuitem', { name: 'Theme' }).click();
 	const cards = ['Calm', 'Professional', 'Playful', 'Bold'].map((p) =>
 		page.getByRole('button', { name: new RegExp(`^${p}`) }),
 	);
@@ -71,6 +71,11 @@ test('personalities: cards alike in size, a different menu each, and a quick col
 		seen.add(await background());
 	}
 
+	// Bold's accent sidebar tracks the chosen accent colour instead of staying fixed on aubergine.
+	const boldDefaultBg = await background();
+	await page.getByRole('button', { name: 'Colour blue' }).click();
+	await expect.poll(background).not.toBe(boldDefaultBg);
+
 	// Slow saves: a colour picked while the personality is still saving keeps both.
 	await page.route('**/api/admin/v1/w/*/apps/crm', async (route) => {
 		if (route.request().method() === 'PUT') await new Promise((r) => setTimeout(r, 1200));
@@ -78,7 +83,7 @@ test('personalities: cards alike in size, a different menu each, and a quick col
 	});
 	await cards[2].click();
 	await page.getByRole('button', { name: 'Colour teal' }).click();
-	await page.getByText('Dark', { exact: true }).click();
+	await page.getByRole('radiogroup', { name: 'Appearance' }).getByText('Dark', { exact: true }).click();
 	await expect
 		.poll(async () => (await (await page.request.get(`/api/admin/v1/w/${ws}/apps/crm`)).json()).definition.theme, {
 			timeout: 10_000,
@@ -91,6 +96,21 @@ test('personalities: cards alike in size, a different menu each, and a quick col
 	await expect
 		.poll(async () => (await (await page.request.get(`/api/admin/v1/w/${ws}/apps/crm`)).json()).definition.theme)
 		.toEqual({ personality: 'professional', accent: 'teal', colorScheme: 'dark' });
+	// Independent Sidebar and Fine-tune controls persist on top of the preset.
+	await page.getByRole('radiogroup', { name: 'Sidebar' }).getByText('Accent', { exact: true }).click();
+	await page.getByRole('button', { name: 'Fine-tune' }).click();
+	await page.getByRole('button', { name: 'Stone' }).click();
+	await page.getByRole('radiogroup', { name: 'Cards' }).getByText('Elevated', { exact: true }).click();
+	await expect
+		.poll(async () => (await (await page.request.get(`/api/admin/v1/w/${ws}/apps/crm`)).json()).definition.theme)
+		.toEqual({
+			personality: 'professional',
+			accent: 'teal',
+			colorScheme: 'dark',
+			navStyle: 'accent',
+			neutral: 'stone',
+			surface: 'elevated',
+		});
 	// Back as it was, for the other tests.
 	await page.request.put(`/api/admin/v1/w/${ws}/apps/crm`, { data: { theme: {} } });
 });
@@ -223,9 +243,9 @@ test('the build page: one Sharable bar above the app, driving the preview in its
 	await modeGroup.locator('label', { hasText: 'View' }).click();
 	await expect(app.getByRole('button', { name: 'Edit menu' })).toHaveCount(0);
 
-	// App options menu shows App settings, Collaborate & Advanced (and Open live app without version), and closes when clicking outside (including the preview iframe).
+	// App options menu shows Theme, Collaborate & Advanced (and Open live app without version), and closes when clicking outside (including the preview iframe).
 	await bar.getByRole('button', { name: 'App options' }).click();
-	await expect(page.getByRole('menuitem', { name: 'App settings' })).toBeVisible();
+	await expect(page.getByRole('menuitem', { name: 'Theme' })).toBeVisible();
 	await expect(page.getByRole('menuitem', { name: 'Collaborate' })).toBeVisible();
 	await expect(page.getByRole('menuitem', { name: 'Advanced' })).toBeVisible();
 	await expect(page.getByRole('menuitem', { name: /\(v\d+\)/ })).toHaveCount(0);
@@ -233,12 +253,12 @@ test('the build page: one Sharable bar above the app, driving the preview in its
 	await app.getByRole('navigation', { name: 'App' }).first().click();
 	await expect(page.getByRole('menuitem', { name: 'Collaborate' })).toHaveCount(0);
 
-	// Clicking App settings opens Look & feel directly (even from View mode).
+	// Clicking Theme opens Look & feel directly (even from View mode).
 	await bar.getByRole('button', { name: 'App options' }).click();
-	await page.getByRole('menuitem', { name: 'App settings' }).click();
-	await expect(app.getByText('Personality')).toBeVisible();
+	await page.getByRole('menuitem', { name: 'Theme' }).click();
+	await expect(app.getByText('Preset')).toBeVisible();
 	await app.getByRole('button', { name: 'Close the panel' }).click();
-	await expect(app.getByText('Personality')).toHaveCount(0);
+	await expect(app.getByText('Preset')).toHaveCount(0);
 
 	// Clicking Collaborate opens the Collaborate dialog; clicking Advanced opens the Advanced drawer.
 	await bar.getByRole('button', { name: 'App options' }).click();
