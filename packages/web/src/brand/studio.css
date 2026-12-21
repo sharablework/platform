@@ -2,52 +2,75 @@
  * The Sharable brand in Workspace, Build with AI and admin pages (D50). Outside any cascade layer, so it wins over Mantine's.
  *
  * Mantine's body colour is the colour of cards and panels (white, or #211426 in dark mode); the surround behind them
- * defaults to Sunset Mist (configurable per workspace in Workspace → Appearance) so Sharable's chrome stays distinct
- * from the `#faf7f5` / `#160c1a` app card inside.
+ * defaults to 70s Sunset (`sunset-mist`, configurable per workspace in Workspace → Appearance) so Sharable's chrome stays
+ * distinct from the `#faf7f5` / `#160c1a` app card inside.
  */
 :root[data-mantine-color-scheme="light"] {
 	--sharable-canvas: #f0eff3;
-	--sharable-surround: linear-gradient(155deg, #f2ebf5 0%, #ebf2f6 52%, #f4ede5 100%);
+	--sharable-surround: linear-gradient(142deg, #f0cde6 0%, #cfeaf7 48%, #fae0bd 100%);
 }
 :root[data-mantine-color-scheme="dark"] {
 	--sharable-canvas: #131119;
-	--sharable-surround: linear-gradient(155deg, #170d1e 0%, #0e141c 55%, #191215 100%);
+	--sharable-surround: linear-gradient(142deg, #2b142f 0%, #132533 50%, #2e1f14 100%);
 }
 
-:root[data-mantine-color-scheme="light"][data-surround="plum-mist"] {
-	--sharable-canvas: #efe9f3;
-	--sharable-surround: #efe9f3;
+/* Rich dark-chrome surrounds (keep --sharable-canvas light in light mode so hero cards stay luminous). */
+:root[data-mantine-color-scheme="light"][data-surround="aubergine"] {
+	--sharable-surround: radial-gradient(125% 95% at 0% 0%, #592266 0%, #381540 52%, #240c2b 100%);
 }
-:root[data-mantine-color-scheme="dark"][data-surround="plum-mist"] {
-	--sharable-canvas: #0f0813;
-	--sharable-surround: #0f0813;
+:root[data-mantine-color-scheme="dark"][data-surround="aubergine"] {
+	--sharable-surround: radial-gradient(125% 95% at 0% 0%, #3c1645 0%, #220b28 55%, #140618 100%);
 }
 
+:root[data-mantine-color-scheme="light"][data-surround="dusk-sunset"] {
+	--sharable-surround: radial-gradient(140% 110% at 4% 100%, #862b52 0%, #441a4f 44%, #1b233d 100%);
+}
+:root[data-mantine-color-scheme="dark"][data-surround="dusk-sunset"] {
+	--sharable-surround: radial-gradient(140% 110% at 4% 100%, #521a35 0%, #2b1033 46%, #111626 100%);
+}
+
+:root[data-mantine-color-scheme="light"][data-surround="midnight-sky"] {
+	--sharable-surround: linear-gradient(150deg, #0f293d 0%, #163d52 54%, #112e33 100%);
+}
+:root[data-mantine-color-scheme="dark"][data-surround="midnight-sky"] {
+	--sharable-surround: linear-gradient(150deg, #091926 0%, #0e2533 54%, #0a1d21 100%);
+}
+
+:root[data-mantine-color-scheme="light"][data-surround="deep-forest"] {
+	--sharable-surround: linear-gradient(150deg, #102b22 0%, #194234 55%, #11292a 100%);
+}
+:root[data-mantine-color-scheme="dark"][data-surround="deep-forest"] {
+	--sharable-surround: linear-gradient(150deg, #091b15 0%, #0f2920 55%, #0a1a1c 100%);
+}
+
+/* Luminous light-chrome surrounds */
+:root[data-mantine-color-scheme="light"][data-surround="berry-blossom"] {
+	--sharable-surround: linear-gradient(150deg, #e9ccee 0%, #f7d2e2 54%, #fae0d2 100%);
+}
+:root[data-mantine-color-scheme="dark"][data-surround="berry-blossom"] {
+	--sharable-surround: linear-gradient(150deg, #291430 0%, #301525 54%, #2b1917 100%);
+}
+
+:root[data-mantine-color-scheme="light"][data-surround="coastal-breeze"] {
+	--sharable-surround: linear-gradient(150deg, #c8e8f6 0%, #c9eee2 55%, #dcebf7 100%);
+}
+:root[data-mantine-color-scheme="dark"][data-surround="coastal-breeze"] {
+	--sharable-surround: linear-gradient(150deg, #0f2330 0%, #0f2924 55%, #152130 100%);
+}
+
+:root[data-mantine-color-scheme="light"][data-surround="golden-hour"] {
+	--sharable-surround: linear-gradient(150deg, #f9dfb4 0%, #f8d4cb 55%, #f0d7e9 100%);
+}
+:root[data-mantine-color-scheme="dark"][data-surround="golden-hour"] {
+	--sharable-surround: linear-gradient(150deg, #2e2011 0%, #2e1819 55%, #271528 100%);
+}
+
+/* Clean neutrals */
 :root[data-mantine-color-scheme="light"][data-surround="cool-slate"] {
-	--sharable-canvas: #eceff4;
-	--sharable-surround: #eceff4;
+	--sharable-surround: #dfe5ee;
 }
 :root[data-mantine-color-scheme="dark"][data-surround="cool-slate"] {
-	--sharable-canvas: #0e1116;
-	--sharable-surround: #0e1116;
-}
-
-:root[data-mantine-color-scheme="light"][data-surround="warm-linen"] {
-	--sharable-canvas: #efeae2;
-	--sharable-surround: #efeae2;
-}
-:root[data-mantine-color-scheme="dark"][data-surround="warm-linen"] {
-	--sharable-canvas: #14100d;
-	--sharable-surround: #14100d;
-}
-
-:root[data-mantine-color-scheme="light"][data-surround="sky-wash"] {
-	--sharable-canvas: #eaf2f6;
-	--sharable-surround: #eaf2f6;
-}
-:root[data-mantine-color-scheme="dark"][data-surround="sky-wash"] {
-	--sharable-canvas: #0c1319;
-	--sharable-surround: #0c1319;
+	--sharable-surround: #0e1218;
 }
 
 :root[data-mantine-color-scheme="light"][data-surround="paper"] {
@@ -66,6 +89,105 @@ body {
 
 .sharable-surround {
 	background: var(--sharable-surround);
+}
+
+/*
+ * Dark-chrome surrounds in light mode: flip sidebar, top bar and chat-pane controls to light-on-dark while resetting
+ * elevated light cards (workspace preview card, prompt box, Papers, Alerts) back to crisp light-mode tokens.
+ */
+:root[data-mantine-color-scheme="light"][data-surround-chrome="dark"] .sharable-surround {
+	color: #f8f4fa;
+	--mantine-color-text: #f8f4fa;
+	--mantine-color-dimmed: rgb(248 244 250 / 0.72);
+	--mantine-color-default-border: rgb(255 255 255 / 0.2);
+	--mantine-color-default-hover: rgb(255 255 255 / 0.11);
+	--mantine-color-anchor: #8cdcf5;
+	--mantine-primary-color-light: rgb(255 255 255 / 0.16);
+	--mantine-primary-color-light-hover: rgb(255 255 255 / 0.22);
+	--mantine-primary-color-light-color: #ffffff;
+	--mantine-color-gray-light: rgb(255 255 255 / 0.12);
+	--mantine-color-gray-light-hover: rgb(255 255 255 / 0.14);
+	--mantine-color-gray-light-color: rgb(248 244 250 / 0.9);
+	--tab-border-color: rgb(255 255 255 / 0.18);
+	--tab-hover-color: rgb(255 255 255 / 0.09);
+	--tabs-color: #e4b8ee;
+	--code-bg: rgb(255 255 255 / 0.15);
+	--divider-color: rgb(255 255 255 / 0.2);
+	--sharable-resize-hover: #e4b8ee;
+}
+:root[data-mantine-color-scheme="light"][data-surround-chrome="dark"]
+	.sharable-surround
+	.mantine-SegmentedControl-root {
+	background-color: rgb(255 255 255 / 0.11);
+	--sc-color: rgb(255 255 255 / 0.24);
+	--sc-label-color: #ffffff;
+}
+:root[data-mantine-color-scheme="light"][data-surround-chrome="dark"]
+	.sharable-surround
+	.mantine-SegmentedControl-label {
+	color: rgb(248 244 250 / 0.78);
+}
+:root[data-mantine-color-scheme="light"][data-surround-chrome="dark"]
+	.sharable-surround
+	.mantine-SegmentedControl-label[data-active] {
+	color: #ffffff;
+}
+:root[data-mantine-color-scheme="light"][data-surround-chrome="dark"]
+	.sharable-surround
+	.mantine-SegmentedControl-control::before {
+	--separator-color: rgb(255 255 255 / 0.18);
+}
+:root[data-mantine-color-scheme="light"][data-surround-chrome="dark"] .sharable-surround .mantine-TextInput-input {
+	color: #240d2a;
+}
+
+/* Reset elevated light surfaces inside a dark-chrome surround back to standard light-mode tokens. */
+:root[data-mantine-color-scheme="light"][data-surround-chrome="dark"]
+	.sharable-surround
+	:is(.sharable-preview-card, .sharable-prompt, .mantine-Paper-root, .mantine-Card-root, .mantine-Alert-root) {
+	color: #240d2a;
+	--mantine-color-text: #240d2a;
+	--mantine-color-dimmed: #695470;
+	--mantine-color-default-border: #dcd0df;
+	--mantine-color-default-hover: #f3edf5;
+	--mantine-color-anchor: #883183;
+	--mantine-primary-color-light: rgb(136 49 131 / 0.1);
+	--mantine-primary-color-light-hover: rgb(136 49 131 / 0.12);
+	--mantine-primary-color-light-color: #883183;
+	--mantine-color-gray-light: rgb(105 84 112 / 0.1);
+	--mantine-color-gray-light-hover: rgb(105 84 112 / 0.12);
+	--mantine-color-gray-light-color: #695470;
+	--tab-border-color: var(--mantine-color-gray-3);
+	--tab-hover-color: var(--mantine-color-gray-0);
+	--tabs-color: var(--mantine-primary-color-filled);
+	--code-bg: var(--mantine-color-gray-0);
+	--divider-color: var(--mantine-color-gray-3);
+}
+:root[data-mantine-color-scheme="light"][data-surround-chrome="dark"]
+	.sharable-surround
+	:is(.sharable-preview-card, .sharable-prompt, .mantine-Paper-root, .mantine-Card-root, .mantine-Alert-root)
+	.mantine-SegmentedControl-root {
+	background-color: var(--mantine-color-gray-1);
+	--sc-color: var(--mantine-color-white);
+	--sc-label-color: var(--mantine-color-black);
+}
+:root[data-mantine-color-scheme="light"][data-surround-chrome="dark"]
+	.sharable-surround
+	:is(.sharable-preview-card, .sharable-prompt, .mantine-Paper-root, .mantine-Card-root, .mantine-Alert-root)
+	.mantine-SegmentedControl-label {
+	color: var(--mantine-color-gray-7);
+}
+:root[data-mantine-color-scheme="light"][data-surround-chrome="dark"]
+	.sharable-surround
+	:is(.sharable-preview-card, .sharable-prompt, .mantine-Paper-root, .mantine-Card-root, .mantine-Alert-root)
+	.mantine-SegmentedControl-label[data-active] {
+	color: var(--mantine-color-black);
+}
+:root[data-mantine-color-scheme="light"][data-surround-chrome="dark"]
+	.sharable-surround
+	:is(.sharable-preview-card, .sharable-prompt, .mantine-Paper-root, .mantine-Card-root, .mantine-Alert-root)
+	.mantine-SegmentedControl-control::before {
+	--separator-color: var(--mantine-color-gray-3);
 }
 
 /*
@@ -250,7 +372,7 @@ body {
 .sharable-resize:hover::after,
 .sharable-resize:focus-visible::after,
 .sharable-resize:active::after {
-	background: var(--mantine-primary-color-filled);
+	background: var(--sharable-resize-hover, var(--mantine-primary-color-filled));
 	height: 64px;
 	margin-top: -32px;
 }

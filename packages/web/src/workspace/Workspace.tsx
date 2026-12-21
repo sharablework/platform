@@ -206,7 +206,7 @@ export function Workspace() {
 										stroke={1.75}
 										style={{
 											flex: 'none',
-											color: rel === '/' ? 'var(--mantine-primary-color-filled)' : 'var(--mantine-color-dimmed)',
+											color: rel === '/' ? 'var(--mantine-primary-color-light-color)' : 'var(--mantine-color-dimmed)',
 										}}
 									/>
 									<Text size="sm" fw={rel === '/' ? 600 : 500} truncate>
@@ -239,7 +239,9 @@ export function Workspace() {
 														stroke={1.75}
 														style={{
 															flex: 'none',
-															color: active ? 'var(--mantine-primary-color-filled)' : 'var(--mantine-color-dimmed)',
+															color: active
+																? 'var(--mantine-primary-color-light-color)'
+																: 'var(--mantine-color-dimmed)',
 														}}
 													/>
 													<Text size="sm" fw={active ? 600 : 500} truncate>

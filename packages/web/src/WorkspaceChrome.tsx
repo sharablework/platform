@@ -19,7 +19,8 @@ import { IconChevronRight, IconLogout, IconSettings } from '@tabler/icons-react'
 import { useQueryClient } from '@tanstack/react-query';
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { LogoMark, SchemeLogo } from './brand/Logo.tsx';
+import { Logo, LogoMark } from './brand/Logo.tsx';
+import { useSurroundChrome } from './brand/surround.ts';
 import { NotificationsBell } from './NotificationsBell.tsx';
 import { type AdminAppOrigin, clearAdminAppOrigin, saveAdminAppOrigin } from './nav-trail.ts';
 import { useMe, useSignOut } from './session.tsx';
@@ -30,10 +31,12 @@ export const WORKSPACE_SIDEBAR_WIDTH = 256;
 /** Sharable logo in workspace top bars: clicking it always returns to the workspace home. */
 export function WorkspaceLogoLink({ ws, markOnly = false }: { ws: string; markOnly?: boolean }) {
 	const scheme = useComputedColorScheme('light');
+	const surroundChrome = useSurroundChrome();
+	const tone = scheme === 'dark' || surroundChrome === 'dark' ? 'dark' : 'light';
 	return (
 		<Tooltip label="Workspace" openDelay={400}>
 			<Link to={`/w/${ws}`} aria-label="Sharable" className="sharable-logo-link">
-				{markOnly ? <LogoMark size={24} tone={scheme} /> : <SchemeLogo layout="inline" height={24} />}
+				{markOnly ? <LogoMark size={24} tone={tone} /> : <Logo layout="inline" height={24} tone={tone} />}
 			</Link>
 		</Tooltip>
 	);
