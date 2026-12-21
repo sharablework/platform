@@ -48,9 +48,14 @@ const openingStore = {
 	},
 };
 
+/** Optional cross-filter interceptor (Phase 11d): master list blocks select a row to filter sibling blocks. */
+const CrossFilterCtx = createContext<((recordType: string, id: string) => void) | undefined>(undefined);
+export const CrossFilterProvider = CrossFilterCtx.Provider;
+
 export function usePeek() {
 	const [search] = useSearchParams();
 	const write = useAddressWriter();
+	const crossFilter = useContext(CrossFilterCtx);
 	const fromAddress = parsePeek(search.get('open'));
 	const pending = useSyncExternalStore(openingStore.subscribe, openingStore.get, openingStore.get);
 	const current = pending ?? fromAddress;
@@ -61,6 +66,10 @@ export function usePeek() {
 	}, [pending, fromAddress?.id, fromAddress?.recordType]);
 	const open = useCallback(
 		(recordType: string, id: string) => {
+			if (crossFilter) {
+				crossFilter(recordType, id);
+				return;
+			}
 			const already = Boolean(parsePeek(new URLSearchParams(window.location.search).get('open')));
 			const go = () => {
 				openingStore.set({ recordType, id });
@@ -96,7 +105,7 @@ export function usePeek() {
 				},
 			});
 		},
-		[write],
+		[write, crossFilter],
 	);
 	const close = useCallback(() => {
 		openingStore.set(undefined);
@@ -109,12 +118,26 @@ export function usePeek() {
 }
 
 /** A link that opens a record in the peek panel, keeping the rest of the address (filters, tabs). */
-export function PeekLink({ recordType, id, ...props }: Omit<LinkProps, 'to'> & PeekTarget) {
+export function PeekLink({ recordType, id, onClick, ...props }: Omit<LinkProps, 'to'> & PeekTarget) {
 	const [search] = useSearchParams();
+	const crossFilter = useContext(CrossFilterCtx);
+	if (crossFilter) {
+		return (
+			<a
+				href={`#${id}`}
+				onClick={(e) => {
+					e.preventDefault();
+					crossFilter(recordType, id);
+					onClick?.(e as never);
+				}}
+				{...(props as Omit<React.AnchorHTMLAttributes<HTMLAnchorElement>, 'href'>)}
+			/>
+		);
+	}
 	const next = new URLSearchParams(search);
 	clearScope(next, 'peek');
 	next.set('open', `${recordType}:${id}`);
-	return <Link to={{ search: `?${next}` }} {...props} />;
+	return <Link to={{ search: `?${next}` }} onClick={onClick} {...props} />;
 }
 
 /** The order of the records the list on screen shows, so the panel can step through them. */

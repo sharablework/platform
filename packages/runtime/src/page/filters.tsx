@@ -79,9 +79,11 @@ export function PageFilters({ page, children }: { page: PageDef; children: React
 	const params = page.parameters ?? [];
 	const conditions = useMemo(() => {
 		const out: Condition[] = [];
+		const seen = new Set<string>();
 		for (const p of params) {
 			const raw = search.get(`f.${p.name}`);
 			const field = p.field ?? p.name;
+			seen.add(p.name);
 			if (!raw) continue;
 			if (p.type === 'date' || p.type === 'datetime') {
 				const c = periodCondition(field, raw);
@@ -93,8 +95,18 @@ export function PageFilters({ page, children }: { page: PageDef; children: React
 			else if (p.type === 'reference' && raw === 'me') out.push({ field, op: 'eq', value: { context: 'currentUser' } });
 			else out.push({ field, op: 'eq', value: raw });
 		}
+		// Master-detail cross-filtering (Phase 11d): read `?f.<selectParam>` from any view block declaring `selectParam`.
+		for (const row of page.layout.rows) {
+			for (const cell of row.cells) {
+				const sp = cell.block?.kind === 'view' ? cell.block.selectParam : undefined;
+				if (!sp || seen.has(sp)) continue;
+				seen.add(sp);
+				const raw = search.get(`f.${sp}`);
+				if (raw) out.push({ field: sp, op: 'eq', value: raw });
+			}
+		}
 		return out;
-	}, [params, search]);
+	}, [params, page.layout.rows, search]);
 	return (
 		<PageFilterContext.Provider value={conditions}>
 			{params.length > 0 && (

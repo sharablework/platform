@@ -1257,6 +1257,41 @@ export function createApp(
 		);
 	};
 	ws.post('/apps/:app/v1/_actions/:name', runAction(false));
+	// Declarative email, Slack, and printable document templates (Phase 11c)
+	const templateRoutes = (draft: boolean) => {
+		const r = new Hono<Env>();
+		r.get('/', async (c) =>
+			c.json({ items: await core.messageTemplates.list(c.get('principal'), c.req.param('app') ?? '', { draft }) }),
+		);
+		r.post('/:name/render', async (c) => {
+			const body = (await c.req.json().catch(() => ({}))) as { recordId?: string };
+			if (!body.recordId) throw new ProblemError('validation', "Provide 'recordId' to render the template.");
+			const { rendered } = await core.messageTemplates.render(
+				c.get('principal'),
+				c.req.param('app') ?? '',
+				c.req.param('name') ?? '',
+				body.recordId,
+				{ draft },
+			);
+			return c.json(rendered);
+		});
+		r.post('/:name/send', async (c) => {
+			const body = (await c.req.json().catch(() => ({}))) as { recordId?: string; to?: string };
+			if (!body.recordId) throw new ProblemError('validation', "Provide 'recordId' to send the email.");
+			return c.json(
+				await core.messageTemplates.sendEmail(
+					c.get('principal'),
+					c.req.param('app') ?? '',
+					c.req.param('name') ?? '',
+					body.recordId,
+					{ to: body.to, draft },
+				),
+				201,
+			);
+		});
+		return r;
+	};
+	ws.route('/apps/:app/v1/_templates', templateRoutes(false));
 	// Web endpoints (§9.3 http): a function's own address. Its audience decides who may call it.
 	const runEndpoint = (draft: boolean) => async (c: Context<Env>) => {
 		const method = c.req.method.toUpperCase();
@@ -1393,6 +1428,7 @@ export function createApp(
 	});
 	ws.route('/apps/:app/preview/v1/_exports', exportRoutes(true));
 	ws.post('/apps/:app/preview/v1/_actions/:name', runAction(true));
+	ws.route('/apps/:app/preview/v1/_templates', templateRoutes(true));
 	ws.on(['GET', 'POST'], '/apps/:app/preview/v1/fn/:name', runEndpoint(true));
 	ws.get('/apps/:app/preview/v1/_runtime', async (c) =>
 		c.json(await core.apps.runtime(c.get('principal'), c.req.param('app'), { draft: true })),

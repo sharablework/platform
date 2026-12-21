@@ -8,6 +8,7 @@
 import { z } from 'zod';
 import { ApiName, FieldDef, FieldType, Value } from './fields.ts';
 import { Filter } from './filter.ts';
+import { MessageTemplateDef } from './message-templates.ts';
 import { ConnectorDef } from './rest-connector.ts';
 import { AppTheme } from './theme.ts';
 
@@ -150,7 +151,17 @@ export type RecordTypeDef = z.infer<typeof RecordTypeDef>;
 const BlockTitle = { title: z.string().optional() };
 
 export const Block = z.discriminatedUnion('kind', [
-	z.object({ kind: z.literal('view'), view: z.string(), filter: Filter.optional(), ...BlockTitle }),
+	z.object({
+		kind: z.literal('view'),
+		view: z.string(),
+		filter: Filter.optional(),
+		/**
+		 * Page cross-filtering (Phase 11d): clicking a row in this list binds its id to `?f.<selectParam>=<id>`,
+		 * filtering sibling lists, metrics, charts, and tables on the same page.
+		 */
+		selectParam: ApiName.optional(),
+		...BlockTitle,
+	}),
 	z.object({ kind: z.literal('form'), formView: z.string(), ...BlockTitle }),
 	z.object({
 		kind: z.literal('metric'),
@@ -522,6 +533,8 @@ export const AppDef = z.object({
 	 * people outside the workspace, `nobody` only sends screens to people who already have access.
 	 */
 	sharing: z.object({ invite: z.enum(['teammates', 'everyone', 'nobody']).optional() }).optional(),
+	/** Declarative Liquid templates for governed emails, Slack messages, and printable documents (Phase 11c). */
+	templates: z.array(MessageTemplateDef).optional(),
 });
 export type AppDef = z.infer<typeof AppDef>;
 

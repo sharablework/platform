@@ -18,6 +18,7 @@ import {
 } from './definitions.ts';
 import { type FieldDef, isNumeric, MEMBER_TARGET } from './fields.ts';
 import { validateFilter } from './filter.ts';
+import { validateMessageTemplates } from './message-templates.ts';
 import type { PathError } from './problem.ts';
 
 /** Read access to the other definitions a definition refers to (authored form). */
@@ -672,6 +673,7 @@ export function validateApp(app: AppDef, ctx: DefinitionContext): PathError[] {
 			}
 		});
 	});
+	if (app.templates?.length) errors.push(...validateMessageTemplates(app.templates, ctx));
 	return errors;
 }
 
