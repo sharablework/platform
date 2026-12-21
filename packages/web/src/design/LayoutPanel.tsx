@@ -1,7 +1,7 @@
 /**
  * Design mode: a record page or a form. Sections of fields, up to four on a line, arranged with plain moves; fields
- * taken off go to a "Not shown" tray. Record pages also hold related lists and history. Selecting a field opens its
- * settings (FieldPanel): help text, required, and "show only when".
+ * taken off go to a "Not shown" tray. Record pages also hold related lists, discussions, and history. Selecting a field
+ * opens its settings (FieldPanel): help text, required, and "show only when".
  */
 import {
 	ActionIcon,
@@ -30,6 +30,7 @@ import {
 	IconArrowUp,
 	IconDots,
 	IconEyeOff,
+	IconMessageCircle,
 	IconPlus,
 	IconSettings,
 	IconTrash,
@@ -116,6 +117,7 @@ export function LayoutPanel({
 	const related = relatedOptions(env.runtime.recordTypes, rt).filter(
 		(r) => !sections.some((s) => s.kind === 'related' && s.recordType === r.recordType && s.via === r.via),
 	);
+	const hasComments = sections.some((s) => s.kind === 'comments');
 
 	return (
 		<Stack gap="md">
@@ -158,12 +160,73 @@ export function LayoutPanel({
 			)}
 
 			{sections.map((s, i) => {
+				if (kind === 'detail' && s.kind === 'comments')
+					return (
+						<Paper key={`comments-${i}`} withBorder p="xs">
+							<Group gap="xs" wrap="nowrap">
+								<IconMessageCircle size={16} style={{ flexShrink: 0, color: 'var(--mantine-color-dimmed)' }} />
+								<TextInput
+									size="xs"
+									style={{ flex: 1 }}
+									aria-label="Discussion section title"
+									placeholder="Discussion"
+									defaultValue={s.label ?? 'Discussion'}
+									key={s.label ?? 'Discussion'}
+									onKeyDown={(e) => {
+										if (e.key === 'Enter') e.currentTarget.blur();
+									}}
+									onBlur={(e) => {
+										const v = e.currentTarget.value.trim();
+										const next = v || 'Discussion';
+										if (e.currentTarget.value !== next) e.currentTarget.value = next;
+										if (next !== (s.label ?? 'Discussion'))
+											setSections(sections.map((x, j) => (j === i ? { ...x, label: next } : x)));
+									}}
+								/>
+								<Group gap={0} wrap="nowrap">
+									<ActionIcon
+										variant="subtle"
+										size="sm"
+										onClick={() => setSections(move(sections, i, -1))}
+										disabled={i === 0}
+										aria-label="Move up"
+									>
+										<IconArrowUp size={14} />
+									</ActionIcon>
+									<ActionIcon
+										variant="subtle"
+										size="sm"
+										onClick={() => setSections(move(sections, i, 1))}
+										disabled={i === sections.length - 1}
+										aria-label="Move down"
+									>
+										<IconArrowDown size={14} />
+									</ActionIcon>
+									<ActionIcon
+										variant="subtle"
+										color="gray"
+										size="sm"
+										onClick={() => setSections(sections.filter((_, j) => j !== i))}
+										aria-label="Remove"
+									>
+										<IconTrash size={14} />
+									</ActionIcon>
+								</Group>
+							</Group>
+						</Paper>
+					);
 				if (s.kind !== 'fields')
 					return (
 						<Paper key={`${s.kind}-${i}`} withBorder p="xs">
 							<Group justify="space-between">
 								<Text size="sm">
-									{s.kind === 'related' ? `List: ${s.label}` : s.kind === 'history' ? 'History' : 'Custom block'}
+									{s.kind === 'related'
+										? `List: ${s.label}`
+										: s.kind === 'history'
+											? 'History'
+											: s.kind === 'comments'
+												? (s.label ?? 'Discussion')
+												: 'Custom block'}
 								</Text>
 								<Group gap={0}>
 									<ActionIcon
@@ -390,6 +453,17 @@ export function LayoutPanel({
 						onClick={() => setSections([...sections, { kind: 'history', label: 'History' }])}
 					>
 						Add history
+					</Button>
+				)}
+				{kind === 'detail' && (
+					<Button
+						size="xs"
+						variant="subtle"
+						leftSection={<IconMessageCircle size={14} />}
+						disabled={hasComments}
+						onClick={() => setSections([...sections, { kind: 'comments', label: 'Discussion' }])}
+					>
+						Add Discussion / Comments
 					</Button>
 				)}
 			</Group>
