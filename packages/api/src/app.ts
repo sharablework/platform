@@ -146,7 +146,27 @@ export function createApp(
 		await next();
 		if (!c.res.headers.has('x-content-type-options')) c.res.headers.set('x-content-type-options', 'nosniff');
 	});
-	if (opts.rateLimits !== false) app.use('*', rateLimit(opts.rateLimits ?? DEFAULT_RATE_LIMITS));
+	// Structural API/MCP latency & status observer (ADR 0002): never inspects headers, queries or payloads.
+	app.use('*', async (c, next) => {
+		const path = c.req.path;
+		if (path === '/api/health' || !(path.startsWith('/api/') || path.startsWith('/mcp'))) return next();
+		const t0 = performance.now();
+		await next();
+		const surface = path.startsWith('/api/admin/')
+			? 'admin_api'
+			: path.startsWith('/mcp/w/')
+				? 'app_mcp'
+				: path.startsWith('/mcp')
+					? 'builder_mcp'
+					: 'data_api';
+		core.telemetry.observeApiRequest({ surface, status: c.res.status, durationMs: performance.now() - t0 });
+	});
+	if (opts.rateLimits !== false) {
+		app.use(
+			'*',
+			rateLimit(opts.rateLimits ?? DEFAULT_RATE_LIMITS, Date.now, (obs) => core.telemetry.observeRateLimit(obs)),
+		);
+	}
 
 	app.get('/api/health', (c) => c.json({ ok: true }));
 	// Customer site domains (§15.2): which app a domain serves, for the web app before anyone signs in.
@@ -1038,10 +1058,18 @@ export function createApp(
 		await core.privacy.release(c.get('principal'), c.req.param('id'));
 		return c.body(null, 204);
 	});
-	// Privacy-preserving platform telemetry preferences & payload inspector (ADR 0002, TELEMETRY.md), workspace admins.
+	// Privacy-preserving platform telemetry preferences, local health & payload inspector (ADR 0002, TELEMETRY.md).
 	admin.get('/telemetry', async (c) => c.json(await core.telemetry.status(c.get('principal'))));
 	admin.put('/telemetry', async (c) =>
 		c.json(await core.telemetry.setWorkspaceSettings(c.get('principal'), await jsonBody(c))),
+	);
+	admin.get('/telemetry/health', async (c) => {
+		const w = c.req.query('window');
+		const windowKey = w === '1h' || w === '7d' ? w : '24h';
+		return c.json(await core.telemetry.workspaceHealth(c.get('principal'), windowKey));
+	});
+	admin.post('/telemetry/feedback', async (c) =>
+		c.json(core.telemetry.observeFeedbackTag(c.get('principal'), await jsonBody(c)), 201),
 	);
 	// Customer site domains (§15.2), the app's builders.
 	admin.get('/apps/:app/domains', async (c) =>

@@ -412,141 +412,182 @@ export class Assistant {
 		};
 		if (app) emit({ type: 'app', app, preview: appPaths(ctx, app).preview });
 
-		for (let round = 0; round < MAX_ROUNDS; round++) {
-			let result: ConverseResult;
-			try {
-				result = await models.converse({
-					system: this.system(p, app),
-					messages,
-					tools: this.schemas,
-					workspaceId: p.workspaceId,
-					purpose: 'studio-assistant',
-					onText: (delta) => emit({ type: 'text', delta }),
-					signal,
-				});
-			} catch (e) {
-				if (signal?.aborted) return;
-				throw e;
-			}
-			messages.push({ role: 'assistant', content: result.content });
-			await this.save(p, id, messages, app);
+		let rounds = 0;
+		let consecutiveToolErrors = 0;
+		let consecutiveToolErrorsPeak = 0;
+		let lastStopReason = 'end_turn';
+		let hitMaxRounds = false;
+		const markToolError = () => {
+			consecutiveToolErrors += 1;
+			if (consecutiveToolErrors > consecutiveToolErrorsPeak) consecutiveToolErrorsPeak = consecutiveToolErrors;
+		};
+		const markToolSuccess = () => {
+			consecutiveToolErrors = 0;
+		};
 
-			if (result.stopReason === 'refusal') {
-				emit({ type: 'text', delta: "\n\nI can't help with that request." });
-				emit({ type: 'done', stopReason: 'refusal' });
-				return;
-			}
-			if (result.stopReason === 'pause_turn') continue;
-			const uses = (result.content as { type: string }[]).filter((b): b is ToolUseBlock => b.type === 'tool_use');
-			if (!uses.length) {
-				emit({ type: 'done', stopReason: result.stopReason });
-				return;
-			}
-			if (result.stopReason === 'max_tokens') {
-				// A tool input cut off at the limit can look valid; never run it.
-				emit({ type: 'error', message: 'My last step was cut off. Ask me to continue.' });
-				return;
-			}
-
-			// A plan or a question ends the turn: nothing else in this response runs until the person answers.
-			const planUse = uses.find((u) => u.name === PLAN_TOOL);
-			const suggestUse = uses.find((u) => u.name === SUGGEST_TOOL);
-			if (planUse || suggestUse) {
-				const plan = planUse ? PlanInput.safeParse(planUse.input ?? {}) : undefined;
-				const suggestion = suggestUse ? SuggestInput.safeParse(suggestUse.input ?? {}) : undefined;
-				const ok = (tool_use_id: string, content: string) => ({ type: 'tool_result', tool_use_id, content });
-				const no = (tool_use_id: string, content: string) => ({ ...ok(tool_use_id, content), is_error: true });
-				messages.push({
-					role: 'user',
-					content: uses.map((u) => {
-						if (u === planUse)
-							return plan?.success
-								? ok(u.id, 'The plan is shown to the person. Their answer is in their next message.')
-								: no(u.id, 'The plan needs one to twelve steps.');
-						if (u === suggestUse)
-							return suggestion?.success
-								? ok(u.id, "The reply is offered in the person's message box. Their answer is in their next message.")
-								: no(u.id, 'The reply needs 1 to 300 characters.');
-						return no(
-							u.id,
-							planUse
-								? 'Not run: wait for the person to agree to the plan first.'
-								: "Not run: wait for the person's answer first.",
-						);
-					}),
-				});
-				await this.save(p, id, messages, app);
-				if (plan?.success === false || suggestion?.success === false) continue;
-				if (plan?.success) emit({ type: 'plan', steps: plan.data.steps });
-				if (suggestion?.success) emit({ type: 'suggestion', text: suggestion.data.reply });
-				emit({ type: 'done', stopReason: plan ? 'plan' : 'question' });
-				return;
-			}
-
-			const results: unknown[] = [];
-			for (const use of uses) {
-				const tool = byName.get(use.name);
-				const detail = detailOf(use.input ?? {});
-				emit({ type: 'tool', id: use.id, name: use.name, title: tool?.title ?? use.name, detail, status: 'running' });
-				if (!tool) {
-					results.push({
-						type: 'tool_result',
-						tool_use_id: use.id,
-						is_error: true,
-						content: `There is no tool '${use.name}'.`,
-					});
-					emit({ type: 'tool', id: use.id, name: use.name, title: use.name, status: 'error', message: 'Unknown tool' });
-					continue;
-				}
-				const parsed = z.object(tool.input).safeParse(use.input ?? {});
-				if (!parsed.success) {
-					const message = parsed.error.issues.map((i) => `${i.path.join('.') || '(input)'}: ${i.message}`).join('; ');
-					results.push({
-						type: 'tool_result',
-						tool_use_id: use.id,
-						is_error: true,
-						content: `Invalid input. ${message}`,
-					});
-					emit({ type: 'tool', id: use.id, name: use.name, title: tool.title, detail, status: 'error', message });
-					continue;
-				}
+		try {
+			for (let round = 0; round < MAX_ROUNDS; round++) {
+				rounds = round + 1;
+				let result: ConverseResult;
 				try {
-					const out = await tool.run(ctx, parsed.data as never);
-					results.push({ type: 'tool_result', tool_use_id: use.id, content: JSON.stringify(out) });
-					emit({ type: 'tool', id: use.id, name: use.name, title: tool.title, detail, status: 'done' });
-					if (use.name === 'connect') {
-						const prompt = connectPromptFrom(parsed.data as Record<string, unknown>, out);
-						if (prompt) emit({ type: 'connect', connect: prompt });
-					}
-					const touched =
-						(parsed.data as { app?: string; slug?: string }).app ??
-						(use.name === 'create_app' ? (parsed.data as { slug?: string }).slug : undefined);
-					if (touched) announce(touched);
-				} catch (e) {
-					const nextTool = isProblemError(e) ? (e.problem.nextTool ?? tool.next) : undefined;
-					const lines = isProblemError(e)
-						? [
-								e.problem.detail ?? e.problem.title,
-								...(e.problem.errors ?? []).map((x) => `- ${x.path}: ${x.message}`),
-								...(nextTool ? [`Next: call ${nextTool}.`] : []),
-							]
-						: ['Something went wrong on our side running this step.'];
-					if (!isProblemError(e)) console.error(e);
-					results.push({ type: 'tool_result', tool_use_id: use.id, is_error: true, content: lines.join('\n') });
-					emit({
-						type: 'tool',
-						id: use.id,
-						name: use.name,
-						title: tool.title,
-						detail,
-						status: 'error',
-						message: lines[0],
+					result = await models.converse({
+						system: this.system(p, app),
+						messages,
+						tools: this.schemas,
+						workspaceId: p.workspaceId,
+						purpose: 'studio-assistant',
+						onText: (delta) => emit({ type: 'text', delta }),
+						signal,
 					});
+				} catch (e) {
+					if (signal?.aborted) return;
+					throw e;
 				}
+				lastStopReason = result.stopReason;
+				messages.push({ role: 'assistant', content: result.content });
+				await this.save(p, id, messages, app);
+
+				if (result.stopReason === 'refusal') {
+					emit({ type: 'text', delta: "\n\nI can't help with that request." });
+					emit({ type: 'done', stopReason: 'refusal' });
+					return;
+				}
+				if (result.stopReason === 'pause_turn') continue;
+				const uses = (result.content as { type: string }[]).filter((b): b is ToolUseBlock => b.type === 'tool_use');
+				if (!uses.length) {
+					emit({ type: 'done', stopReason: result.stopReason });
+					return;
+				}
+				if (result.stopReason === 'max_tokens') {
+					// A tool input cut off at the limit can look valid; never run it.
+					emit({ type: 'error', message: 'My last step was cut off. Ask me to continue.' });
+					return;
+				}
+
+				// A plan or a question ends the turn: nothing else in this response runs until the person answers.
+				const planUse = uses.find((u) => u.name === PLAN_TOOL);
+				const suggestUse = uses.find((u) => u.name === SUGGEST_TOOL);
+				if (planUse || suggestUse) {
+					const plan = planUse ? PlanInput.safeParse(planUse.input ?? {}) : undefined;
+					const suggestion = suggestUse ? SuggestInput.safeParse(suggestUse.input ?? {}) : undefined;
+					const ok = (tool_use_id: string, content: string) => ({ type: 'tool_result', tool_use_id, content });
+					const no = (tool_use_id: string, content: string) => ({ ...ok(tool_use_id, content), is_error: true });
+					messages.push({
+						role: 'user',
+						content: uses.map((u) => {
+							if (u === planUse)
+								return plan?.success
+									? ok(u.id, 'The plan is shown to the person. Their answer is in their next message.')
+									: no(u.id, 'The plan needs one to twelve steps.');
+							if (u === suggestUse)
+								return suggestion?.success
+									? ok(u.id, "The reply is offered in the person's message box. Their answer is in their next message.")
+									: no(u.id, 'The reply needs 1 to 300 characters.');
+							return no(
+								u.id,
+								planUse
+									? 'Not run: wait for the person to agree to the plan first.'
+									: "Not run: wait for the person's answer first.",
+							);
+						}),
+					});
+					await this.save(p, id, messages, app);
+					if (plan?.success === false || suggestion?.success === false) continue;
+					if (plan?.success) emit({ type: 'plan', steps: plan.data.steps });
+					if (suggestion?.success) emit({ type: 'suggestion', text: suggestion.data.reply });
+					lastStopReason = plan ? 'plan' : 'question';
+					emit({ type: 'done', stopReason: lastStopReason });
+					return;
+				}
+
+				const results: unknown[] = [];
+				for (const use of uses) {
+					const tool = byName.get(use.name);
+					const detail = detailOf(use.input ?? {});
+					emit({ type: 'tool', id: use.id, name: use.name, title: tool?.title ?? use.name, detail, status: 'running' });
+					if (!tool) {
+						markToolError();
+						results.push({
+							type: 'tool_result',
+							tool_use_id: use.id,
+							is_error: true,
+							content: `There is no tool '${use.name}'.`,
+						});
+						emit({
+							type: 'tool',
+							id: use.id,
+							name: use.name,
+							title: use.name,
+							status: 'error',
+							message: 'Unknown tool',
+						});
+						continue;
+					}
+					const parsed = z.object(tool.input).safeParse(use.input ?? {});
+					if (!parsed.success) {
+						markToolError();
+						const message = parsed.error.issues.map((i) => `${i.path.join('.') || '(input)'}: ${i.message}`).join('; ');
+						results.push({
+							type: 'tool_result',
+							tool_use_id: use.id,
+							is_error: true,
+							content: `Invalid input. ${message}`,
+						});
+						emit({ type: 'tool', id: use.id, name: use.name, title: tool.title, detail, status: 'error', message });
+						continue;
+					}
+					try {
+						const out = await tool.run(ctx, parsed.data as never);
+						markToolSuccess();
+						results.push({ type: 'tool_result', tool_use_id: use.id, content: JSON.stringify(out) });
+						emit({ type: 'tool', id: use.id, name: use.name, title: tool.title, detail, status: 'done' });
+						if (use.name === 'connect') {
+							const prompt = connectPromptFrom(parsed.data as Record<string, unknown>, out);
+							if (prompt) emit({ type: 'connect', connect: prompt });
+						}
+						const touched =
+							(parsed.data as { app?: string; slug?: string }).app ??
+							(use.name === 'create_app' ? (parsed.data as { slug?: string }).slug : undefined);
+						if (touched) announce(touched);
+					} catch (e) {
+						markToolError();
+						const nextTool = isProblemError(e) ? (e.problem.nextTool ?? tool.next) : undefined;
+						const lines = isProblemError(e)
+							? [
+									e.problem.detail ?? e.problem.title,
+									...(e.problem.errors ?? []).map((x) => `- ${x.path}: ${x.message}`),
+									...(nextTool ? [`Next: call ${nextTool}.`] : []),
+								]
+							: ['Something went wrong on our side running this step.'];
+						if (!isProblemError(e)) console.error(e);
+						results.push({ type: 'tool_result', tool_use_id: use.id, is_error: true, content: lines.join('\n') });
+						emit({
+							type: 'tool',
+							id: use.id,
+							name: use.name,
+							title: tool.title,
+							detail,
+							status: 'error',
+							message: lines[0],
+						});
+					}
+				}
+				messages.push({ role: 'user', content: results });
+				await this.save(p, id, messages, app);
 			}
-			messages.push({ role: 'user', content: results });
-			await this.save(p, id, messages, app);
+			hitMaxRounds = true;
+			emit({ type: 'error', message: 'That took more steps than I allow in one go. Ask me to continue.' });
+		} finally {
+			if (rounds > 0) {
+				this.core.telemetry.observeAssistantTurn({
+					workspaceId: p.workspaceId,
+					rounds,
+					maxRounds: MAX_ROUNDS,
+					consecutiveToolErrorsPeak,
+					stopReason: lastStopReason,
+					hitMaxRounds,
+				});
+			}
 		}
-		emit({ type: 'error', message: 'That took more steps than I allow in one go. Ask me to continue.' });
 	}
 }

@@ -72,6 +72,7 @@ export function createServer(opts: ServerOptions = {}) {
 	core.github.start().catch((e) => console.error('Could not start looking for changes in GitHub', e));
 	core.monitor.start().catch((e) => console.error('Could not start the daily connection checks', e));
 	core.trails.start().catch((e) => console.error('Could not start record trails', e));
+	core.telemetry.start().catch((e) => console.error('Could not start telemetry rollups', e));
 	core.sites.start().catch((e) => console.error('Could not start checking site domains', e));
 	core.sharing
 		.start(authUrls(opts.auth).web)

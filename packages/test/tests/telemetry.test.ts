@@ -52,6 +52,45 @@ describe('platform telemetry — self-hosted kill switch (default off)', () => {
 			effectiveMode: 'off',
 			lastPayload: null,
 		});
+
+		expect(await env.server.core.telemetry.runHourlyRollups()).toBe(0);
+	});
+
+	it('still powers local Admin Health & Headroom and enum-only feedback when outbound telemetry is off', async () => {
+		const { seedCrm } = await import('@sharablework/api');
+		const principal = await env.server.core.workspaces.principalFor(admin.userId, wsSlug);
+		await seedCrm(env.server.core, principal);
+		const pub = await admin.request('POST', `/api/admin/v1/w/${wsSlug}/apps/crm/publish`, { note: 'v1' });
+		expect(pub.status).toBeLessThan(300);
+
+		// Drive one passing read trail and one refused write trail (missing required field).
+		const listRes = await admin.request('GET', `/api/w/${wsSlug}/apps/crm/v1/deal?limit=1`);
+		expect(listRes.status).toBe(200);
+		const badWrite = await admin.request('POST', `/api/w/${wsSlug}/apps/crm/v1/deal`, { amount: -100 });
+		expect(badWrite.status).toBe(422);
+		await env.server.core.trails.flush();
+
+		// Record a valid structured feedback tag and verify invalid/free-text tags are rejected.
+		const goodTag = await admin.request('POST', `/api/admin/v1/w/${wsSlug}/telemetry/feedback`, { tag: 'too_slow' });
+		expect(goodTag.status).toBe(201);
+		expect(goodTag.body).toEqual({ recorded: 'too_slow' });
+
+		const badTag = await admin.request('POST', `/api/admin/v1/w/${wsSlug}/telemetry/feedback`, {
+			tag: 'customer free text pii@example.com',
+		});
+		expect(badTag.status).toBe(422);
+
+		const health = await admin.request('GET', `/api/admin/v1/w/${wsSlug}/telemetry/health?window=1h`);
+		expect(health.status).toBe(200);
+		expect(health.body.window.durationSeconds).toBe(3600);
+		expect(health.body.outcomes.appsPublishedTotal).toBeGreaterThanOrEqual(1);
+		expect(health.body.outcomes.buildsPublished).toBeGreaterThanOrEqual(1);
+		expect(health.body.friction.trailPassed).toBeGreaterThanOrEqual(1);
+		expect(health.body.friction.trailRefused).toBeGreaterThanOrEqual(1);
+		expect(health.body.friction.feedbackTags.too_slow).toBe(1);
+		expect(health.body.health.apiRequestsTotal).toBeGreaterThan(0);
+		expect(health.body.health.apiLatencyP95Ms).toBeGreaterThanOrEqual(0);
+		expect(health.body.summary.saveSuccessPct).toBeTypeOf('number');
 	});
 });
 
@@ -156,13 +195,29 @@ describe('platform telemetry — hosted outcomes, admin opt-out & payload inspec
 	});
 
 	it('records strictly validated operational metrics through the port', () => {
+		const before = sink.metrics.length;
 		env.server.core.telemetry.recordMetric({
 			name: 'api.rate_limit.peak_pct',
 			value: 84,
 			unit: 'pct',
 			tags: { surface: 'data_api', callerKind: 'signed_in' },
 		});
-		expect(sink.metrics).toHaveLength(1);
-		expect(sink.metrics[0].name).toBe('api.rate_limit.peak_pct');
+		expect(sink.metrics.length).toBe(before + 1);
+		expect(sink.metrics.at(-1)?.name).toBe('api.rate_limit.peak_pct');
+	});
+
+	it('aggregates and emits hourly rollups honoring workspace opt-down', async () => {
+		const before = sink.rollups.length;
+		const count = await env.server.core.telemetry.runHourlyRollups();
+		expect(count).toBeGreaterThanOrEqual(1);
+		expect(sink.rollups.length).toBe(before + count);
+		const ownerRollup = sink.rollups
+			.slice(before)
+			.find((r) => r.workspaceHash === env.server.core.telemetry.hashId('workspace', wsId));
+		expect(ownerRollup).toBeDefined();
+		// Owner opted down to operational earlier in this suite; rollup must strip outcomes/friction.
+		expect(ownerRollup?.tier).toBe('operational');
+		expect(ownerRollup).not.toHaveProperty('outcomes');
+		expect(ownerRollup).not.toHaveProperty('friction');
 	});
 });

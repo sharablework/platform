@@ -265,7 +265,10 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 		events,
 		exports: new ExportsService(db, host, records, workspaces),
 		privacy,
-		telemetry: new TelemetryService(db, host, opts.telemetry),
+		telemetry: new TelemetryService(db, host, {
+			...opts.telemetry,
+			trailsDropped: () => trails.dropped,
+		}),
 		monitor: new MonitorService(db, host, connections),
 		identity: new IdentityService(db),
 		groups: new GroupsService(db),
