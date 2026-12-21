@@ -2,14 +2,25 @@
  * An app's automations in the Studio (§2.1 "Automation", §9.3): when each runs, what data it uses, its last run
  * with its log, and Run now. The code itself is in Files (Advanced); makers ask the AI to write or change it.
  */
-import { Alert, Badge, Button, Code, Collapse, Group, Loader, Paper, Stack, Text } from '@mantine/core';
+import { Alert, Badge, Button, Code, Collapse, Group, Loader, Paper, Stack, Tabs, Text } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
+import {
+	type FunctionDef,
+	type RecordTypeDef,
+	type ResolvedRecordType,
+	resolveRecordType,
+	type TableDef,
+} from '@sharablework/metadata';
 import { api } from '@sharablework/renderer';
 import { relativeTime } from '@sharablework/runtime';
-import { IconPlayerPlay, IconSparkles } from '@tabler/icons-react';
+import { IconListCheck, IconListDetails, IconPlayerPlay, IconSparkles, IconTerminal2 } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
+import { problemText, useDefinition } from '../design/useDefinition.ts';
+import { useOptionalRuntimeEnv } from '../fields/RuntimeContext.tsx';
+import { ScreenFlowEditor } from './ScreenFlowEditor.tsx';
+import { WorkflowStepEditor } from './WorkflowStepEditor.tsx';
 
 interface Run {
 	id: string;
@@ -61,8 +72,9 @@ function useAutomations(ws: string, app: string) {
 }
 
 /**
- * One automation, button or web endpoint on its own, as its block in the machine shows it (§7.11): when it runs, what
- * data it uses, Run now and its last run with the log. Its code is changed by asking the AI.
+ * One automation, button or web endpoint on its own, as its block in the machine shows it (§7.11):
+ * - Declarative workflows & actions (`fn.steps`) open the visual Steps & Screen Flow editor alongside Runs & logs.
+ * - TypeScript code automations (`fn.source`) keep Runs & logs + "Ask AI to change it" untouched.
  */
 export function AutomationEditor({ ws, app, name }: { ws: string; app: string; name: string }) {
 	const list = useAutomations(ws, app);
@@ -70,31 +82,168 @@ export function AutomationEditor({ ws, app, name }: { ws: string; app: string; n
 		queryKey: [`draft:${ws}`, 'versions', app],
 		queryFn: () => api.get<{ items: { live: boolean }[] }>(`/api/admin/v1/w/${ws}/apps/${app}/versions`),
 	});
+	const fnDef = useDefinition<FunctionDef>(ws, app, 'function', name);
+	const isDeclarative = Boolean(fnDef.def?.steps);
+	const tablesQuery = useQuery({
+		queryKey: [`draft:${ws}`, 'tables'],
+		queryFn: () => api.get<{ items: { name: string; definition: TableDef }[] }>(`/api/admin/v1/w/${ws}/tables`),
+		enabled: isDeclarative,
+	});
+	const recordTypesQuery = useQuery({
+		queryKey: [`draft:${ws}`, 'recordTypes'],
+		queryFn: () =>
+			api.get<{ items: { name: string; definition: RecordTypeDef }[] }>(`/api/admin/v1/w/${ws}/record-types`),
+		enabled: isDeclarative,
+	});
+	const runtimeEnv = useOptionalRuntimeEnv();
 	const run = useRun(ws, app);
-	if (list.isPending) return <Loader />;
+	const [stepsError, setStepsError] = useState<string>();
+	const [screensError, setScreensError] = useState<string>();
+
+	const tables = useMemo(() => (tablesQuery.data?.items ?? []).map((x) => x.definition), [tablesQuery.data]);
+	const recordTypes = useMemo(() => {
+		const resolved: Record<string, ResolvedRecordType> = { ...(runtimeEnv?.runtime.recordTypes ?? {}) };
+		const byTable = new Map(tables.map((t) => [t.name, t]));
+		for (const item of recordTypesQuery.data?.items ?? []) {
+			if (resolved[item.name]) continue;
+			const table = byTable.get(item.definition.table);
+			if (!table) continue;
+			try {
+				resolved[item.name] = resolveRecordType(table, item.definition);
+			} catch {
+				// Ignore unresolvable record types outside this app.
+			}
+		}
+		return resolved;
+	}, [runtimeEnv?.runtime.recordTypes, tables, recordTypesQuery.data]);
+
+	if (list.isPending || fnDef.loading) return <Loader />;
 	if (!list.data) return <Alert color="red">{list.error?.message}</Alert>;
 	const a = list.data.items.find((x) => x.name === name);
 	if (!a) return <Alert color="gray">This app doesn't have it any more.</Alert>;
 	const hasLive = Boolean(versions.data?.items.some((v) => v.live));
+	const askAiButton = (
+		<Button
+			size="xs"
+			variant="light"
+			leftSection={<IconSparkles size={14} />}
+			component={Link}
+			to={`/w/${ws}/build?app=${app}&prompt=${encodeURIComponent(`Change "${a.label}" so that `)}`}
+		>
+			Ask AI to change it
+		</Button>
+	);
+
+	// TypeScript code automations (`fn.source`): keep existing Runs/logs + "Ask AI to change it" untouched.
+	if (!fnDef.def?.steps) {
+		return (
+			<Stack gap="sm">
+				<AutomationCard a={a} running={run.isPending} onRun={() => run.mutate(a.name)} />
+				<Group justify="space-between">
+					<Text size="xs" c="dimmed">
+						{hasLive
+							? 'Schedules run from the live version. Run now uses your unpublished changes.'
+							: 'Schedules start once you publish. Run now uses your unpublished changes.'}
+					</Text>
+					{askAiButton}
+				</Group>
+			</Stack>
+		);
+	}
+
+	const fn = fnDef.def;
+	const isAction = fn.trigger.kind === 'action';
+
 	return (
 		<Stack gap="sm">
-			<AutomationCard a={a} running={run.isPending} onRun={() => run.mutate(a.name)} />
-			<Group justify="space-between">
-				<Text size="xs" c="dimmed">
-					{hasLive
-						? 'Schedules run from the live version. Run now uses your unpublished changes.'
-						: 'Schedules start once you publish. Run now uses your unpublished changes.'}
-				</Text>
-				<Button
-					size="xs"
-					variant="light"
-					leftSection={<IconSparkles size={14} />}
-					component={Link}
-					to={`/w/${ws}/build?app=${app}&prompt=${encodeURIComponent(`Change "${a.label}" so that `)}`}
-				>
-					Ask AI to change it
-				</Button>
+			<Group justify="space-between" align="flex-start" wrap="wrap" gap="xs">
+				<div>
+					<Group gap="xs">
+						<Text fw={600}>{fn.label}</Text>
+						<Badge size="xs" variant="light" color="teal">
+							Visual workflow
+						</Badge>
+					</Group>
+					{fn.description && (
+						<Text size="xs" c="dimmed">
+							{fn.description}
+						</Text>
+					)}
+				</div>
+				<Group gap="xs">
+					<Button
+						size="xs"
+						leftSection={<IconPlayerPlay size={14} />}
+						loading={run.isPending}
+						onClick={() => run.mutate(a.name)}
+					>
+						Run now
+					</Button>
+					{askAiButton}
+				</Group>
 			</Group>
+
+			<Tabs defaultValue="steps" keepMounted={false}>
+				<Tabs.List mb="md">
+					<Tabs.Tab value="steps" leftSection={<IconListCheck size={14} />}>
+						Steps
+					</Tabs.Tab>
+					{isAction && (
+						<Tabs.Tab value="screens" leftSection={<IconListDetails size={14} />}>
+							Screens & inputs
+						</Tabs.Tab>
+					)}
+					<Tabs.Tab value="runs" leftSection={<IconTerminal2 size={14} />}>
+						Runs & logs
+					</Tabs.Tab>
+				</Tabs.List>
+
+				<Tabs.Panel value="steps">
+					<WorkflowStepEditor
+						fn={fn}
+						recordTypes={recordTypes}
+						saving={fnDef.saving}
+						error={stepsError}
+						onSave={(patch) => {
+							setStepsError(undefined);
+							fnDef.save(patch as Partial<FunctionDef>, {
+								onSuccess: () => notifications.show({ color: 'teal', message: 'Workflow steps saved.' }),
+								onError: (e) => setStepsError(problemText(e)),
+							});
+						}}
+					/>
+				</Tabs.Panel>
+
+				{isAction && (
+					<Tabs.Panel value="screens">
+						<ScreenFlowEditor
+							fn={fn}
+							tables={tables}
+							recordTypes={recordTypes}
+							saving={fnDef.saving}
+							error={screensError}
+							onSave={(patch) => {
+								setScreensError(undefined);
+								fnDef.save(patch as Partial<FunctionDef>, {
+									onSuccess: () => notifications.show({ color: 'teal', message: 'Screens & inputs saved.' }),
+									onError: (e) => setScreensError(problemText(e)),
+								});
+							}}
+						/>
+					</Tabs.Panel>
+				)}
+
+				<Tabs.Panel value="runs">
+					<Stack gap="sm">
+						<AutomationCard a={a} running={run.isPending} onRun={() => run.mutate(a.name)} />
+						<Text size="xs" c="dimmed">
+							{hasLive
+								? 'Schedules run from the live version. Run now uses your unpublished changes.'
+								: 'Schedules start once you publish. Run now uses your unpublished changes.'}
+						</Text>
+					</Stack>
+				</Tabs.Panel>
+			</Tabs>
 		</Stack>
 	);
 }
