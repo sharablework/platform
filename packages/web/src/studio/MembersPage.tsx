@@ -15,6 +15,7 @@ import {
 	Select,
 	Stack,
 	Table,
+	Tabs,
 	Text,
 	TextInput,
 	Title,
@@ -27,6 +28,7 @@ import { IconMailForward, IconTrash, IconUsers } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useMe } from '../session.tsx';
+import { GroupsSection } from './GroupsSection.tsx';
 
 interface Member {
 	id: string;
@@ -80,6 +82,7 @@ export function MembersPage({ ws }: { ws: string }) {
 	const refresh = () => {
 		void qc.invalidateQueries({ queryKey: ['members', ws] });
 		void qc.invalidateQueries({ queryKey: ['member-invites', ws] });
+		void qc.invalidateQueries({ queryKey: ['groups', ws] });
 	};
 	const failed = (e: unknown) => notifications.show({ color: 'red', message: (e as Error).message });
 
@@ -162,165 +165,178 @@ export function MembersPage({ ws }: { ws: string }) {
 				instead.
 			</Text>
 
-			{isAdmin ? (
-				<Card withBorder>
-					<form
-						onSubmit={(e) => {
-							e.preventDefault();
-							if (email.trim()) invite.mutate();
-						}}
-					>
-						<Group align="flex-end" wrap="nowrap">
-							<TextInput
-								label="Invite by email"
-								placeholder="name@company.com"
-								value={email}
-								onChange={(e) => setEmail(e.currentTarget.value)}
-								style={{ flex: 1 }}
-								type="email"
-							/>
-							<Select
-								label="As"
-								w={150}
-								data={ROLES.filter((r) => r.value !== 'owner').map((r) => ({ value: r.value, label: r.label }))}
-								value={role}
-								onChange={(v) => v && setRole(v)}
-								allowDeselect={false}
-							/>
-							<Button type="submit" loading={invite.isPending} disabled={!email.trim()}>
-								Invite
-							</Button>
-						</Group>
-						<Text size="xs" c="dimmed" mt={6}>
-							{ROLES.find((r) => r.value === role)?.hint}. Someone without an account signs in from the email, with no
-							password.
-						</Text>
-					</form>
-				</Card>
-			) : (
-				<Alert color="gray">Only admins invite people and change roles.</Alert>
-			)}
-
-			<Table verticalSpacing="sm">
-				<Table.Tbody>
-					{people.map((m) => {
-						const self = m.id === mine?.memberId;
-						return (
-							<Table.Tr key={m.id} data-testid={`member-${m.email}`}>
-								<Table.Td>
-									<Group gap="sm" wrap="nowrap">
-										<Avatar size="sm" radius="xl" color="initials" name={m.displayName}>
-											{initials(m.displayName)}
-										</Avatar>
-										<div>
-											<Text size="sm" fw={500}>
-												{m.displayName}
-												{self && (
-													<Text span size="sm" c="dimmed">
-														{' '}
-														(you)
-													</Text>
-												)}
-											</Text>
-											<Text size="xs" c="dimmed">
-												{m.email}
-											</Text>
-										</div>
-									</Group>
-								</Table.Td>
-								<Table.Td w={170}>
-									{isAdmin && !self && (isOwner || m.role !== 'owner') ? (
-										<Select
-											size="xs"
-											aria-label={`Role for ${m.displayName}`}
-											data={roleOptions(m.role)}
-											value={m.role}
-											allowDeselect={false}
-											onChange={(v) => v && v !== m.role && changeRole.mutate({ id: m.id, role: v })}
+			<Tabs defaultValue="people" keepMounted={false}>
+				<Tabs.List>
+					<Tabs.Tab value="people">People</Tabs.Tab>
+					<Tabs.Tab value="groups">Groups &amp; teams</Tabs.Tab>
+				</Tabs.List>
+				<Tabs.Panel value="people" pt="md">
+					<Stack>
+						{isAdmin ? (
+							<Card withBorder>
+								<form
+									onSubmit={(e) => {
+										e.preventDefault();
+										if (email.trim()) invite.mutate();
+									}}
+								>
+									<Group align="flex-end" wrap="nowrap">
+										<TextInput
+											label="Invite by email"
+											placeholder="name@company.com"
+											value={email}
+											onChange={(e) => setEmail(e.currentTarget.value)}
+											style={{ flex: 1 }}
+											type="email"
 										/>
-									) : (
-										<Badge variant="light" color="gray">
-											{roleLabel(m.role)}
-										</Badge>
-									)}
-								</Table.Td>
-								<Table.Td w={48}>
-									{isAdmin && !self && (isOwner || m.role !== 'owner') && (
-										<Tooltip label="Remove from the workspace">
-											<ActionIcon
-												variant="subtle"
-												color="red"
-												aria-label={`Remove ${m.displayName}`}
-												onClick={() => setRemoving(m)}
-											>
-												<IconTrash size={16} />
-											</ActionIcon>
-										</Tooltip>
-									)}
-								</Table.Td>
-							</Table.Tr>
-						);
-					})}
-					{pending.map((i) => (
-						<Table.Tr key={i.id} data-testid={`invite-${i.email}`}>
-							<Table.Td>
-								<Group gap="sm" wrap="nowrap">
-									<Avatar size="sm" radius="xl">
-										<IconMailForward size={14} />
-									</Avatar>
-									<div>
-										<Text size="sm" fw={500}>
-											{i.email}
-										</Text>
-										<Text size="xs" c="dimmed">
-											{i.state === 'expired' ? 'The invitation ran out' : 'Invited'} {relativeTime(i.sentAt)}
-											{i.invitedBy ? ` by ${i.invitedBy}` : ''}
-										</Text>
-									</div>
-								</Group>
-							</Table.Td>
-							<Table.Td>
-								<Group gap={6}>
-									<Badge variant="light" color="gray">
-										{roleLabel(i.role)}
-									</Badge>
-									<Badge variant="outline" color={i.state === 'expired' ? 'orange' : 'blue'}>
-										{i.state === 'expired' ? 'Expired' : 'Invited'}
-									</Badge>
-								</Group>
-							</Table.Td>
-							<Table.Td>
-								<Group gap={2} wrap="nowrap">
-									{i.state === 'expired' && (
-										<Tooltip label="Invite again">
-											<ActionIcon
-												variant="subtle"
-												aria-label={`Invite ${i.email} again`}
-												onClick={() => {
-													setEmail(i.email);
-													setRole(i.role);
-												}}
-											>
-												<IconMailForward size={16} />
-											</ActionIcon>
-										</Tooltip>
-									)}
-									<Tooltip label="Take back the invitation">
-										<ActionIcon
-											variant="subtle"
-											color="red"
-											aria-label={`Take back the invitation to ${i.email}`}
-											onClick={() => revoke.mutate(i.id)}
-										>
-											<IconTrash size={16} />
-										</ActionIcon>
-									</Tooltip>
-								</Group>
-							</Table.Td>
-						</Table.Tr>
-					))}
-				</Table.Tbody>
-			</Table>
+										<Select
+											label="As"
+											w={150}
+											data={ROLES.filter((r) => r.value !== 'owner').map((r) => ({ value: r.value, label: r.label }))}
+											value={role}
+											onChange={(v) => v && setRole(v)}
+											allowDeselect={false}
+										/>
+										<Button type="submit" loading={invite.isPending} disabled={!email.trim()}>
+											Invite
+										</Button>
+									</Group>
+									<Text size="xs" c="dimmed" mt={6}>
+										{ROLES.find((r) => r.value === role)?.hint}. Someone without an account signs in from the email,
+										with no password.
+									</Text>
+								</form>
+							</Card>
+						) : (
+							<Alert color="gray">Only admins invite people and change roles.</Alert>
+						)}
+
+						<Table verticalSpacing="sm">
+							<Table.Tbody>
+								{people.map((m) => {
+									const self = m.id === mine?.memberId;
+									return (
+										<Table.Tr key={m.id} data-testid={`member-${m.email}`}>
+											<Table.Td>
+												<Group gap="sm" wrap="nowrap">
+													<Avatar size="sm" radius="xl" color="initials" name={m.displayName}>
+														{initials(m.displayName)}
+													</Avatar>
+													<div>
+														<Text size="sm" fw={500}>
+															{m.displayName}
+															{self && (
+																<Text span size="sm" c="dimmed">
+																	{' '}
+																	(you)
+																</Text>
+															)}
+														</Text>
+														<Text size="xs" c="dimmed">
+															{m.email}
+														</Text>
+													</div>
+												</Group>
+											</Table.Td>
+											<Table.Td w={170}>
+												{isAdmin && !self && (isOwner || m.role !== 'owner') ? (
+													<Select
+														size="xs"
+														aria-label={`Role for ${m.displayName}`}
+														data={roleOptions(m.role)}
+														value={m.role}
+														allowDeselect={false}
+														onChange={(v) => v && v !== m.role && changeRole.mutate({ id: m.id, role: v })}
+													/>
+												) : (
+													<Badge variant="light" color="gray">
+														{roleLabel(m.role)}
+													</Badge>
+												)}
+											</Table.Td>
+											<Table.Td w={48}>
+												{isAdmin && !self && (isOwner || m.role !== 'owner') && (
+													<Tooltip label="Remove from the workspace">
+														<ActionIcon
+															variant="subtle"
+															color="red"
+															aria-label={`Remove ${m.displayName}`}
+															onClick={() => setRemoving(m)}
+														>
+															<IconTrash size={16} />
+														</ActionIcon>
+													</Tooltip>
+												)}
+											</Table.Td>
+										</Table.Tr>
+									);
+								})}
+								{pending.map((i) => (
+									<Table.Tr key={i.id} data-testid={`invite-${i.email}`}>
+										<Table.Td>
+											<Group gap="sm" wrap="nowrap">
+												<Avatar size="sm" radius="xl">
+													<IconMailForward size={14} />
+												</Avatar>
+												<div>
+													<Text size="sm" fw={500}>
+														{i.email}
+													</Text>
+													<Text size="xs" c="dimmed">
+														{i.state === 'expired' ? 'The invitation ran out' : 'Invited'} {relativeTime(i.sentAt)}
+														{i.invitedBy ? ` by ${i.invitedBy}` : ''}
+													</Text>
+												</div>
+											</Group>
+										</Table.Td>
+										<Table.Td>
+											<Group gap={6}>
+												<Badge variant="light" color="gray">
+													{roleLabel(i.role)}
+												</Badge>
+												<Badge variant="outline" color={i.state === 'expired' ? 'orange' : 'blue'}>
+													{i.state === 'expired' ? 'Expired' : 'Invited'}
+												</Badge>
+											</Group>
+										</Table.Td>
+										<Table.Td>
+											<Group gap={2} wrap="nowrap">
+												{i.state === 'expired' && (
+													<Tooltip label="Invite again">
+														<ActionIcon
+															variant="subtle"
+															aria-label={`Invite ${i.email} again`}
+															onClick={() => {
+																setEmail(i.email);
+																setRole(i.role);
+															}}
+														>
+															<IconMailForward size={16} />
+														</ActionIcon>
+													</Tooltip>
+												)}
+												<Tooltip label="Take back the invitation">
+													<ActionIcon
+														variant="subtle"
+														color="red"
+														aria-label={`Take back the invitation to ${i.email}`}
+														onClick={() => revoke.mutate(i.id)}
+													>
+														<IconTrash size={16} />
+													</ActionIcon>
+												</Tooltip>
+											</Group>
+										</Table.Td>
+									</Table.Tr>
+								))}
+							</Table.Tbody>
+						</Table>
+					</Stack>
+				</Tabs.Panel>
+				<Tabs.Panel value="groups" pt="md">
+					<GroupsSection ws={ws} members={people} isAdmin={isAdmin} />
+				</Tabs.Panel>
+			</Tabs>
 		</Stack>
 	);
 }
