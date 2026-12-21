@@ -73,6 +73,7 @@ const LOCAL_STATE: Record<string, string> = {
 	'record/Detail.tsx:error': 'a save error on a field',
 	'record/Detail.tsx:saved': 'the saved tick after an edit',
 	'record/Detail.tsx:all': 'history expanded: one person’s screen',
+	'record/Detail.tsx:draftBody': 'in-progress comment text before posting',
 	'shell/AppRuntimeView.tsx:v': 'sidebar collapsed, kept per browser',
 	'shell/AppRuntimeView.tsx:w': 'menu width, kept per browser',
 	'shell/AppRuntimeView.tsx:resizing': 'the menu edge being dragged',

@@ -13,7 +13,8 @@ export type NotificationKind =
 	| 'request-approved'
 	| 'automation'
 	| 'approval-request'
-	| 'approval-decided';
+	| 'approval-decided'
+	| 'mention';
 
 export interface NotificationInput {
 	workspaceId: string;
