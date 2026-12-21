@@ -32,9 +32,11 @@ export function WorkspaceLogoLink({ ws, markOnly = false }: { ws: string; markOn
 	const scheme = useComputedColorScheme('light');
 	return (
 		<Tooltip label="Workspace" openDelay={400}>
-			<Link to={`/w/${ws}`} aria-label="Sharable" className="sharable-logo-link">
-				{markOnly ? <LogoMark size={24} tone={scheme} /> : <SchemeLogo layout="inline" height={24} />}
-			</Link>
+			<span style={{ display: 'inline-flex' }}>
+				<Link to={`/w/${ws}`} aria-label="Sharable" className="sharable-logo-link">
+					{markOnly ? <LogoMark size={24} tone={scheme} /> : <SchemeLogo layout="inline" height={24} />}
+				</Link>
+			</span>
 		</Tooltip>
 	);
 }

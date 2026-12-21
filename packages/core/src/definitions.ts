@@ -520,6 +520,16 @@ export class DefinitionsService {
 			const merged = { ...base, ...input, id, name } as TableDef;
 			if (input.fields !== undefined)
 				merged.fields = normalizeFields(input.fields as unknown[], prev?.fields ?? [], renames);
+			// Auto-inherit `options` on select/multiSelect lookup fields from the referenced parent field when omitted.
+			const fieldMap = new Map(merged.fields.map((f) => [f.name, f]));
+			for (const f of merged.fields) {
+				if (!f.lookup || (f.type !== 'select' && f.type !== 'multiSelect') || f.options?.length) continue;
+				const refField = fieldMap.get(f.lookup.reference);
+				const targetName = refField?.reference?.targets.length === 1 ? refField.reference.targets[0] : undefined;
+				const targetTable = targetName === merged.name ? merged : targetName ? snap.table(targetName) : undefined;
+				const targetField = targetTable?.fields.find((tf) => tf.name === f.lookup?.field);
+				if (targetField?.options?.length) f.options = targetField.options;
+			}
 			if (!prev && merged.fields.length && !merged.fields.some((f) => f.role === 'name' || f.role === 'title')) {
 				const first = merged.fields.find((f) => f.type === 'text');
 				if (first) first.role = 'name';

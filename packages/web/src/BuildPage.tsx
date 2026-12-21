@@ -415,8 +415,16 @@ export function BuildPage() {
 	// Deep-link support: `?inspect=1` and/or `?trail=<id>` turns on 3D Inspect once the preview frame is ready.
 	const inspectParam = search.get('inspect') === '1';
 	const trailParam = search.get('trail') ?? undefined;
+	const previewReady = Boolean(preview);
+	const handledDeepLinkRef = useRef<string | undefined>(undefined);
 	useEffect(() => {
-		if (!preview || (!inspectParam && !trailParam)) return;
+		const key = inspectParam || trailParam ? `${inspectParam}:${trailParam ?? ''}` : undefined;
+		if (!key) {
+			handledDeepLinkRef.current = undefined;
+			return;
+		}
+		if (!previewReady || handledDeepLinkRef.current === key) return;
+		handledDeepLinkRef.current = key;
 		frame.current?.contentWindow?.postMessage(
 			{ type: PREVIEW_COMMAND, command: { kind: 'inspecting', on: true } },
 			window.location.origin,
@@ -434,7 +442,7 @@ export function BuildPage() {
 			},
 			{ replace: true },
 		);
-	}, [preview, inspectParam, trailParam, setSearch]);
+	}, [previewReady, inspectParam, trailParam, setSearch]);
 
 	// Returning from a system sign-in (OAuth callback): show any error/admin notice, or resume the chat once connected.
 	const connectErrorParam = search.get('connectError');

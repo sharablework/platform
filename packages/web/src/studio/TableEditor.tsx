@@ -240,15 +240,17 @@ function DataGrid({ rt }: { rt: ResolvedRecordType }) {
 									<Table.Td>
 										<Group gap={2} wrap="nowrap">
 											<Tooltip label="Open">
-												<ActionIcon
-													variant="subtle"
-													size="sm"
-													component={Link}
-													to={env.recordPath(rt.name, row.id)}
-													aria-label="Open"
-												>
-													<IconExternalLink size={14} />
-												</ActionIcon>
+												<span style={{ display: 'inline-flex' }}>
+													<ActionIcon
+														variant="subtle"
+														size="sm"
+														component={Link}
+														to={env.recordPath(rt.name, row.id)}
+														aria-label="Open"
+													>
+														<IconExternalLink size={14} />
+													</ActionIcon>
+												</span>
 											</Tooltip>
 											{rt.operations.delete && (
 												<Tooltip label="Delete">

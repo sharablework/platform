@@ -159,16 +159,17 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'get_workspace',
 			title: 'Get workspace',
 			description:
-				'Start here. Lists the workspace’s apps, tables, data types, shared assets in the Library and open upgrade notices. Never treat a workspace as blank without calling this.',
+				'Start here. Lists the workspace’s apps, tables, data types, members (real member ids for @member references), shared assets in the Library and open upgrade notices. Never treat a workspace as blank without calling this.',
 			servers: ['builder'],
 			input: { workspace: ws },
 			readOnly: true,
 			async run(ctx) {
 				const p = ctx.principal;
-				const [apps, tables, rts, assets, notices] = await Promise.all([
+				const [apps, tables, rts, members, assets, notices] = await Promise.all([
 					core.definitions.list(p, 'app'),
 					core.definitions.list(p, 'table'),
 					core.definitions.list(p, 'recordType'),
+					core.workspaces.members(p),
 					core.versions.listAssets(p),
 					core.versions.listUpgrades(p),
 				]);
@@ -186,6 +187,12 @@ export function builderTools(core: Core): ToolDef[] {
 						const d = r.definition as { name: string; pluralLabel: string; table: string };
 						return { name: d.name, label: d.pluralLabel, table: d.table };
 					}),
+					members: members.map((m) => ({
+						id: m.id,
+						displayName: m.displayName,
+						email: m.email,
+						role: m.role,
+					})),
 					library: assets.map((a) => ({
 						asset: a.asset,
 						label: a.label,
@@ -1024,7 +1031,7 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'add_sample_rows',
 			title: 'Add sample rows',
 			description:
-				'Add realistic sample rows to a data type, marked as sample data (shown with a "Sample" tag; removable with clear_sample_rows). Every new native table should get about ten.',
+				'Add realistic sample rows to a data type, marked as sample data (shown with a "Sample" tag; removable with clear_sample_rows). Every new native table should get about ten. Sample rows may span any valid lifecycle stage (not just the initial stage) so charts and approval flows look realistic. Use real member ids from get_workspace or browse_records("@member") for @member references.',
 			servers: ['builder'],
 			input: {
 				workspace: ws,
@@ -1033,7 +1040,7 @@ export function builderTools(core: Core): ToolDef[] {
 					.array(z.record(z.string(), z.unknown()))
 					.min(1)
 					.max(100)
-					.describe('Values by field name; references as record ids'),
+					.describe('Values by field name; references as record ids (or real member ids for @member fields)'),
 			},
 			async run(ctx, a) {
 				const ids: string[] = [];
@@ -1075,7 +1082,8 @@ export function builderTools(core: Core): ToolDef[] {
 		defineTool({
 			name: 'browse_records',
 			title: 'Browse records (draft)',
-			description: 'Read records of a data type on the draft, e.g. to find ids for references in sample rows.',
+			description:
+				'Read records of a data type on the draft, e.g. to find ids for references in sample rows. Pass recordType: "@member" to list real workspace member ids.',
 			servers: ['builder'],
 			input: {
 				workspace: ws,
@@ -1085,6 +1093,19 @@ export function builderTools(core: Core): ToolDef[] {
 			},
 			readOnly: true,
 			async run(ctx, a) {
+				if (a.recordType === '@member') {
+					const members = await core.workspaces.members(ctx.principal);
+					const q = a.search?.trim().toLowerCase();
+					const filtered = q
+						? members.filter((m) => m.displayName.toLowerCase().includes(q) || m.email.toLowerCase().includes(q))
+						: members;
+					return {
+						items: filtered.slice(0, a.limit ?? 20).map((m) => ({
+							id: m.id,
+							values: { displayName: m.displayName, email: m.email, role: m.role },
+						})),
+					};
+				}
 				return core.records.list(ctx.principal, a.recordType, {
 					search: a.search,
 					limit: a.limit ?? 20,
@@ -1124,7 +1145,8 @@ export function builderTools(core: Core): ToolDef[] {
 		defineTool({
 			name: 'upsert_query',
 			title: 'Create or change a summary',
-			description: 'A summary (query): filter, group by, measures (count, sum, avg, min, max).',
+			description:
+				'A summary (query): recordType, optional joins: [{via: "<single_reference_field>", as?: "<alias>"}] for cross-table SQL joins (e.g. joins: [{via: "account"}], groupBy: [{field: "account.tier"}] — always use joins instead of grouping by computed lookup fields), filter, groupBy, measures (count, countDistinct, sum, avg, min, max), sort, limit.',
 			servers: ['builder'],
 			input: { workspace: ws, name: z.string(), changes: z.record(z.string(), z.unknown()) },
 			async run(ctx, a) {
@@ -1135,7 +1157,7 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'upsert_template',
 			title: 'Add or change an email, Slack, or document template',
 			description:
-				'Create or update a declarative Liquid template on an app for governed emails (`kind: "email"`, sent via MailPort), Slack messages (`kind: "slack"`, Block Kit), or printable documents (`kind: "document"`, PDF/print HTML). Always renders over records read through the data plane so roles and masking apply automatically.',
+				'Create or update a declarative Liquid template on an app for governed emails (`kind: "email"`, sent via MailPort), Slack messages (`kind: "slack"`, Block Kit), or printable documents (`kind: "document"`, PDF/print HTML). Always renders over records read through the data plane so roles and masking apply automatically. Allowed Liquid filters ONLY: `date`, `number`, `currency`, `percent`, `default`, `truncate`, `upcase`, `downcase` (e.g. `{{ title }}`, `{{ amount | currency }}`, `{{ discount | percent }}`, `{{ close_date | date: "medium" }}`). Do not put math/arithmetic inside `{{ ... }}` — use a formula field on the table if you need a calculated value.',
 			servers: ['builder'],
 			input: {
 				workspace: ws,
@@ -1145,7 +1167,11 @@ export function builderTools(core: Core): ToolDef[] {
 				kind: z.enum(['email', 'slack', 'document']),
 				recordType: z.string().describe('Data type whose records the template renders over'),
 				subject: z.string().describe('Email subject, Slack header, or document title (Liquid supported)'),
-				body: z.string().describe('Body text with Liquid variables such as {{ title }} or {{ amount | currency }}'),
+				body: z
+					.string()
+					.describe(
+						'Body text with Liquid variables and allowed filters only (date, number, currency, percent, default, truncate, upcase, downcase) — no arithmetic inside {{ }}',
+					),
 				toField: z.string().optional().describe('For email templates: default recipient email field on recordType'),
 			},
 			next: 'get_app',
@@ -1173,10 +1199,10 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'upsert_page',
 			title: 'Create or change a dashboard',
 			description:
-				'A page of blocks, such as a dashboard, added to the app and its menu. Blocks, in reading order: ' +
-				'{kind:"metric", query, measure, title} a number; {kind:"chart", query, chart: bar|line|area|pie|donut, ' +
-				'x: the group field, series: [measure names], title}; {kind:"table", query, title} the query as a table; ' +
-				'{kind:"view", view: a list view, filter?, title?}; {kind:"form", formView: a form view, title?} a form to add a record; {kind:"markdown", content}. Make each block\'s query first ' +
+				'A page of blocks, such as a dashboard, added to the app and its menu. Optional `parameters: [{name, label, type, options?}]` add a filter bar and enable interactive cross-filtering. Blocks, in reading order: ' +
+				'{kind:"metric", query, measure, format?, title} a number; {kind:"chart", query, chart: bar|line|area|pie|donut, ' +
+				'x: the group field (e.g. "stage" or joined "account.tier"), series: [measure names], selectParam?: "<paramName>" (clicking a bar/slice toggles that page parameter to cross-filter every block), title}; {kind:"table", query, title} the query as a table; ' +
+				'{kind:"view", view: a list view, selectParam?: "<paramName>", filter?, title?}; {kind:"form", formView: a form view, title?} a form to add a record; {kind:"markdown", content}. Make each block\'s query first ' +
 				'with upsert_query. Rows hold 12 columns: span 3 is a quarter, 6 a half, 12 the full width. Numbers and ' +
 				'charts only ever count what the person looking can see.',
 			servers: ['builder'],
