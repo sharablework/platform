@@ -8,6 +8,8 @@ import type { Machine, MachineBlock, MachineLayer, MachinePart } from '@sharable
 import {
 	type AppDef,
 	type Channel,
+	describeLifecycle,
+	describeWorkflowSteps,
 	type PolicySet,
 	type ResolvedField,
 	type ShapeRule,
@@ -64,8 +66,19 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 		const rt = snap.recordType(name);
 		if (!rt) continue;
 		const table = snap.table(rt.table);
-		const formulas = table?.fields.filter((f) => f.formula).length ?? 0;
-		const rules = rt.validations?.length ?? 0;
+		const derived = (f: { formula?: string; lookup?: unknown; rollup?: unknown }) =>
+			Boolean(f.formula || f.lookup || f.rollup);
+		const derivedDetail = (f: TableDef['fields'][number]) =>
+			f.formula
+				? f.formula
+				: f.lookup
+					? `Lookup ${f.lookup.reference}.${f.lookup.field}`
+					: f.rollup
+						? `Rollup ${f.rollup.fn}(${f.rollup.table}${f.rollup.field ? `.${f.rollup.field}` : ''}) via ${f.rollup.via}`
+						: undefined;
+		const formulas = table?.fields.filter(derived).length ?? 0;
+		const lifecycleSummary = rt.lifecycle ? describeLifecycle(rt.lifecycle) : [];
+		const rules = (rt.validations?.length ?? 0) + lifecycleSummary.length;
 		const usedBy = otherApps(name);
 		const parts: MachinePart[] = [
 			...(rt.validations ?? []).map((v, idx) => ({
@@ -75,15 +88,20 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 				detail: v.rule,
 				...(v.fields?.length ? { fields: v.fields } : {}),
 			})),
-			...(table?.fields
-				.filter((f) => f.formula)
-				.map((f) => ({
-					id: `formula:${name}:${f.name}`,
-					kind: 'formula' as const,
-					label: f.label,
-					detail: f.formula,
-					fields: [f.name],
-				})) ?? []),
+			...lifecycleSummary.map((text, idx) => ({
+				id: `lifecycle:${name}:${idx}`,
+				kind: 'rule' as const,
+				label: text,
+				detail: `Lifecycle on ${rt.lifecycle!.field}`,
+				fields: [rt.lifecycle!.field],
+			})),
+			...(table?.fields.filter(derived).map((f) => ({
+				id: `formula:${name}:${f.name}`,
+				kind: 'formula' as const,
+				label: f.label,
+				detail: derivedDetail(f),
+				fields: [f.name],
+			})) ?? []),
 		];
 		add({
 			ref: `recordType:${name}`,
@@ -98,7 +116,8 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 			...(parts.length ? { parts } : {}),
 			summary: [
 				...(rt.validations ?? []).map((v) => ({ label: 'Rule', value: v.message })),
-				...(table?.fields.filter((f) => f.formula).map((f) => ({ label: 'Worked out', value: f.label })) ?? []),
+				...lifecycleSummary.map((text) => ({ label: 'Lifecycle', value: text })),
+				...(table?.fields.filter(derived).map((f) => ({ label: 'Worked out', value: f.label })) ?? []),
 				{ label: 'Who can add', value: rt.operations.create ? 'Anyone with access' : 'Nobody here' },
 				{ label: 'Who can delete', value: rt.operations.delete ? 'Anyone with access' : 'Nobody here' },
 				...(rt.hooks?.length
@@ -243,15 +262,19 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 								: t.kind === 'pipelineStep'
 									? 'In a data flow'
 									: 'When run';
+		const stepSummary = fn.steps?.length
+			? describeWorkflowSteps(fn.steps, (n) => snap.recordType(n)?.pluralLabel ?? n)
+			: undefined;
 		add({
 			ref: `function:${fn.name}`,
 			layer: 'logic',
 			kind,
 			label: t.kind === 'action' ? t.label : fn.label,
-			sub: when,
+			sub: stepSummary ? `${when} · ${stepSummary.length} step${stepSummary.length === 1 ? '' : 's'}` : when,
 			shared: isShared('function', fn.name),
 			summary: [
 				{ label: 'Runs', value: when },
+				...(stepSummary ? stepSummary.map((s, idx) => ({ label: `Step ${idx + 1}`, value: s })) : []),
 				...(fn.capabilities.data
 					? [
 							{

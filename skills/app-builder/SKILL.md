@@ -51,12 +51,12 @@ marked Lost needs a reason"), the calculated columns, what each list shows, and 
    views automatically. Link tables with `reference` fields (`targets: ["company"]`; people in the workspace:
    `targets: ["@member"]`). Create the tables a reference points to first.
 5. **Behaviour.** `upsert_record_type` for rules: `validations` (`{rule, message, fields}`, the rule is CEL and must
-   be true to save; write the message as the person would say it), `visibleWhen` / `requiredWhen` per field, defaults
+   be true to save; write the message as the person would say it), `lifecycle` (`{field, initial?, terminal?, transitions: [{from, to, roles?, requireFields?, when?, approval?: {roles?, approverField?, onReject?}}]}` for governed state transitions and human-in-the-loop record approvals such as expense/PTO/discount sign-off), `visibleWhen` / `requiredWhen` per field, defaults
    (`{kind: "context", ref: "currentUser"}`), and `ai.expose: true` with guidance on data types the person will use
    from Claude.
-6. **Calculated columns.** Add a field with a `formula` (CEL over the row's fields). Make formulas null-safe:
-   `amount * (1.0 - (discount == null ? 0.0 : discount) / 100.0)`. Formulas using `today()` are shown but can't be
-   filtered on.
+6. **Calculated columns, lookups and rollups.** Same-row math uses `formula` (null-safe CEL:
+   `amount * (1.0 - (discount == null ? 0.0 : discount) / 100.0)`; `today()` formulas are shown but can't be filtered).
+   Across linked tables, prefer `lookup` (`{reference, field}` on a single link) and `rollup` (`{table, via, fn, field?, filter?}` for count/sum/avg/min/max over child rows; reference `field-types`) over writing an automation or pipeline.
 7. **Presentation.** `upsert_view` to tune lists (columns, `modes: ["table","board","calendar"]`, `board.groupField`,
    `calendar.startField`, sorts, quick filters, `emptyState`). Read the scaffolded view with `get_definition` first
    and send only what changes. Choose for the work (reference `design`): a board when a status drives it, a calendar
@@ -67,11 +67,14 @@ marked Lost needs a reason"), the calculated columns, what each list shows, and 
    colour when you know it).
 9. **Dashboards**, when the person wants totals, trends or an overview: a summary per number or chart with
    `upsert_query`, then `upsert_page` with the blocks (reference `dashboards`).
-10. **Automations**, only when the app must do work on a schedule that settings can't (reference `automations`):
-   `get_generated_types`, a native table for the results, `upsert_function` with code and a test, then
-   `run_function`.
-   A table that should be made from other tables and kept up to date (cleaned, combined, summarised for other apps,
-   or with sensitive values hidden) is a data flow: `create_pipeline` (reference `data-flows`).
+10. **Automations & actions.** Follow "least power first" (reference `automations`):
+   - Prefer **declarative buttons** (`upsert_action`) and **declarative workflows** (`upsert_workflow`) whenever the
+     work updates fields, creates/deletes linked rows, reacts to record events (`changedFields` + `when`), sweeps
+     records on a schedule (`findRecords` + `forEach`), or sends notifications — no TypeScript required.
+   - Use **TypeScript code** (`get_generated_types`, then `upsert_function` with code and a test) only when external
+     HTTP calls, AI generation, or complex logic can't be expressed as declarative steps.
+   - A table that should be made from other tables and kept up to date (cleaned, combined, summarised for other apps,
+     or with sensitive values hidden) is a data flow: `create_pipeline` (reference `data-flows`).
 11. **Sample data.** A new table is never left empty (live and imported tables already have real data): `add_sample_rows` with about ten realistic rows per table
    (references by the ids returned for the rows they point to; use `browse_records` to find ids).
 12. **Check.** `validate_app`. Fix every error and check again.

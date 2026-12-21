@@ -13,21 +13,25 @@
  */
 import { createHmac } from 'node:crypto';
 import type { Db, Tx } from '@sharablework/database';
-import { evaluateIn, isEmptyValue } from '@sharablework/expressions';
+import { check, evaluateIn, isEmptyValue } from '@sharablework/expressions';
 import {
 	type AppDef,
+	allowedTransitionsFrom,
 	andFilters,
 	type Channel,
+	celSchemaFor,
 	celVars,
 	dateInZone,
 	type EffectiveAccess,
 	type FieldDef,
 	type Filter,
 	type FilterContext,
+	findTransition,
 	fromCelValue,
 	isNumeric,
 	MEMBER_TARGET,
 	matchesFilter,
+	mergeClassifications,
 	newId,
 	type Origin,
 	type PathError,
@@ -65,7 +69,15 @@ import {
 	traced,
 	trailSurfaceOf as trailSurface,
 } from '../trails/trail.ts';
-import { accessFor, filterFields, listCounts, reachFilter, setRecordGrants, withRecordGrants } from './access.ts';
+import {
+	accessFor,
+	filterFields,
+	isAppBuilder,
+	listCounts,
+	reachFilter,
+	setRecordGrants,
+	withRecordGrants,
+} from './access.ts';
 import { migrateValue } from './convert.ts';
 import { LiveRecords } from './live.ts';
 import { overlayVendor } from './mirror.ts';
@@ -132,6 +144,8 @@ export interface CallOptions {
 	 * to a live or synced table must not reach the vendor at all, so it stops before the connection.
 	 */
 	dryRun?: boolean;
+	/** Set internally by `ApprovalsService` when applying an approved/rejected lifecycle transition. */
+	approvedTransition?: { id: string; kind: 'approve' | 'reject'; to: string };
 }
 
 /** Chooses the definitions a request runs against: the draft, or an app's live version (§8.9). */
@@ -401,12 +415,29 @@ export class RecordsService {
 					)
 				: accessFor(p, recordType.name);
 		// Data rules (§12.3) shape what this channel receives: excluded fields go, masked ones arrive masked.
+		// Lookups and rollups inherit the sensitivity of the target field they read from so rules never bypass via links.
 		const inType = new Set(recordType.fields.map((f) => f.field));
-		const shaping = shapeFields(
-			snap.policies,
-			table.fields.filter((f) => inType.has(f.id) || inType.has(f.name)),
-			{ channel: opts.channel ?? 'api', principal: principalVars(p), operation: 'read' },
-		);
+		const shapedInput = table.fields
+			.filter((f) => inType.has(f.id) || inType.has(f.name))
+			.map((f) => {
+				if (f.lookup) {
+					const ref = table.fields.find((x) => x.name === f.lookup?.reference);
+					const target = ref?.reference?.targets[0] ? snap.table(ref.reference.targets[0]) : undefined;
+					const src = target?.fields.find((x) => x.name === f.lookup?.field);
+					if (src) return { ...f, classification: mergeClassifications([f.classification, src.classification]) };
+				}
+				if (f.rollup?.field) {
+					const target = snap.table(f.rollup.table);
+					const src = target?.fields.find((x) => x.name === f.rollup?.field);
+					if (src) return { ...f, classification: mergeClassifications([f.classification, src.classification]) };
+				}
+				return f;
+			});
+		const shaping = shapeFields(snap.policies, shapedInput, {
+			channel: opts.channel ?? 'api',
+			principal: principalVars(p),
+			operation: 'read',
+		});
 		const access: EffectiveAccess = {
 			...roles,
 			excluded: [...(roles.excluded ?? []), ...shaping.excluded],
@@ -974,7 +1005,7 @@ export class RecordsService {
 		return row;
 	}
 
-	/** Rows → records keyed by visible field names, with volatile formulas computed and references enriched. */
+	/** Rows → records keyed by visible field names, with lookups, rollups, volatile formulas, masks and references. */
 	async output(tx: Tx, ctx: RecordContext, rows: Row[]): Promise<RecordOutput[]> {
 		const volatile = ctx.resolved.fields.filter((f) => f.volatile && f.formula);
 		const out = rows.map((r) => {
@@ -990,8 +1021,16 @@ export class RecordsService {
 			};
 			// A field gone from its system reads as empty (§8.12), whatever the copy still holds.
 			for (const f of ctx.resolved.fields) rec[f.name] = f.unavailable ? null : (r.values[f.id] ?? null);
+			return rec;
+		});
+		await this.computeLookups(tx, ctx, rows, out);
+		await this.computeRollups(tx, ctx, rows, out);
+		for (let i = 0; i < rows.length; i++) {
+			const r = rows[i];
+			const rec = out[i];
 			if (volatile.length) {
 				const allByName = this.allByName(ctx.table, r.values);
+				for (const f of ctx.resolved.fields) if (f.lookup || f.rollup) allByName[f.name] = rec[f.name] ?? null;
 				const vars = celVars(ctx.table.fields, allByName, ctx.timeZone);
 				for (const f of volatile) {
 					const v = evaluateIn('formula', f.formula as string, vars, {
@@ -1003,10 +1042,137 @@ export class RecordsService {
 			}
 			for (const f of ctx.resolved.fields)
 				if (f.mask && rec[f.name] !== null) rec[f.name] = maskValue(rec[f.name], f.mask, ctx.workspaceId);
-			return rec;
-		});
+		}
 		await this.enrichReferences(tx, ctx, out);
 		return out;
+	}
+
+	/** Batch-compute visible lookup fields across referenced parent tables (1 query per target table, no N+1). */
+	private async computeLookups(tx: Tx, ctx: RecordContext, rows: Row[], out: RecordOutput[]): Promise<void> {
+		const lookups = ctx.resolved.fields.filter((f) => f.lookup && !f.unavailable);
+		if (!lookups.length || !rows.length) return;
+		const tableByName = new Map(ctx.table.fields.map((f) => [f.name, f]));
+		// Group referenced parent IDs by target table.
+		const targetIds = new Map<string, Set<string>>();
+		const bindings: { field: ResolvedField; refField: FieldDef; targetTable: TableDef; targetField: FieldDef }[] = [];
+		for (const f of lookups) {
+			const refField = tableByName.get(f.lookup!.reference);
+			const targetName = refField?.reference?.targets[0];
+			if (!refField || !targetName || targetName === MEMBER_TARGET) continue;
+			const targetTable = ctx.snap.table(targetName);
+			if (!targetTable || targetTable.storage === 'live') continue;
+			const targetField = targetTable.fields.find((x) => x.name === f.lookup!.field);
+			if (!targetField) continue;
+			bindings.push({ field: f, refField, targetTable, targetField });
+			const set = targetIds.get(targetTable.id) ?? new Set<string>();
+			for (const r of rows) {
+				const refVal = r.values[refField.id];
+				const id = refList(refVal)[0]?.id;
+				if (id) set.add(id);
+			}
+			targetIds.set(targetTable.id, set);
+		}
+		if (!bindings.length) return;
+		const fetched = new Map<string, Map<string, Record<string, unknown>>>();
+		for (const [tableId, ids] of targetIds) {
+			if (!ids.size) continue;
+			const parentRows = await tx
+				.selectFrom('records')
+				.select(['id', 'values'])
+				.where('table_id', '=', tableId)
+				.where('id', 'in', [...ids])
+				.where('archived_at', 'is', null)
+				.execute();
+			fetched.set(tableId, new Map(parentRows.map((p) => [p.id, (p.values as Record<string, unknown>) ?? {}])));
+		}
+		for (const { field, refField, targetTable, targetField } of bindings) {
+			const parents = fetched.get(targetTable.id);
+			const targetVolatile = Boolean(
+				targetField.formula && check(targetField.formula, celSchemaFor(targetTable.fields)).volatile,
+			);
+			for (let i = 0; i < rows.length; i++) {
+				const refId = refList(rows[i].values[refField.id])[0]?.id;
+				const parentVals = refId ? parents?.get(refId) : undefined;
+				if (!parentVals) {
+					out[i][field.name] = null;
+					continue;
+				}
+				if (targetVolatile && targetField.formula) {
+					const vars = celVars(targetTable.fields, this.allByName(targetTable, parentVals), ctx.timeZone);
+					const v = evaluateIn('formula', targetField.formula, vars, {
+						now: ctx.filterCtx.now,
+						timeZone: ctx.timeZone,
+					});
+					out[i][field.name] = fromCelValue(targetField, v, ctx.timeZone);
+				} else {
+					out[i][field.name] = parentVals[targetField.id] ?? null;
+				}
+			}
+		}
+	}
+
+	/** Batch-compute visible rollup fields with one grouped SQL query per rollup field (no N+1). */
+	private async computeRollups(tx: Tx, ctx: RecordContext, rows: Row[], out: RecordOutput[]): Promise<void> {
+		const rollups = ctx.resolved.fields.filter((f) => f.rollup && !f.unavailable);
+		if (!rollups.length || !rows.length) return;
+		const parentIds = rows.map((r) => r.id);
+		const parentList = sql.join(parentIds.map((id) => sql`${id}`));
+		for (const f of rollups) {
+			const spec = f.rollup!;
+			const targetTable = ctx.snap.table(spec.table);
+			if (!targetTable || targetTable.storage === 'live') continue;
+			const via = targetTable.fields.find((x) => x.name === spec.via);
+			if (via?.type !== 'reference') continue;
+			const aggField = spec.field ? targetTable.fields.find((x) => x.name === spec.field) : undefined;
+			if (spec.fn !== 'count' && !aggField) continue;
+			const aggExpr = rollupAggExpr(spec.fn, aggField);
+			const filterSql = spec.filter
+				? compileFilter(spec.filter as Filter, {
+						...ctx.filterCtx,
+						field: (n) => targetTable.fields.find((x) => x.name === n || x.id === n),
+					})
+				: sql`true`;
+			const viaKey = sql.lit(via.id);
+			const query =
+				via.reference?.cardinality === 'many'
+					? sql<{ parent_id: string; val: unknown }>`
+						select (elem ->> 'id') as parent_id, ${aggExpr} as val
+						from records
+						cross join lateral jsonb_array_elements(
+							case when jsonb_typeof(values -> ${viaKey}) = 'array' then values -> ${viaKey} else '[]'::jsonb end
+						) as elem
+						where table_id = ${targetTable.id}
+							and archived_at is null
+							and (elem ->> 'id') in (${parentList})
+							and (${filterSql})
+						group by 1
+					`
+					: sql<{ parent_id: string; val: unknown }>`
+						select (values -> ${viaKey} ->> 'id') as parent_id, ${aggExpr} as val
+						from records
+						where table_id = ${targetTable.id}
+							and archived_at is null
+							and (values -> ${viaKey} ->> 'id') in (${parentList})
+							and (${filterSql})
+						group by 1
+					`;
+			const res = await query.execute(tx);
+			const byParent = new Map<string, unknown>(res.rows.map((r) => [r.parent_id, r.val]));
+			for (let i = 0; i < rows.length; i++) {
+				const raw = byParent.get(rows[i].id);
+				if (spec.fn === 'count') {
+					out[i][f.name] = raw === null || raw === undefined ? 0 : Number(raw);
+				} else if (raw === null || raw === undefined) {
+					out[i][f.name] = null;
+				} else if (isNumeric(f.type)) {
+					out[i][f.name] = Number(raw);
+				} else if (f.type === 'datetime') {
+					out[i][f.name] = raw instanceof Date ? raw.toISOString() : String(raw);
+				} else {
+					out[i][f.name] = String(raw);
+				}
+			}
+		}
 	}
 
 	private allByName(table: TableDef, values: Record<string, unknown>): Record<string, unknown> {
@@ -1114,9 +1280,12 @@ export class RecordsService {
 		Object.assign(byName, scopeStamp(ctx.recordType.scope));
 		for (const [k, v] of Object.entries(parsed)) byName[k] = v;
 		this.applyDefaults(ctx, byName, parsed);
+		if (ctx.resolved.lifecycle?.initial && isEmptyValue(byName[ctx.resolved.lifecycle.field])) {
+			byName[ctx.resolved.lifecycle.field] = ctx.resolved.lifecycle.initial;
+		}
 		if (this.hooks && !opts.dryRun)
 			Object.assign(byName, await this.hooks.before(p, ctx, 'beforeCreate', byName, null, { draft: ctx.draft }));
-		const values = await this.finish(tx, ctx, byName, null);
+		const values = await this.finish(tx, ctx, byName, null, p, opts);
 		const connected = this.connectedFor(ctx);
 		if (connected)
 			return this.traceWrite(
@@ -1219,7 +1388,7 @@ export class RecordsService {
 						draft: ctx.draft,
 					}),
 				);
-			const values = await this.finish(tx, ctx, byName, row);
+			const values = await this.finish(tx, ctx, byName, row, p, opts);
 			const changed = changedIds(row.values, values);
 			if (changed.length === 0)
 				return ctx.table.storage === 'live' && connected
@@ -1673,6 +1842,8 @@ export class RecordsService {
 		ctx: RecordContext,
 		byName: Record<string, unknown>,
 		before: Row | null,
+		p?: RecordPrincipal,
+		callOpts?: CallOptions,
 	): Promise<Record<string, unknown>> {
 		const opts = { now: ctx.filterCtx.now, timeZone: ctx.timeZone };
 		// Formulas: in field order, so a formula may use an earlier one.
@@ -1738,6 +1909,92 @@ export class RecordsService {
 			});
 			if (!passed)
 				errors.push({ path: field ?? '(root)', code: 'rule', message: rule.message, ruleId: `validations[${i}]` });
+		}
+
+		// Record lifecycle (Phase 10c): state-machine transitions, role gates, required fields, and approval gates.
+		const lifecycle = ctx.resolved.lifecycle;
+		if (lifecycle) {
+			const stateField = lifecycle.field;
+			const nextState = typeof byName[stateField] === 'string' ? (byName[stateField] as string) : undefined;
+			const prevState = before
+				? (() => {
+						const v = this.allByName(ctx.table, before.values)[stateField];
+						return typeof v === 'string' ? v : undefined;
+					})()
+				: undefined;
+			const logLifecycle = (outcome: 'ok' | 'stopped', title: string, detail: Record<string, unknown>) =>
+				trail?.step({
+					block: `recordType:${ctx.recordType.name}`,
+					layer: 'types',
+					kind: 'rule',
+					outcome,
+					title,
+					detail: { lifecycle: true, field: stateField, ...detail },
+				});
+
+			if (!before) {
+				if (lifecycle.initial && nextState && nextState !== lifecycle.initial) {
+					const msg = `New ${ctx.resolved.pluralLabel} must start in '${lifecycle.initial}'.`;
+					logLifecycle('stopped', msg, { initial: lifecycle.initial, attempted: nextState });
+					errors.push({ path: stateField, code: 'lifecycle', message: msg });
+				}
+			} else if (prevState && nextState && prevState !== nextState) {
+				const approved = callOpts?.approvedTransition;
+				if (approved && approved.kind === 'reject' && approved.to === nextState) {
+					logLifecycle('ok', `Rejected → ${nextState}`, { from: prevState, to: nextState, approval: approved.id });
+				} else {
+					const transition = findTransition(lifecycle, prevState, nextState);
+					if (!transition) {
+						const nextOptions = allowedTransitionsFrom(lifecycle, prevState).map((t) => t.to);
+						const hint = nextOptions.length
+							? ` Allowed next steps: ${nextOptions.join(', ')}.`
+							: ` '${prevState}' is a final state.`;
+						const msg = `Can't move from '${prevState}' to '${nextState}'.${hint}`;
+						logLifecycle('stopped', msg, { from: prevState, to: nextState });
+						errors.push({ path: stateField, code: 'lifecycle', message: msg });
+					} else {
+						const isApproving = Boolean(approved && approved.kind === 'approve' && approved.to === nextState);
+						if (transition.approval && !isApproving) {
+							const msg = `Moving from '${prevState}' to '${nextState}' requires approval. Request approval first.`;
+							logLifecycle('stopped', msg, { from: prevState, to: nextState, approvalRequired: true });
+							errors.push({ path: stateField, code: 'approval_required', message: msg });
+						} else {
+							if (transition.roles?.length && !isApproving) {
+								const elevated =
+									p?.workspaceRole === 'owner' ||
+									p?.workspaceRole === 'admin' ||
+									(ctx.app && isAppBuilder(p!, ctx.app));
+								const callerRoles = p?.previewAs?.roles ?? p?.appRoles ?? [];
+								if (!elevated && !transition.roles.some((r) => callerRoles.includes(r))) {
+									const msg = `Only ${transition.roles.join(' or ')} can move this to '${nextState}'.`;
+									logLifecycle('stopped', msg, { from: prevState, to: nextState, roles: transition.roles });
+									errors.push({ path: stateField, code: 'forbidden', message: msg });
+								}
+							}
+							for (const rf of transition.requireFields ?? []) {
+								if (isEmptyValue(byName[rf])) {
+									const fl = labelOf.get(rf)?.label ?? rf;
+									const msg = `'${fl}' is required before moving to '${nextState}'.`;
+									logLifecycle('stopped', msg, { from: prevState, to: nextState, missingField: rf });
+									errors.push({ path: rf, code: 'required', message: msg });
+								}
+							}
+							if (transition.when && !evaluateIn('validation', transition.when, vars, opts)) {
+								const msg = transition.message ?? `This record isn't ready to move to '${nextState}'.`;
+								logLifecycle('stopped', msg, { from: prevState, to: nextState, expression: transition.when });
+								errors.push({ path: stateField, code: 'lifecycle', message: msg });
+							}
+							if (!errors.some((e) => e.path === stateField || transition.requireFields?.includes(e.path))) {
+								logLifecycle('ok', `${prevState} → ${nextState}`, {
+									from: prevState,
+									to: nextState,
+									...(isApproving ? { approval: approved?.id } : {}),
+								});
+							}
+						}
+					}
+				}
+			}
 		}
 
 		// Scope and row filter: the record must stay inside what the principal can see (§6).
@@ -2051,6 +2308,31 @@ function measureLabel(fn: string, field?: string): string {
 
 function isProblemErrorLike(e: unknown): e is ProblemError {
 	return e instanceof ProblemError || (e instanceof Error && e.name === 'ProblemError' && 'problem' in e);
+}
+
+/** SQL aggregate expression for a rollup field over `records.values`. */
+function rollupAggExpr(fn: 'count' | 'sum' | 'avg' | 'min' | 'max', field: FieldDef | undefined) {
+	if (fn === 'count') {
+		if (!field) return sql`count(*)`;
+		const key = sql.lit(field.id);
+		return sql`count(nullif(values ->> ${key}, ''))`;
+	}
+	const key = sql.lit((field as FieldDef).id);
+	const expr = isNumeric((field as FieldDef).type)
+		? sql`((values ->> ${key})::numeric)`
+		: (field as FieldDef).type === 'datetime'
+			? sql`((values ->> ${key})::timestamptz)`
+			: sql`(nullif(values ->> ${key}, ''))`;
+	switch (fn) {
+		case 'sum':
+			return sql`sum(${expr})`;
+		case 'avg':
+			return sql`avg(${expr})`;
+		case 'min':
+			return sql`min(${expr})`;
+		case 'max':
+			return sql`max(${expr})`;
+	}
 }
 
 /** A record's title for its trail: the data type's title field, if it is one, else nothing. */

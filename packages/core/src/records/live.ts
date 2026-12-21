@@ -108,7 +108,7 @@ export class LiveRecords {
 	/** Fields to read: what the person can see, from the connection (formulas are worked out here). */
 	private readable(ctx: RecordContext): FieldDef[] {
 		const visible = new Set(ctx.resolved.fields.map((f) => f.name));
-		return sourcedFields(ctx.table.fields).filter((f) => visible.has(f.name) || !f.formula);
+		return sourcedFields(ctx.table.fields).filter((f) => visible.has(f.name) || (!f.formula && !f.lookup && !f.rollup));
 	}
 
 	async list(p: Principal, ctx: RecordContext, opts: ListOptions): Promise<ListResult> {

@@ -46,6 +46,7 @@ export function dependenciesOf(snap: Snapshot, kind: DefinitionKind, name: strin
 		for (const f of t?.fields ?? []) {
 			for (const target of f.reference?.targets ?? [])
 				if (target !== MEMBER_TARGET && target !== name) out.add(assetKey('table', target));
+			if (f.rollup && f.rollup.table !== name) out.add(assetKey('table', f.rollup.table));
 		}
 	} else if (kind === 'recordType') {
 		const rt = snap.recordType(name);

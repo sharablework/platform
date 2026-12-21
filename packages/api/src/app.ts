@@ -1371,8 +1371,64 @@ export function createApp(
 		});
 		return r;
 	};
+	// Record lifecycle approvals (Phase 10c): list, request, approve, reject, cancel.
+	const approvalRoutes = (draft: boolean) => {
+		const r = new Hono<Env>();
+		r.get('/', async (c) =>
+			c.json({
+				items: await core.approvals.list(c.get('principal'), c.req.param('app') ?? '', {
+					status: c.req.query('status'),
+					recordType: c.req.query('recordType'),
+					recordId: c.req.query('recordId'),
+					draft,
+				}),
+			}),
+		);
+		r.post('/:id/approve', async (c) => {
+			const body = (await c.req.json().catch(() => ({}))) as { note?: string };
+			return c.json(
+				await core.approvals.decide(c.get('principal'), c.req.param('app') ?? '', c.req.param('id') ?? '', {
+					decision: 'approve',
+					note: body.note,
+					draft,
+				}),
+			);
+		});
+		r.post('/:id/reject', async (c) => {
+			const body = (await c.req.json().catch(() => ({}))) as { note?: string };
+			return c.json(
+				await core.approvals.decide(c.get('principal'), c.req.param('app') ?? '', c.req.param('id') ?? '', {
+					decision: 'reject',
+					note: body.note,
+					draft,
+				}),
+			);
+		});
+		r.post('/:id/cancel', async (c) =>
+			c.json(
+				await core.approvals.cancel(c.get('principal'), c.req.param('app') ?? '', c.req.param('id') ?? '', { draft }),
+			),
+		);
+		return r;
+	};
+	const requestApproval = (draft: boolean) => async (c: Context<Env>) => {
+		const body = (await c.req.json().catch(() => ({}))) as { to?: string; note?: string };
+		if (!body.to) throw new ProblemError('validation', "Specify the target state in 'to'.");
+		return c.json(
+			await core.approvals.request(
+				c.get('principal'),
+				c.req.param('app') ?? '',
+				c.req.param('dataType') ?? '',
+				c.req.param('id') ?? '',
+				{ to: body.to, note: body.note, draft },
+			),
+			201,
+		);
+	};
 	ws.get('/apps/:app/v1/_events', appEventsStream(false));
 	ws.route('/apps/:app/v1/:dataType/:id/_comments', commentRoutes(false));
+	ws.route('/apps/:app/v1/_approvals', approvalRoutes(false));
+	ws.post('/apps/:app/v1/:dataType/:id/_approvals', requestApproval(false));
 	// Web endpoints (§9.3 http): a function's own address. Its audience decides who may call it.
 	const runEndpoint = (draft: boolean) => async (c: Context<Env>) => {
 		const method = c.req.method.toUpperCase();
@@ -1511,6 +1567,8 @@ export function createApp(
 	ws.post('/apps/:app/preview/v1/_actions/:name', runAction(true));
 	ws.get('/apps/:app/preview/v1/_events', appEventsStream(true));
 	ws.route('/apps/:app/preview/v1/:dataType/:id/_comments', commentRoutes(true));
+	ws.route('/apps/:app/preview/v1/_approvals', approvalRoutes(true));
+	ws.post('/apps/:app/preview/v1/:dataType/:id/_approvals', requestApproval(true));
 	ws.on(['GET', 'POST'], '/apps/:app/preview/v1/fn/:name', runEndpoint(true));
 	ws.get('/apps/:app/preview/v1/_runtime', async (c) =>
 		c.json(await core.apps.runtime(c.get('principal'), c.req.param('app'), { draft: true })),
