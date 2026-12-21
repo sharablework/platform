@@ -16,6 +16,7 @@ import {
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { api } from '@sharablework/renderer';
+import { BRAND } from '@sharablework/ui/theme';
 import { IconCheck } from '@tabler/icons-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -76,9 +77,11 @@ export function AppearancePage({ ws }: { ws: string }) {
 					{SURROUND_OPTIONS.map((opt) => {
 						const selected = current === opt.id;
 						const swatch = scheme === 'dark' ? opt.darkSwatch : opt.lightSwatch;
-						const cardBg = scheme === 'dark' ? '#160c1a' : '#faf7f5';
-						const cardSurface = scheme === 'dark' ? '#211426' : '#ffffff';
-						const cardBorder = scheme === 'dark' ? '#392542' : '#e6dce8';
+						const surfaces = BRAND.surfaces[scheme];
+						const cardBg = surfaces.bg;
+						const cardSurface = surfaces.surface;
+						const cardSubtle = surfaces.subtle;
+						const cardBorder = surfaces.border;
 						return (
 							<UnstyledButton
 								key={opt.id}
@@ -132,7 +135,7 @@ export function AppearancePage({ ws }: { ws: string }) {
 											<div
 												style={{
 													width: '30%',
-													background: scheme === 'dark' ? '#1b1020' : '#f7f2f5',
+													background: cardSubtle,
 													borderRight: `1px solid ${cardBorder}`,
 													padding: 6,
 													display: 'flex',

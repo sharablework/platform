@@ -6,13 +6,13 @@ import type { MachineBlockKind, TrailLayer } from '@sharablework/metadata';
 
 /** OKLCH hue and chroma per layer; lightness follows the scheme. */
 export const LAYER_HUE: Record<TrailLayer, { h: number; c: number }> = {
-	// The logo's colours (D50): sky, plum, teal, marigold, mint, and plum-grey underneath.
-	surfaces: { h: 224, c: 0.11 },
-	views: { h: 318, c: 0.1 },
-	logic: { h: 185, c: 0.09 },
-	types: { h: 72, c: 0.1 },
-	tables: { h: 157, c: 0.09 },
-	storage: { h: 318, c: 0.025 },
+	// Golden Hour 5-petal colours (D50): pool sky, berry/orchid, teal, marigold sun, groovy mint, and plum-grey.
+	surfaces: { h: 220, c: 0.13 },
+	views: { h: 328, c: 0.14 },
+	logic: { h: 185, c: 0.1 },
+	types: { h: 79, c: 0.125 },
+	tables: { h: 158, c: 0.135 },
+	storage: { h: 315, c: 0.035 },
 };
 
 /**

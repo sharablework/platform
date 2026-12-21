@@ -379,7 +379,12 @@ export function BuildInspectHost({
 	);
 
 	return (
-		<AppRoot loadFont={loadFont} toaster={false} style={{ background: 'transparent', height: '100%', width: '100%' }}>
+		<AppRoot
+			theme={{ neutral: 'plum' }}
+			loadFont={loadFont}
+			toaster={false}
+			style={{ background: 'transparent', height: '100%', width: '100%' }}
+		>
 			<InspectWorld
 				api={machineApi}
 				queryKey={[`draft:${ws}`, 'machine', app]}

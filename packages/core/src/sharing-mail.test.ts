@@ -16,13 +16,13 @@ describe('sharing emails', () => {
 		expect(m.html).toContain('background:#038370');
 		expect(m.html).toContain('Sent by Sharable for Acme.');
 		expect(inviteMail({ ...base, brand: { accent: '#123abc' } }).html).toContain('background:#123abc');
-		expect(inviteMail(base).html).toContain('background:#883183');
+		expect(inviteMail(base).html).toContain('background:#a8329b');
 	});
 
 	it('only ever take a colour they know', () => {
-		expect(buttonColour('nonsense')).toBe('#883183');
-		expect(buttonColour('#12345g')).toBe('#883183');
-		expect(buttonColour('red;background:url(x)')).toBe('#883183');
+		expect(buttonColour('nonsense')).toBe('#a8329b');
+		expect(buttonColour('#12345g')).toBe('#a8329b');
+		expect(buttonColour('red;background:url(x)')).toBe('#a8329b');
 	});
 
 	it('escape what people typed', () => {

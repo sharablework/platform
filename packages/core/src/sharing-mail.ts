@@ -9,20 +9,20 @@ const esc = (s: string) =>
 
 /** Accent names (§7.10) as the colours email clients show: the 600 step of each palette. */
 const ACCENT_HEX: Record<string, string> = {
-	sharable: '#883183',
+	sharable: '#a8329b',
 	indigo: '#6366b6',
 	blue: '#3273b2',
-	sky: '#007c9d',
+	sky: '#007d98',
 	cyan: '#007f8a',
 	teal: '#038370',
-	green: '#008650',
+	green: '#008652',
 	lime: '#6a7900',
-	amber: '#996300',
+	amber: '#936700',
 	orange: '#b05100',
-	red: '#c72651',
+	red: '#c32a5e',
 	rose: '#b34169',
 	pink: '#a74883',
-	purple: '#924faa',
+	purple: '#944ab3',
 	violet: '#7d5ab3',
 	slate: '#60718a',
 };
@@ -52,15 +52,15 @@ function layout(o: {
 	const colour = buttonColour(o.brand?.accent);
 	const by = o.brand?.workspace ? `Sent by Sharable for ${esc(line(o.brand.workspace))}.` : 'Sent by Sharable.';
 	const note = o.note
-		? `<blockquote style="margin:16px 0;padding:8px 14px;border-left:3px solid #d4d4d8;color:#3f3f46;white-space:pre-wrap">${esc(o.note)}</blockquote>`
+		? `<blockquote style="margin:16px 0;padding:8px 14px;border-left:3px solid #dbc9e2;color:#684f73;white-space:pre-wrap">${esc(o.note)}</blockquote>`
 		: '';
-	const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#18181b">
-<div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:12px;padding:28px">
+	const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#fffbf8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#280f32">
+<div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #ecdff0;border-radius:16px;padding:28px">
 <h1 style="font-size:18px;margin:0 0 12px">${esc(o.heading)}</h1>
 ${note}
-${o.paragraphs.map((p) => `<p style="font-size:14px;line-height:1.5;margin:0 0 12px;color:#3f3f46">${esc(p)}</p>`).join('\n')}
-<p style="margin:20px 0"><a href="${esc(o.button.url)}" style="display:inline-block;background:${colour};color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:8px;font-size:14px;font-weight:600">${esc(o.button.label)}</a></p>
-<p style="font-size:12px;color:#71717a;margin:16px 0 0">${by}</p>
+${o.paragraphs.map((p) => `<p style="font-size:14px;line-height:1.5;margin:0 0 12px;color:#684f73">${esc(p)}</p>`).join('\n')}
+<p style="margin:20px 0"><a href="${esc(o.button.url)}" style="display:inline-block;background:${colour};color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:999px;font-size:14px;font-weight:600">${esc(o.button.label)}</a></p>
+<p style="font-size:12px;color:#8f7799;margin:16px 0 0">${by}</p>
 </div></body></html>`;
 	const text = [
 		o.heading,
