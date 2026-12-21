@@ -4,7 +4,16 @@
  */
 import { Liquid } from 'liquidjs';
 
-export const LIQUID_FILTERS = ['date', 'number', 'currency', 'default', 'truncate', 'upcase', 'downcase'] as const;
+export const LIQUID_FILTERS = [
+	'date',
+	'number',
+	'currency',
+	'percent',
+	'default',
+	'truncate',
+	'upcase',
+	'downcase',
+] as const;
 const ALLOWED_TAGS = new Set([
 	'if',
 	'unless',
@@ -59,6 +68,14 @@ engine.registerFilter('currency', (v: unknown, code?: string) => {
 	const n = toNumber(v);
 	if (n === null) return '';
 	return new Intl.NumberFormat(current.locale, { style: 'currency', currency: code ?? current.currencyCode }).format(n);
+});
+engine.registerFilter('percent', (v: unknown, digits?: number) => {
+	const n = toNumber(v);
+	if (n === null) return '';
+	return `${new Intl.NumberFormat(current.locale, {
+		maximumFractionDigits: digits ?? 1,
+		minimumFractionDigits: digits ?? 0,
+	}).format(n)}%`;
 });
 /** `date` takes a preset ('short' | 'medium' | 'long' | 'iso') rather than strftime, so output is locale-aware. */
 engine.registerFilter('date', (v: unknown, style: string = 'medium') => {
