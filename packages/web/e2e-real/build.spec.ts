@@ -95,10 +95,14 @@ test('workspace home shows all chats, projects below the fold open Build with AI
 	await expect(page.getByLabel('What do you want to build?')).toBeVisible();
 	await expect(page.getByRole('link', { name: /Standalone booking app idea/ })).toBeVisible();
 
-	// Clicking Admin from Workspace shows `<Workspace> › Admin`; neither Workspace nor Admin can be renamed here.
+	// Clicking Admin from Workspace shows `<Workspace> › Admin`; neither Workspace nor Admin can be renamed here,
+	// and the left sidebar width stays aligned so the main card does not shift horizontally.
+	const homeCardBox = await page.locator('.sharable-preview-card').boundingBox();
 	await page.getByRole('link', { name: 'Admin', exact: true }).click();
 	await expect(page).toHaveURL(new RegExp(`/w/${ws}/workspace$`));
 	await expect(page.getByRole('img', { name: 'Sharable workspace architecture diagram' })).toBeVisible();
+	const adminCardBox = await page.locator('.sharable-preview-card').boundingBox();
+	expect(Math.round(adminCardBox?.x ?? -1)).toBe(Math.round(homeCardBox?.x ?? -2));
 	await expect(breadcrumb.getByRole('link', { name: wsName })).toHaveAttribute('href', `/w/${ws}`);
 	await expect(breadcrumb.getByText('Admin', { exact: true })).toBeVisible();
 	await expect(page.getByRole('button', { name: /^Rename workspace / })).toHaveCount(0);

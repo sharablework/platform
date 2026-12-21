@@ -29,13 +29,19 @@ import { IconApps, IconArrowUpRight, IconChevronDown, IconFileText, IconMessageC
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { type Conversation, ResizeHandle, useBuildPaneWidth } from './build-layout.tsx';
+import type { Conversation } from './build-layout.tsx';
 import { clearAdminAppOrigin } from './nav-trail.ts';
 import { PromptInput } from './PromptInput.tsx';
 import { ProjectEmblem } from './project-icon.tsx';
 import { canBuild, useMe } from './session.tsx';
 import { TemplatesButton } from './studio/TemplatesButton.tsx';
-import { EditableWorkspaceName, TopBreadcrumb, WorkspaceLogoLink, WorkspaceNav } from './WorkspaceChrome.tsx';
+import {
+	EditableWorkspaceName,
+	TopBreadcrumb,
+	WORKSPACE_SIDEBAR_WIDTH,
+	WorkspaceLogoLink,
+	WorkspaceNav,
+} from './WorkspaceChrome.tsx';
 
 interface AppSummary {
 	id: string;
@@ -66,7 +72,6 @@ export function WorkspaceHome() {
 	const canRename = workspace?.role === 'owner' || workspace?.role === 'admin';
 	const workspaceName = workspace?.name ?? ws;
 	const navigate = useNavigate();
-	const [width, setWidth] = useBuildPaneWidth();
 	const [idea, setIdea] = useState('');
 	const projectsRef = useRef<HTMLDivElement>(null);
 
@@ -182,8 +187,8 @@ export function WorkspaceHome() {
 
 	return (
 		<Group h="100vh" gap={0} wrap="nowrap" align="stretch" className="sharable-surround" style={{ overflow: 'hidden' }}>
-			{/* Left pane: matches BuildPage's width and header, listing all previous build chats across the workspace. */}
-			<Stack w={width} gap={0} style={{ flex: 'none', minHeight: 0 }}>
+			{/* Left pane: matches Admin's sidebar width and 60px header, listing all previous build chats across the workspace. */}
+			<Stack w={WORKSPACE_SIDEBAR_WIDTH} gap={0} style={{ flex: 'none', minHeight: 0 }}>
 				<Group px="md" h={60} justify="space-between" wrap="nowrap">
 					<WorkspaceLogoLink ws={ws} />
 				</Group>
@@ -236,8 +241,6 @@ export function WorkspaceHome() {
 					)}
 				</ScrollArea>
 			</Stack>
-
-			<ResizeHandle width={width} onWidth={setWidth} label="Resize the chats list" />
 
 			{/* Main pane: top bar aligned with the left header, then the rounded card with hero prompt and projects below. */}
 			<Stack style={{ flex: 1, minWidth: 0, minHeight: 0 }} gap={0} pr={12} pb={12}>

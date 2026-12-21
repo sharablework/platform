@@ -1,6 +1,6 @@
 /**
- * Shared split-pane chrome for the workspace home and the Build with AI screen (§10.9): both keep the left pane
- * at the same user-chosen width so moving between them never jumps.
+ * Resizable chat-pane layout for Build with AI (§10.9), plus the shared `Conversation` summary type used by both
+ * WorkspaceHome and BuildPage.
  */
 import { useEffect, useRef, useState } from 'react';
 

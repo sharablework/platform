@@ -24,6 +24,9 @@ import { NotificationsBell } from './NotificationsBell.tsx';
 import { type AdminAppOrigin, clearAdminAppOrigin, saveAdminAppOrigin } from './nav-trail.ts';
 import { useMe, useSignOut } from './session.tsx';
 
+/** Shared left-sidebar width for Workspace home and Admin so switching between them never shifts the main card. */
+export const WORKSPACE_SIDEBAR_WIDTH = 256;
+
 /** Sharable logo in workspace top bars: clicking it always returns to the workspace home. */
 export function WorkspaceLogoLink({ ws, markOnly = false }: { ws: string; markOnly?: boolean }) {
 	const scheme = useComputedColorScheme('light');

@@ -53,7 +53,13 @@ import { RuntimeProvider } from '../fields/RuntimeContext.tsx';
 import { readAdminAppOrigin } from '../nav-trail.ts';
 import { useMe } from '../session.tsx';
 import { type Envelope, errorMessage, TablePage } from '../studio/TableEditor.tsx';
-import { type BreadcrumbItem, TopBreadcrumb, WorkspaceLogoLink, WorkspaceNav } from '../WorkspaceChrome.tsx';
+import {
+	type BreadcrumbItem,
+	TopBreadcrumb,
+	WORKSPACE_SIDEBAR_WIDTH,
+	WorkspaceLogoLink,
+	WorkspaceNav,
+} from '../WorkspaceChrome.tsx';
 import { WORDS } from '../words.ts';
 import { AdminOverviewPage } from './AdminOverviewPage.tsx';
 
@@ -180,8 +186,8 @@ export function Workspace() {
 				className="sharable-surround"
 				style={{ overflow: 'hidden' }}
 			>
-				{/* Left pane: matches BuildPage and WorkspaceHome's light canvas sidebar and 60px top bar. */}
-				<Stack w={256} gap={0} style={{ flex: 'none', minHeight: 0 }}>
+				{/* Left pane: matches WorkspaceHome's sidebar width and 60px top bar. */}
+				<Stack w={WORKSPACE_SIDEBAR_WIDTH} gap={0} style={{ flex: 'none', minHeight: 0 }}>
 					<Group px="md" h={60} gap="xs" wrap="nowrap">
 						<WorkspaceLogoLink ws={ws} />
 					</Group>
