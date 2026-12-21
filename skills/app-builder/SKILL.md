@@ -54,9 +54,9 @@ marked Lost needs a reason"), the calculated columns, what each list shows, and 
    be true to save; write the message as the person would say it), `visibleWhen` / `requiredWhen` per field, defaults
    (`{kind: "context", ref: "currentUser"}`), and `ai.expose: true` with guidance on data types the person will use
    from Claude.
-6. **Calculated columns.** Add a field with a `formula` (CEL over the row's fields). Make formulas null-safe:
-   `amount * (1.0 - (discount == null ? 0.0 : discount) / 100.0)`. Formulas using `today()` are shown but can't be
-   filtered on.
+6. **Calculated columns, lookups and rollups.** Same-row math uses `formula` (null-safe CEL:
+   `amount * (1.0 - (discount == null ? 0.0 : discount) / 100.0)`; `today()` formulas are shown but can't be filtered).
+   Across linked tables, prefer `lookup` (`{reference, field}` on a single link) and `rollup` (`{table, via, fn, field?, filter?}` for count/sum/avg/min/max over child rows; reference `field-types`) over writing an automation or pipeline.
 7. **Presentation.** `upsert_view` to tune lists (columns, `modes: ["table","board","calendar"]`, `board.groupField`,
    `calendar.startField`, sorts, quick filters, `emptyState`). Read the scaffolded view with `get_definition` first
    and send only what changes. Choose for the work (reference `design`): a board when a status drives it, a calendar

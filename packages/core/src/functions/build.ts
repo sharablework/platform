@@ -78,7 +78,9 @@ export function generatedTypes(source: TypeSource, names: string[]): string {
 			: table.fields;
 		lines.push(`/** ${rt?.pluralLabel ?? table.pluralLabel} */`, `export interface ${typeName(name)} {`);
 		for (const f of fields) {
-			const doc = [f.label, f.formula ? '(calculated)' : '', f.description ?? ''].filter(Boolean).join(' ');
+			const doc = [f.label, f.formula || f.lookup || f.rollup ? '(calculated)' : '', f.description ?? '']
+				.filter(Boolean)
+				.join(' ');
 			lines.push(`\t/** ${doc.replace(/\*\//g, '* /')} */`, `\t${f.name}: ${tsType(f)} | null;`);
 		}
 		lines.push('}', '');

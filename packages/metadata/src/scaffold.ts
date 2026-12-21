@@ -11,6 +11,8 @@ import {
 	type FieldDef,
 	type FieldRole,
 	type FieldType,
+	type LookupSpec,
+	type RollupSpec,
 	type SelectOption,
 } from './fields.ts';
 import { newId } from './ids.ts';
@@ -60,6 +62,8 @@ export interface FieldInput {
 	reference?: FieldDef['reference'];
 	constraints?: FieldConstraints;
 	formula?: string;
+	lookup?: LookupSpec;
+	rollup?: RollupSpec;
 	defaultValue?: FieldDef['defaultValue'];
 	role?: FieldRole;
 	classification?: FieldDef['classification'];
@@ -77,7 +81,7 @@ export function makeField(input: FieldInput): FieldDef {
 			...(o.dependsOn ? { dependsOn: o.dependsOn } : {}),
 		};
 	});
-	const computed = Boolean(input.formula);
+	const computed = Boolean(input.formula || input.lookup || input.rollup);
 	return {
 		id: newId('fld'),
 		name: input.name ?? toApiName(input.label),
@@ -92,6 +96,8 @@ export function makeField(input: FieldInput): FieldDef {
 		createable: !computed,
 		updateable: !computed,
 		...(input.formula ? { formula: input.formula, computed: true } : {}),
+		...(input.lookup ? { lookup: input.lookup, computed: true } : {}),
+		...(input.rollup ? { rollup: input.rollup, computed: true } : {}),
 		...(input.defaultValue !== undefined ? { defaultValue: input.defaultValue } : {}),
 		...(input.role ? { role: input.role } : {}),
 		capabilities: defaultCapabilities(input.type),
@@ -232,7 +238,7 @@ export function scaffoldViews(
 	if (dateField) modes.push('calendar');
 	const editable = visible.filter((n) => {
 		const f = byName.get(n);
-		return f && !f.computed && !f.formula && (f.createable || f.updateable);
+		return f && !f.computed && !f.formula && !f.lookup && !f.rollup && (f.createable || f.updateable);
 	});
 	const layoutFor = (names: string[]): GridLayout => {
 		const narrow = names.filter((n) => !WIDE_TYPES.includes(byName.get(n)?.type ?? 'text'));
