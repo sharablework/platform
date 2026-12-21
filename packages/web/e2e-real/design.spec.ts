@@ -19,12 +19,14 @@ async function openPreview(page: Page): Promise<string> {
 test('the preview bar holds the preview tools; the app menu has no way out and can be resized', async ({ page }) => {
 	const ws = await openPreview(page);
 	const bar = page.getByRole('toolbar', { name: 'Preview' });
+	const breadcrumb = bar.getByRole('navigation', { name: 'Breadcrumb' });
 	await expect(bar.getByText('Real data')).toHaveCount(0);
 	await expect(bar.getByRole('button', { name: 'Preview as' })).toHaveCount(0);
-	await expect(bar.getByRole('button', { name: /Rename app/ })).toBeVisible();
+	await expect(breadcrumb.getByRole('link').first()).toHaveAttribute('href', `/w/${ws}`);
+	await expect(bar.getByRole('button', { name: /Rename workspace/ })).toHaveCount(0);
+	await expect(breadcrumb.getByRole('button', { name: /Rename app/ })).toBeVisible();
 	await expect(bar.getByRole('radiogroup', { name: 'Preview mode' })).toBeVisible();
 	await expect(bar.getByRole('radio', { name: 'View' })).toBeChecked();
-	await expect(bar.getByRole('link', { name: 'Workspace' })).toHaveAttribute('href', `/w/${ws}`);
 	await expect(bar.getByRole('link', { name: 'Admin' })).toHaveAttribute('href', `/w/${ws}/workspace`);
 	await expect(bar.getByRole('button', { name: 'Publish' })).toBeVisible();
 	await expect(bar.getByRole('button', { name: /Collaborate/ })).toHaveCount(0);
@@ -227,11 +229,13 @@ test('the build page: one Sharable bar above the app, driving the preview in its
 	const ws = await openPreview(page);
 	await page.goto(`/w/${ws}/build?app=crm`);
 	const bar = page.getByRole('toolbar', { name: 'Preview' });
-	await expect(bar.getByRole('button', { name: /Rename app/ })).toBeVisible();
-	// Admin and Workspace are offered once, in the bar; the frame has no bar of its own.
+	const breadcrumb = bar.getByRole('navigation', { name: 'Breadcrumb' });
+	await expect(breadcrumb.getByRole('link').first()).toHaveAttribute('href', `/w/${ws}`);
+	await expect(bar.getByRole('button', { name: /Rename workspace/ })).toHaveCount(0);
+	await expect(breadcrumb.getByRole('button', { name: /Rename app/ })).toBeVisible();
+	// Admin is offered once, in the bar; Workspace is the breadcrumb root; the frame has no bar of its own.
 	await expect(page.getByRole('link', { name: 'Admin' })).toHaveCount(1);
 	await expect(bar.getByRole('link', { name: 'Admin' })).toHaveAttribute('href', `/w/${ws}/workspace`);
-	await expect(bar.getByRole('link', { name: 'Workspace' })).toHaveAttribute('href', `/w/${ws}`);
 	const app = page.frameLocator('iframe[title="Preview"]');
 	await expect(app.getByRole('navigation', { name: 'App' }).first()).toBeVisible();
 	await expect(app.getByRole('toolbar', { name: 'Preview' })).toHaveCount(0);

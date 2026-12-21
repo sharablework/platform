@@ -1,7 +1,7 @@
 /**
  * Shared top-bar chrome used across WorkspaceHome, BuildPage, Admin (Workspace), MigratePage, and standalone preview
- * so moving between screens keeps the exact same clickable Sharable logo, top-level navigation (Workspace, Admin,
- * Notifications, Account), and inline-editable workspace name.
+ * so moving between screens keeps the exact same clickable Sharable logo, top-left breadcrumb (rooted at Workspace),
+ * top-right navigation (Admin, Notifications, Account), and inline-editable workspace name (only on Workspace home).
  */
 import {
 	Avatar,
@@ -15,12 +15,13 @@ import {
 	useComputedColorScheme,
 } from '@mantine/core';
 import { api } from '@sharablework/renderer';
-import { IconLayoutGrid, IconLogout, IconSettings } from '@tabler/icons-react';
+import { IconChevronRight, IconLogout, IconSettings } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { LogoMark, SchemeLogo } from './brand/Logo.tsx';
 import { NotificationsBell } from './NotificationsBell.tsx';
+import { type AdminAppOrigin, clearAdminAppOrigin, saveAdminAppOrigin } from './nav-trail.ts';
 import { useMe, useSignOut } from './session.tsx';
 
 /** Sharable logo in workspace top bars: clicking it always returns to the workspace home. */
@@ -35,48 +36,95 @@ export function WorkspaceLogoLink({ ws, markOnly = false }: { ws: string; markOn
 	);
 }
 
+export type BreadcrumbItem =
+	| { label: string; to: string; onClick?: () => void }
+	| { label: string; to?: undefined }
+	| { key: string; node: ReactNode };
+
 /**
- * Consistent top-right navigation across all screens: Workspace, Admin (for builders), notifications,
- * and account menu.
+ * Top-bar breadcrumb rooted at Workspace (`<Workspace>`, `<Workspace> › <App>`, `<Workspace> › Admin`, or
+ * `<Workspace> › <App> › Admin`). Ancestors are always clickable links and never inline-editable; the current screen's
+ * segment is rendered either as bold plain text or as an inline-editable control (`node`).
+ */
+export function TopBreadcrumb({ items }: { items: BreadcrumbItem[] }) {
+	return (
+		<Group component="nav" aria-label="Breadcrumb" gap={4} wrap="nowrap" style={{ minWidth: 0, overflow: 'hidden' }}>
+			{items.map((item, i) => {
+				const key = 'node' in item ? item.key : `${i}:${item.label}`;
+				const isLast = i === items.length - 1;
+				return (
+					<Fragment key={key}>
+						{i > 0 && (
+							<IconChevronRight
+								size={14}
+								stroke={1.75}
+								aria-hidden="true"
+								style={{ flex: 'none', color: 'var(--mantine-color-dimmed)', opacity: 0.7 }}
+							/>
+						)}
+						{'node' in item ? (
+							item.node
+						) : item.to ? (
+							<Link to={item.to} onClick={item.onClick} className="sharable-breadcrumb-link">
+								<Text size="sm" fw={500} truncate>
+									{item.label}
+								</Text>
+							</Link>
+						) : (
+							<Text
+								size="sm"
+								fw={600}
+								truncate
+								aria-current={isLast ? 'page' : undefined}
+								style={{ minWidth: 0, padding: '4px 4px' }}
+							>
+								{item.label}
+							</Text>
+						)}
+					</Fragment>
+				);
+			})}
+		</Group>
+	);
+}
+
+/**
+ * Consistent top-right navigation across all screens: Admin (for builders), notifications, and account menu.
+ * Workspace is the root of the top-left breadcrumb (and the clickable Sharable logo).
  */
 export function WorkspaceNav({
 	ws,
 	active,
 	builder = true,
+	appOrigin,
 }: {
 	ws: string;
-	active?: 'workspace' | 'admin';
+	active?: 'admin';
 	builder?: boolean;
+	appOrigin?: AdminAppOrigin;
 }) {
+	const handleAdminClick = () => {
+		if (active === 'admin') return;
+		if (appOrigin) saveAdminAppOrigin(ws, appOrigin);
+		else clearAdminAppOrigin(ws);
+	};
+
 	return (
 		<Group gap="xs" wrap="nowrap" style={{ flex: 'none' }}>
 			{builder && (
-				<>
-					<Button
-						component={Link}
-						to={`/w/${ws}`}
-						leftSection={<IconLayoutGrid size={16} />}
-						variant={active === 'workspace' ? 'light' : 'subtle'}
-						color={active === 'workspace' ? undefined : 'gray'}
-						size="sm"
-						aria-current={active === 'workspace' ? 'page' : undefined}
-						style={{ border: '1px solid var(--mantine-color-default-border)' }}
-					>
-						Workspace
-					</Button>
-					<Button
-						component={Link}
-						to={`/w/${ws}/workspace`}
-						leftSection={<IconSettings size={16} />}
-						variant={active === 'admin' ? 'light' : 'subtle'}
-						color={active === 'admin' ? undefined : 'gray'}
-						size="sm"
-						aria-current={active === 'admin' ? 'page' : undefined}
-						style={{ border: '1px solid var(--mantine-color-default-border)' }}
-					>
-						Admin
-					</Button>
-				</>
+				<Button
+					component={Link}
+					to={`/w/${ws}/workspace`}
+					onClick={handleAdminClick}
+					leftSection={<IconSettings size={16} />}
+					variant={active === 'admin' ? 'light' : 'subtle'}
+					color={active === 'admin' ? undefined : 'gray'}
+					size="sm"
+					aria-current={active === 'admin' ? 'page' : undefined}
+					style={{ border: '1px solid var(--mantine-color-default-border)' }}
+				>
+					Admin
+				</Button>
 			)}
 			<NotificationsBell ws={ws} />
 			<AccountMenu />
@@ -170,7 +218,7 @@ export function EditableWorkspaceName({ ws, name, canEdit }: { ws: string; name:
 						setEditing(true);
 					}}
 				>
-					<Text fw={600} truncate>
+					<Text size="sm" fw={600} truncate>
 						{displayName}
 					</Text>
 				</UnstyledButton>
@@ -179,7 +227,7 @@ export function EditableWorkspaceName({ ws, name, canEdit }: { ws: string; name:
 	}
 
 	return (
-		<Text fw={600} truncate>
+		<Text size="sm" fw={600} truncate aria-current="page">
 			{displayName}
 		</Text>
 	);

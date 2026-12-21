@@ -27,14 +27,15 @@ import { api } from '@sharablework/renderer';
 import { relativeTime } from '@sharablework/runtime';
 import { IconApps, IconArrowUpRight, IconChevronDown, IconFileText, IconMessageCircle } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { type Conversation, ResizeHandle, useBuildPaneWidth } from './build-layout.tsx';
+import { clearAdminAppOrigin } from './nav-trail.ts';
 import { PromptInput } from './PromptInput.tsx';
 import { ProjectEmblem } from './project-icon.tsx';
 import { canBuild, useMe } from './session.tsx';
 import { TemplatesButton } from './studio/TemplatesButton.tsx';
-import { EditableWorkspaceName, WorkspaceLogoLink, WorkspaceNav } from './WorkspaceChrome.tsx';
+import { EditableWorkspaceName, TopBreadcrumb, WorkspaceLogoLink, WorkspaceNav } from './WorkspaceChrome.tsx';
 
 interface AppSummary {
 	id: string;
@@ -68,6 +69,10 @@ export function WorkspaceHome() {
 	const [width, setWidth] = useBuildPaneWidth();
 	const [idea, setIdea] = useState('');
 	const projectsRef = useRef<HTMLDivElement>(null);
+
+	useEffect(() => {
+		clearAdminAppOrigin(ws);
+	}, [ws]);
 
 	const apps = useQuery({
 		queryKey: ['apps', ws],
@@ -129,7 +134,12 @@ export function WorkspaceHome() {
 		</SimpleGrid>
 	);
 
-	const accountBarRight = <WorkspaceNav ws={ws} active="workspace" builder={builder} />;
+	const accountBarRight = <WorkspaceNav ws={ws} builder={builder} />;
+	const workspaceBreadcrumb = (
+		<TopBreadcrumb
+			items={[{ key: 'workspace', node: <EditableWorkspaceName ws={ws} name={workspaceName} canEdit={canRename} /> }]}
+		/>
+	);
 
 	// Non-builder members don't have AI build chats or the builder prompt: keep the same light canvas and rounded card.
 	if (!builder) {
@@ -138,7 +148,7 @@ export function WorkspaceHome() {
 				<Group h={60} px="xs" justify="space-between" wrap="nowrap">
 					<Group gap="md" wrap="nowrap" style={{ minWidth: 0 }}>
 						<WorkspaceLogoLink ws={ws} />
-						<EditableWorkspaceName ws={ws} name={workspaceName} canEdit={canRename} />
+						{workspaceBreadcrumb}
 					</Group>
 					{accountBarRight}
 				</Group>
@@ -232,7 +242,7 @@ export function WorkspaceHome() {
 			{/* Main pane: top bar aligned with the left header, then the rounded card with hero prompt and projects below. */}
 			<Stack style={{ flex: 1, minWidth: 0, minHeight: 0 }} gap={0} pr={12} pb={12}>
 				<Group h={60} justify="space-between" wrap="nowrap" px={4}>
-					<EditableWorkspaceName ws={ws} name={workspaceName} canEdit={canRename} />
+					{workspaceBreadcrumb}
 					{accountBarRight}
 				</Group>
 				<Paper
