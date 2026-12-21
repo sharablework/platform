@@ -303,6 +303,12 @@ export interface RealtimePort {
  */
 export interface TelemetryPort {
 	readonly mode: TelemetryMode;
+	/**
+	 * True when the operator configured their own local/self-hosted metrics collector (such as
+	 * `OTEL_EXPORTER_OTLP_ENDPOINT`) so operational metrics can still be exported to the operator's collector even when
+	 * Sharable outbound telemetry `mode` is `'off'`.
+	 */
+	readonly hasMetricsSink?: boolean;
 	emitRollup(envelope: TelemetryEnvelope): Promise<void>;
 	recordMetric?(metric: TelemetryMetric): void;
 	flush?(): Promise<void>;

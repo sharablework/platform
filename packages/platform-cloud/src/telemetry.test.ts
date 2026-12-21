@@ -6,10 +6,16 @@ import {
 	TELEMETRY_SCHEMA_VERSION,
 	type TelemetryEnvelope,
 } from '@sharablework/metadata';
-import { resolveTelemetryModeFromEnv } from '@sharablework/platform-local';
+import {
+	createNoopTelemetry,
+	createOtlpMetricsExporter,
+	parseOtlpHeaders,
+	resolveTelemetryModeFromEnv,
+	withOtlpMetrics,
+} from '@sharablework/platform-local';
 import { describe, expect, it, vi } from 'vitest';
 import { cloudHostConfigFromEnv } from './index.ts';
-import { createCloudTelemetry } from './telemetry.ts';
+import { createCloudTelemetry, formatCloudWatchEmf, formatRollupCloudWatchEmf } from './telemetry.ts';
 
 const SAMPLE_OUTCOMES: TelemetryEnvelope = {
 	schema: TELEMETRY_SCHEMA_VERSION,
@@ -100,5 +106,94 @@ describe('telemetry env resolution and cloud sink', () => {
 		await expect(sink.emitRollup(SAMPLE_OUTCOMES)).resolves.toBeUndefined();
 		expect(mockFetch).toHaveBeenCalledTimes(1);
 		warn.mockRestore();
+	});
+
+	it('formats metrics and rollups as AWS CloudWatch Embedded Metric Format (EMF)', () => {
+		const metricEmf = formatCloudWatchEmf({
+			name: 'api.request.duration_ms',
+			value: 42.5,
+			unit: 'ms',
+			tags: { surface: 'data_api' },
+		});
+		expect(metricEmf).toMatchObject({
+			surface: 'data_api',
+			'api.request.duration_ms': 42.5,
+			_aws: {
+				CloudWatchMetrics: [
+					{
+						Namespace: 'Sharable/Platform',
+						Dimensions: [['surface']],
+						Metrics: [{ Name: 'api.request.duration_ms', Unit: 'Milliseconds' }],
+					},
+				],
+			},
+		});
+
+		const rollupEmf = formatRollupCloudWatchEmf(SAMPLE_OUTCOMES);
+		expect(rollupEmf).toMatchObject({
+			tier: 'outcomes',
+			hostKind: 'cloud',
+			'rollup.api.requests': 500,
+			'rollup.outcomes.builds_published': 2,
+		});
+	});
+
+	it('exports operator OTLP/HTTP JSON metrics even when Sharable telemetry mode is off', async () => {
+		let capturedUrl = '';
+		let capturedHeaders: Record<string, string> = {};
+		let capturedPayload: Record<string, unknown> = {};
+		const mockFetch = vi.fn<typeof fetch>(async (url, init) => {
+			capturedUrl = String(url);
+			capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
+			capturedPayload = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+			return new Response(null, { status: 200 });
+		});
+
+		const otlp = createOtlpMetricsExporter({
+			endpoint: 'http://otel.internal:4318',
+			headers: parseOtlpHeaders('x-api-key=secret%20token,x-tenant=ops'),
+			flushIntervalMs: 0,
+			fetch: mockFetch,
+		});
+		const wrapped = withOtlpMetrics(createNoopTelemetry(), otlp);
+		expect(wrapped.mode).toBe('off');
+		expect(wrapped.hasMetricsSink).toBe(true);
+
+		// Sharable rollup remains a no-op when mode is off.
+		await wrapped.emitRollup(SAMPLE_OUTCOMES);
+		expect(mockFetch).not.toHaveBeenCalled();
+
+		// Operator metrics export cleanly to OTEL_EXPORTER_OTLP_ENDPOINT on flush.
+		wrapped.recordMetric?.({
+			name: 'api.rate_limit.peak_pct',
+			value: 78,
+			unit: 'pct',
+			tags: { callerKind: 'signed_in' },
+		});
+		await wrapped.flush?.();
+
+		expect(mockFetch).toHaveBeenCalledTimes(1);
+		expect(capturedUrl).toBe('http://otel.internal:4318/v1/metrics');
+		expect(capturedHeaders['x-api-key']).toBe('secret token');
+		expect(capturedHeaders['x-tenant']).toBe('ops');
+		expect(capturedPayload).toMatchObject({
+			resourceMetrics: [
+				{
+					scopeMetrics: [
+						{
+							metrics: [
+								{
+									name: 'sharable.api.rate_limit.peak_pct',
+									unit: '%',
+									gauge: {
+										dataPoints: [{ asDouble: 78 }],
+									},
+								},
+							],
+						},
+					],
+				},
+			],
+		});
 	});
 });

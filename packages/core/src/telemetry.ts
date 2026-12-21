@@ -751,10 +751,11 @@ export class TelemetryService {
 
 	/**
 	 * Forward one strictly allowlisted operational/headroom metric to `Host.telemetry`.
-	 * Drops immediately without validation overhead when host telemetry is `'off'`.
+	 * Drops immediately without validation overhead when neither Sharable telemetry nor an operator OTLP sink is active.
 	 */
 	recordMetric(metric: TelemetryMetric): void {
-		if (this.hostMode === 'off' || !this.host.telemetry?.recordMetric) return;
-		this.host.telemetry.recordMetric(parseTelemetryMetric(metric));
+		const sink = this.host.telemetry;
+		if (!sink?.recordMetric || (this.hostMode === 'off' && !sink.hasMetricsSink)) return;
+		sink.recordMetric(parseTelemetryMetric(metric));
 	}
 }

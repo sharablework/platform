@@ -35,7 +35,8 @@ All workspace and instance identifiers are hashed locally with HMAC-SHA256 using
   # or standard convention:
   DO_NOT_TRACK=1
   ```
-- Local operational visibility (record trails, connector monitor, local Postgres rollups, and your own OpenTelemetry collector via `OTEL_EXPORTER_OTLP_ENDPOINT`) continues to work normally when outbound telemetry is `off`.
+- Local operational visibility (record trails, connector monitor, local Postgres rollups, and your own OpenTelemetry collector via `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_HEADERS` over standard OTLP/HTTP JSON `/v1/metrics`) continues to work normally when outbound Sharable telemetry is `off`.
+- On AWS cloud cells without a custom collector URL, `createCloudTelemetry` formats metrics and rollups using **CloudWatch Embedded Metric Format (EMF)** (`Namespace: Sharable/Platform`) so CloudWatch Logs extracts native metrics automatically with zero external sidecars.
 - Self-hosted operators may explicitly opt in with `SHARABLE_TELEMETRY=operational` or `SHARABLE_TELEMETRY=outcomes`.
 
 ### Hosted SaaS & dedicated cloud cells (`SHARABLE_HOST=cloud`)
@@ -161,7 +162,7 @@ Every `sharable.telemetry.v1` rollup envelope contains:
 ## Aggregation, k-Anonymity & Retention
 
 - **Pre-aggregation:** Rollups are aggregated into hourly windows inside the instance before emission.
-- **k-Anonymity (hosted analytics):** Cross-workspace product friction insights are only surfaced when a pattern affects at least **5 distinct workspaces** (`k >= 5`), focusing product engineering on systemic platform improvements rather than individual tenant activity.
+- **k-Anonymity (hosted analytics):** `aggregateCohortRollups` in `packages/metadata/src/telemetry.ts` enforces a minimum cohort threshold of **5 distinct workspaces** (`DEFAULT_K_ANONYMITY = 5`, minimum `2`) before surfacing cross-workspace product outcome or friction breakdowns (`suppressed: true` otherwise), focusing product engineering on systemic platform improvements rather than individual tenant activity.
 - **Retention:** Hourly structural rollups are retained for 90 days in operational storage; daily anonymized aggregates are kept for trend analysis.
 
 ## Verifying the Kill Switch

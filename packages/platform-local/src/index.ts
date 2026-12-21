@@ -33,9 +33,15 @@ export {
 } from './models-anthropic.ts';
 export {
 	createNoopTelemetry,
+	createOtlpMetricsExporter,
 	createRecordingTelemetry,
+	formatOtlpMetricsPayload,
+	type OtlpMetricsExporter,
+	type OtlpMetricsOptions,
+	parseOtlpHeaders,
 	type RecordingTelemetry,
 	resolveTelemetryModeFromEnv,
+	withOtlpMetrics,
 } from './telemetry.ts';
 
 export interface InProcessJobs extends JobsPort {

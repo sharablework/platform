@@ -62,6 +62,7 @@ interface WorkspaceHealthResponse {
 		trailRefused: number;
 		trailConflict: number;
 		trailError: number;
+		feedbackTags?: Record<string, number>;
 	};
 	headroom: {
 		rateLimitSignedInPeakPct: number;
@@ -319,6 +320,17 @@ export function TelemetryHealthPage({ ws }: { ws: string }) {
 							</Table.Tr>
 						</Table.Tbody>
 					</Table>
+					{report.friction.feedbackTags && Object.values(report.friction.feedbackTags).some((n) => n > 0) && (
+						<Group gap={6} wrap="wrap" mt="sm">
+							{Object.entries(report.friction.feedbackTags)
+								.filter(([, n]) => n > 0)
+								.map(([tag, n]) => (
+									<Badge key={tag} size="xs" variant="light" color={tag === 'helpful' ? 'teal' : 'orange'}>
+										{tag.replace(/_/g, ' ')}: {n}
+									</Badge>
+								))}
+						</Group>
+					)}
 				</Card>
 
 				<Card withBorder radius="md" p="md">

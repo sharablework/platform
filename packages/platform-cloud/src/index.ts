@@ -305,4 +305,10 @@ export { createCloudFrontDomains } from './domains.ts';
 export { createLambdaFunctions, zipOne } from './functions.ts';
 export { createFargateLongRuns, LONG_RUN_CONTAINER, LONG_RUN_MARKER } from './long-runs.ts';
 export { createSesMail, type SesMailConfig } from './mail.ts';
-export { type CloudTelemetryOptions, createCloudTelemetry } from './telemetry.ts';
+export {
+	type CloudTelemetryOptions,
+	createCloudTelemetry,
+	DEFAULT_CLOUDWATCH_NAMESPACE,
+	formatCloudWatchEmf,
+	formatRollupCloudWatchEmf,
+} from './telemetry.ts';

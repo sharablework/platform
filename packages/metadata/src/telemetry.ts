@@ -327,3 +327,237 @@ export function emptyHeadroomRollup(): HeadroomRollup {
 export function emptyHealthRollup(): HealthRollup {
 	return HealthRollup.parse({});
 }
+
+// ---------------------------------------------------------------------------------------------
+// Cross-workspace cohort aggregator with k-anonymity enforcement (ADR 0002, TELEMETRY.md)
+// ---------------------------------------------------------------------------------------------
+
+/** Minimum number of distinct workspaces required before surfacing cross-workspace product/friction insights. */
+export const DEFAULT_K_ANONYMITY = 5;
+
+export interface CohortOperationalSummary {
+	envelopeCount: number;
+	apiRequestsTotal: number;
+	api5xxCount: number;
+	apiLatencyP95MedianMs?: number;
+	trailsDropped: number;
+	connectorProbesPassed: number;
+	connectorProbesFailed: number;
+	rateLimitSignedInPeakPctMax: number;
+	rateLimitSignedInHits: number;
+	rateLimitAnonPeakPctMax: number;
+	rateLimitAnonHits: number;
+	aiMaxRoundsPeakMax: number;
+	aiMaxRoundsHitCount: number;
+	aiMaxTokensTruncations: number;
+	failedJobs: number;
+	functionTimeouts: number;
+	functionEgressBlocks: number;
+	connectorRateLimits: number;
+	buildFailures: number;
+}
+
+export interface CohortProductSummary {
+	contributingWorkspaces: number;
+	buildsStarted: number;
+	buildsPublished: number;
+	buildConvergencePct: number | null;
+	ttfpaMedianSec?: number;
+	appsPublishedTotal: number;
+	appsActiveNonBuilderD7: number;
+	appsActiveNonBuilderD30: number;
+	mcpProposalsCreated: number;
+	mcpProposalsConfirmed: number;
+	mcpProposalsDismissed: number;
+	mcpProposalsExpired: number;
+	aiToolErrorLoops: number;
+	aiFixWithAiInvocations: number;
+	aiPlanRefusals: number;
+	rapidRollbacks: number;
+	trailPassed: number;
+	trailRefused: number;
+	trailConflict: number;
+	trailError: number;
+	saveSuccessPct: number | null;
+	feedbackTags: FeedbackTagCounts;
+}
+
+export interface CohortTelemetryReport {
+	minWorkspaces: number;
+	workspaceCount: number;
+	suppressed: boolean;
+	suppressionReason?: 'k_anonymity_threshold';
+	operational: CohortOperationalSummary;
+	/** Present only when at least `minWorkspaces` distinct `outcomes`-tier workspaces contributed (`k >= 5`). */
+	product?: CohortProductSummary;
+}
+
+function medianOf(values: number[]): number | undefined {
+	if (!values.length) return undefined;
+	const s = [...values].sort((a, b) => a - b);
+	const mid = Math.floor(s.length / 2);
+	const m = s.length % 2 === 1 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+	return Math.round(m * 10) / 10;
+}
+
+function pctOf(n: number, d: number): number | null {
+	return d > 0 ? Math.round((n / d) * 1000) / 10 : null;
+}
+
+/**
+ * Aggregate a batch of `sharable.telemetry.v1` envelopes into a holistic cohort report with k-anonymity enforcement.
+ *
+ * - Operational health & headroom totals are always aggregated across the fleet.
+ * - Cross-workspace product outcome and friction insights are suppressed unless at least `minWorkspaces` (default 5,
+ *   minimum 2) distinct `workspaceHash` values contributed `outcomes`-tier envelopes.
+ */
+export function aggregateCohortRollups(
+	envelopes: readonly TelemetryEnvelope[],
+	opts: { minWorkspaces?: number } = {},
+): CohortTelemetryReport {
+	const minWorkspaces = opts.minWorkspaces ?? DEFAULT_K_ANONYMITY;
+	if (!Number.isInteger(minWorkspaces) || minWorkspaces < 2) {
+		throw new Error('minWorkspaces must be an integer >= 2 to enforce k-anonymity.');
+	}
+
+	const allWorkspaces = new Set<string>();
+	const outcomeWorkspaces = new Set<string>();
+	const p95Latencies: number[] = [];
+	const ttfpaValues: number[] = [];
+
+	const operational: CohortOperationalSummary = {
+		envelopeCount: 0,
+		apiRequestsTotal: 0,
+		api5xxCount: 0,
+		trailsDropped: 0,
+		connectorProbesPassed: 0,
+		connectorProbesFailed: 0,
+		rateLimitSignedInPeakPctMax: 0,
+		rateLimitSignedInHits: 0,
+		rateLimitAnonPeakPctMax: 0,
+		rateLimitAnonHits: 0,
+		aiMaxRoundsPeakMax: 0,
+		aiMaxRoundsHitCount: 0,
+		aiMaxTokensTruncations: 0,
+		failedJobs: 0,
+		functionTimeouts: 0,
+		functionEgressBlocks: 0,
+		connectorRateLimits: 0,
+		buildFailures: 0,
+	};
+
+	const feedbackTags = FeedbackTagCounts.parse({});
+	const productAcc = {
+		buildsStarted: 0,
+		buildsPublished: 0,
+		appsPublishedTotal: 0,
+		appsActiveNonBuilderD7: 0,
+		appsActiveNonBuilderD30: 0,
+		mcpProposalsCreated: 0,
+		mcpProposalsConfirmed: 0,
+		mcpProposalsDismissed: 0,
+		mcpProposalsExpired: 0,
+		aiToolErrorLoops: 0,
+		aiFixWithAiInvocations: 0,
+		aiPlanRefusals: 0,
+		rapidRollbacks: 0,
+		trailPassed: 0,
+		trailRefused: 0,
+		trailConflict: 0,
+		trailError: 0,
+	};
+
+	for (const raw of envelopes) {
+		const env = parseTelemetryEnvelope(raw);
+		operational.envelopeCount += 1;
+		if (env.workspaceHash) allWorkspaces.add(env.workspaceHash);
+
+		operational.apiRequestsTotal += env.health.apiRequestsTotal;
+		operational.api5xxCount += env.health.api5xxCount;
+		if (env.health.apiLatencyP95Ms !== undefined) p95Latencies.push(env.health.apiLatencyP95Ms);
+		operational.trailsDropped += env.health.trailsDropped;
+		operational.connectorProbesPassed += env.health.connectorProbesPassed;
+		operational.connectorProbesFailed += env.health.connectorProbesFailed;
+
+		operational.rateLimitSignedInPeakPctMax = Math.max(
+			operational.rateLimitSignedInPeakPctMax,
+			env.headroom.rateLimitSignedInPeakPct,
+		);
+		operational.rateLimitSignedInHits += env.headroom.rateLimitSignedInHits;
+		operational.rateLimitAnonPeakPctMax = Math.max(
+			operational.rateLimitAnonPeakPctMax,
+			env.headroom.rateLimitAnonPeakPct,
+		);
+		operational.rateLimitAnonHits += env.headroom.rateLimitAnonHits;
+		operational.aiMaxRoundsPeakMax = Math.max(operational.aiMaxRoundsPeakMax, env.headroom.aiMaxRoundsPeak);
+		operational.aiMaxRoundsHitCount += env.headroom.aiMaxRoundsHitCount;
+		operational.aiMaxTokensTruncations += env.headroom.aiMaxTokensTruncations;
+		operational.failedJobs += env.headroom.failedJobs;
+		operational.functionTimeouts += env.headroom.functionTimeouts;
+		operational.functionEgressBlocks += env.headroom.functionEgressBlocks;
+		operational.connectorRateLimits += env.headroom.connectorRateLimits;
+		operational.buildFailures += env.headroom.buildFailures;
+
+		if (env.tier === 'outcomes') {
+			if (env.workspaceHash) outcomeWorkspaces.add(env.workspaceHash);
+			productAcc.buildsStarted += env.outcomes.buildsStarted;
+			productAcc.buildsPublished += env.outcomes.buildsPublished;
+			if (env.outcomes.ttfpaMedianSec !== undefined) ttfpaValues.push(env.outcomes.ttfpaMedianSec);
+			productAcc.appsPublishedTotal += env.outcomes.appsPublishedTotal;
+			productAcc.appsActiveNonBuilderD7 += env.outcomes.appsActiveNonBuilderD7;
+			productAcc.appsActiveNonBuilderD30 += env.outcomes.appsActiveNonBuilderD30;
+			productAcc.mcpProposalsCreated += env.outcomes.mcpProposalsCreated;
+			productAcc.mcpProposalsConfirmed += env.outcomes.mcpProposalsConfirmed;
+			productAcc.mcpProposalsDismissed += env.outcomes.mcpProposalsDismissed;
+			productAcc.mcpProposalsExpired += env.outcomes.mcpProposalsExpired;
+
+			productAcc.aiToolErrorLoops += env.friction.aiToolErrorLoops;
+			productAcc.aiFixWithAiInvocations += env.friction.aiFixWithAiInvocations;
+			productAcc.aiPlanRefusals += env.friction.aiPlanRefusals;
+			productAcc.rapidRollbacks += env.friction.rapidRollbacks;
+			productAcc.trailPassed += env.friction.trailPassed;
+			productAcc.trailRefused += env.friction.trailRefused;
+			productAcc.trailConflict += env.friction.trailConflict;
+			productAcc.trailError += env.friction.trailError;
+
+			if (env.friction.feedbackTags) {
+				for (const tag of TELEMETRY_FEEDBACK_TAGS) {
+					feedbackTags[tag] += env.friction.feedbackTags[tag] ?? 0;
+				}
+			}
+		}
+	}
+
+	const p95Median = medianOf(p95Latencies);
+	if (p95Median !== undefined) operational.apiLatencyP95MedianMs = p95Median;
+
+	const suppressed = outcomeWorkspaces.size < minWorkspaces;
+	if (suppressed) {
+		return {
+			minWorkspaces,
+			workspaceCount: allWorkspaces.size,
+			suppressed: true,
+			suppressionReason: 'k_anonymity_threshold',
+			operational,
+		};
+	}
+
+	const totalTrails =
+		productAcc.trailPassed + productAcc.trailRefused + productAcc.trailConflict + productAcc.trailError;
+	const ttfpaMedian = medianOf(ttfpaValues);
+
+	return {
+		minWorkspaces,
+		workspaceCount: allWorkspaces.size,
+		suppressed: false,
+		operational,
+		product: {
+			contributingWorkspaces: outcomeWorkspaces.size,
+			...productAcc,
+			buildConvergencePct: pctOf(productAcc.buildsPublished, productAcc.buildsStarted),
+			...(ttfpaMedian !== undefined ? { ttfpaMedianSec: ttfpaMedian } : {}),
+			saveSuccessPct: pctOf(productAcc.trailPassed, totalTrails),
+			feedbackTags,
+		},
+	};
+}

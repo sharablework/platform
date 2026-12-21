@@ -46,9 +46,11 @@ At the same time, Sharable is a governed enterprise data platform distributed un
 
 ## Phased Rollout
 
-1. **Phase 1 — Contract, kill switch & admin controls (this ADR):**
+All three phases are implemented:
+
+1. **Phase 1 — Contract, kill switch & admin controls:**
    - Strict Zod schemas & JSON Schema export (`packages/metadata/src/telemetry.ts`), `TelemetryPort` (`packages/platform`), local/cloud adapters (`packages/platform-local`, `packages/platform-cloud`), `TelemetryService` (`packages/core/src/telemetry.ts`), Admin API routes (`/api/admin/v1/w/:ws/telemetry`), `TELEMETRY.md`, and automated kill-switch & schema tests.
-2. **Phase 2 — Local rollups, OTel & Admin Health view:**
-   - Hourly Postgres rollup job aggregating `record_trail_counts`, `usage_events`, `assistant.ts`, `rate-limit.ts`, `monitor.ts`, and `pg-boss`; OTel SDK middleware in `packages/api`; local Admin "Health & Headroom" view in `packages/web`.
-3. **Phase 3 — Hosted aggregation & micro-feedback:**
-   - Collector pipeline from hosted cells (CloudWatch EMF / ClickHouse + Grafana) with `k >= 5` workspace aggregation, plus optional enum-only feedback tags in Studio on build completion and rollback.
+2. **Phase 2 — Local rollups, live instrumentation & Admin Health view:**
+   - Hourly Postgres rollup job (`telemetry.rollup`) and live RLS-scoped `workspaceHealth` aggregator across `record_trails`, `proposals`, `app_live`, `app_versions`, `assistant_conversations`, `connections`, `connector_probes`, `function_runs`, and `audit_log`; live API/rate-limit/assistant structural observers; lazy-loaded **Admin → Health & telemetry** page (`packages/web/src/studio/TelemetryHealthPage.tsx`).
+3. **Phase 3 — OTLP/CloudWatch EMF export, `k >= 5` cohort aggregator & Studio micro-feedback:**
+   - Zero-dependency OTLP/HTTP JSON (`v1/metrics`) exporter (`OTEL_EXPORTER_OTLP_ENDPOINT`) usable even when `SHARABLE_TELEMETRY=off`; AWS CloudWatch EMF formatters (`formatCloudWatchEmf`, `formatRollupCloudWatchEmf`); pure `aggregateCohortRollups` enforcing `k >= 5` k-anonymity; and optional zero-PII 1-click enum micro-feedback bar in Build with AI (`packages/web/src/studio/MicroFeedbackBar.tsx`).
