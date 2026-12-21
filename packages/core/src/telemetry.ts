@@ -129,6 +129,9 @@ interface WorkspaceRuntimeCounters {
 	aiMaxRoundsPeak: number;
 	aiMaxRoundsHitCount: number;
 	aiMaxTokensTruncations: number;
+	connectorConnectsStarted: number;
+	connectorRateLimits: number;
+	buildFailures: number;
 	feedbackTags: FeedbackTagCounts;
 }
 
@@ -143,6 +146,9 @@ function emptyWorkspaceCounters(): WorkspaceRuntimeCounters {
 		aiMaxRoundsPeak: 0,
 		aiMaxRoundsHitCount: 0,
 		aiMaxTokensTruncations: 0,
+		connectorConnectsStarted: 0,
+		connectorRateLimits: 0,
+		buildFailures: 0,
 		feedbackTags: FeedbackTagCountsSchema.parse({}),
 	};
 }
@@ -353,6 +359,38 @@ export class TelemetryService {
 		return { recorded: parsed.data };
 	}
 
+	/** Observe an initiated connector OAuth / sign-in flow (never credentials or URLs). */
+	observeConnectorStart(workspaceId: string): void {
+		this.workspaceCounters(workspaceId).connectorConnectsStarted += 1;
+	}
+
+	/** Observe an upstream connector rate-limit response (`rate_limited`). */
+	observeConnectorRateLimit(
+		workspaceId: string,
+		connectorKind:
+			| 'salesforce'
+			| 'google_sheets'
+			| 'airtable'
+			| 'snowflake'
+			| 'supabase'
+			| 'rest'
+			| 'code'
+			| 'other' = 'other',
+	): void {
+		this.workspaceCounters(workspaceId).connectorRateLimits += 1;
+		this.recordMetric({
+			name: 'connector.rate_limited',
+			value: 1,
+			unit: 'count',
+			tags: { connectorKind },
+		});
+	}
+
+	/** Observe a failed customer code build (function/connector/component). */
+	observeBuildFailure(workspaceId: string): void {
+		this.workspaceCounters(workspaceId).buildFailures += 1;
+	}
+
 	// ---------------------------------------------------------------------------------------------
 	// Workspace Admin settings & payload inspection
 	// ---------------------------------------------------------------------------------------------
@@ -446,111 +484,169 @@ export class TelemetryService {
 				: this.db.systemRead('telemetry-rollup').run(fn);
 
 		const dbData = await queryDb(async (tx) => {
-			const [
-				buildsStartedRow,
-				buildsPublishedRow,
-				appsPublishedRow,
-				trailOutcomeRows,
-				activeAppsD7Row,
-				activeAppsD30Row,
-				proposalRows,
-				connectionsCompletedRow,
-				probeRows,
-				rollbackRows,
-				failedFunctionRows,
-			] = await Promise.all([
-				tx
-					.selectFrom('assistant_conversations')
-					.select(sql<number>`count(*)::int`.as('n'))
-					.where('workspace_id', '=', workspaceId)
-					.where('created_at', '>=', since)
-					.executeTakeFirst(),
-				tx
-					.selectFrom('app_versions')
-					.select(sql<number>`count(*)::int`.as('n'))
-					.where('workspace_id', '=', workspaceId)
-					.where('created_at', '>=', since)
-					.executeTakeFirst(),
-				tx
-					.selectFrom('app_live')
-					.select(sql<number>`count(distinct app_id)::int`.as('n'))
-					.where('workspace_id', '=', workspaceId)
-					.executeTakeFirst(),
-				tx
-					.selectFrom('record_trails')
-					.select(['outcome', sql<number>`count(*)::int`.as('n')])
-					.where('workspace_id', '=', workspaceId)
-					.where('started_at', '>=', since)
-					.groupBy('outcome')
-					.execute(),
-				tx
-					.selectFrom('record_trails')
-					.select(sql<number>`count(distinct app)::int`.as('n'))
-					.where('workspace_id', '=', workspaceId)
-					.where('started_at', '>=', d7Since)
-					.where('app', '!=', '')
-					.where('principal_kind', 'in', ['member', 'guest', 'public', 'apiKey'])
-					.executeTakeFirst(),
-				tx
-					.selectFrom('record_trails')
-					.select(sql<number>`count(distinct app)::int`.as('n'))
-					.where('workspace_id', '=', workspaceId)
-					.where('started_at', '>=', d30Since)
-					.where('app', '!=', '')
-					.where('principal_kind', 'in', ['member', 'guest', 'public', 'apiKey'])
-					.executeTakeFirst(),
-				tx
-					.selectFrom('proposals')
-					.select(['status', sql<number>`count(*)::int`.as('n')])
-					.where('workspace_id', '=', workspaceId)
-					.where('created_at', '>=', since)
-					.groupBy('status')
-					.execute(),
-				tx
-					.selectFrom('connections')
-					.select(sql<number>`count(*)::int`.as('n'))
-					.where('workspace_id', '=', workspaceId)
-					.where('status', '=', 'active')
-					.where('created_at', '>=', since)
-					.executeTakeFirst(),
-				tx
-					.selectFrom('connector_probes')
-					.select(['ok', sql<number>`count(*)::int`.as('n')])
-					.where('workspace_id', '=', workspaceId)
-					.where('at', '>=', since)
-					.groupBy('ok')
-					.execute(),
-				tx
-					.selectFrom('audit_log')
-					.select(sql<number>`count(*)::int`.as('n'))
-					.where('workspace_id', '=', workspaceId)
-					.where('action', '=', 'app.rollback')
-					.where('at', '>=', since)
-					.executeTakeFirst(),
-				tx
-					.selectFrom('function_runs')
-					.select('error')
-					.where('workspace_id', '=', workspaceId)
-					.where('status', '=', 'failed')
-					.where('started_at', '>=', since)
-					.limit(500)
-					.execute(),
-			]);
+			const buildsStartedRow = await tx
+				.selectFrom('assistant_conversations')
+				.select(sql<number>`count(*)::int`.as('n'))
+				.where('workspace_id', '=', workspaceId)
+				.where('created_at', '>=', since)
+				.executeTakeFirst();
+			const buildsPublishedRow = await tx
+				.selectFrom('app_versions')
+				.select(sql<number>`count(*)::int`.as('n'))
+				.where('workspace_id', '=', workspaceId)
+				.where('created_at', '>=', since)
+				.executeTakeFirst();
+			const appsPublishedRow = await tx
+				.selectFrom('app_live')
+				.select(sql<number>`count(distinct app_id)::int`.as('n'))
+				.where('workspace_id', '=', workspaceId)
+				.executeTakeFirst();
+			const ttfpaRows = await tx
+				.selectFrom('app_versions')
+				.innerJoin('definitions', (join) =>
+					join
+						.onRef('definitions.workspace_id', '=', 'app_versions.workspace_id')
+						.onRef('definitions.id', '=', 'app_versions.app_id'),
+				)
+				.select(
+					sql<number>`greatest(0, extract(epoch from (app_versions.created_at - definitions.created_at)))::float8`.as(
+						'sec',
+					),
+				)
+				.where('app_versions.workspace_id', '=', workspaceId)
+				.where('app_versions.number', '=', 1)
+				.where('app_versions.created_at', '>=', since)
+				.execute();
+			const trailOutcomeRows = await tx
+				.selectFrom('record_trails')
+				.select(['outcome', sql<number>`count(*)::int`.as('n')])
+				.where('workspace_id', '=', workspaceId)
+				.where('started_at', '>=', since)
+				.groupBy('outcome')
+				.execute();
+			const retryBurstRes = await sql<{ n: number }>`
+				select count(*)::int as n from (
+					select principal, stopped_at, date_trunc('minute', started_at) as bucket
+					from record_trails
+					where workspace_id = ${workspaceId}
+						and started_at >= ${since}
+						and outcome in ('refused', 'conflict')
+						and stopped_at is not null
+					group by principal, stopped_at, date_trunc('minute', started_at)
+					having count(*) >= 3
+				) bursts
+			`.execute(tx);
+			const activeAppsD7Row = await tx
+				.selectFrom('record_trails')
+				.select(sql<number>`count(distinct app)::int`.as('n'))
+				.where('workspace_id', '=', workspaceId)
+				.where('started_at', '>=', d7Since)
+				.where('app', '!=', '')
+				.where('principal_kind', 'in', ['member', 'guest', 'public', 'apiKey'])
+				.executeTakeFirst();
+			const activeAppsD30Row = await tx
+				.selectFrom('record_trails')
+				.select(sql<number>`count(distinct app)::int`.as('n'))
+				.where('workspace_id', '=', workspaceId)
+				.where('started_at', '>=', d30Since)
+				.where('app', '!=', '')
+				.where('principal_kind', 'in', ['member', 'guest', 'public', 'apiKey'])
+				.executeTakeFirst();
+			const proposalRows = await tx
+				.selectFrom('proposals')
+				.select(['status', sql<number>`count(*)::int`.as('n')])
+				.where('workspace_id', '=', workspaceId)
+				.where('created_at', '>=', since)
+				.groupBy('status')
+				.execute();
+			const connectionsCompletedRow = await tx
+				.selectFrom('connections')
+				.select(sql<number>`count(*)::int`.as('n'))
+				.where('workspace_id', '=', workspaceId)
+				.where('status', '=', 'active')
+				.where('created_at', '>=', since)
+				.executeTakeFirst();
+			const probeRows = await tx
+				.selectFrom('connector_probes')
+				.select(['ok', sql<number>`count(*)::int`.as('n')])
+				.where('workspace_id', '=', workspaceId)
+				.where('at', '>=', since)
+				.groupBy('ok')
+				.execute();
+			const rapidRollbackRes = await sql<{ n: number }>`
+				select count(*)::int as n
+				from audit_log rb
+				where rb.workspace_id = ${workspaceId}
+					and rb.action = 'app.rollback'
+					and rb.at >= ${since}
+					and exists (
+						select 1 from audit_log pub
+						where pub.workspace_id = rb.workspace_id
+							and pub.action = 'app.publish'
+							and pub.target_id = rb.target_id
+							and pub.at <= rb.at
+							and pub.at >= rb.at - interval '15 minutes'
+					)
+			`.execute(tx);
+			const failedFunctionRows = await tx
+				.selectFrom('function_runs')
+				.select('error')
+				.where('workspace_id', '=', workspaceId)
+				.where('status', '=', 'failed')
+				.where('started_at', '>=', since)
+				.limit(500)
+				.execute();
 
 			return {
 				buildsStarted: Number(buildsStartedRow?.n ?? 0),
 				buildsPublished: Number(buildsPublishedRow?.n ?? 0),
 				appsPublishedTotal: Number(appsPublishedRow?.n ?? 0),
+				ttfpaSeconds: ttfpaRows.map((r) => Number(r.sec)).filter((n) => Number.isFinite(n) && n >= 0),
 				trailOutcomeRows,
+				saveRetryBursts: Number(retryBurstRes.rows[0]?.n ?? 0),
 				appsActiveD7: Number(activeAppsD7Row?.n ?? 0),
 				appsActiveD30: Number(activeAppsD30Row?.n ?? 0),
 				proposalRows,
 				connectionsCompleted: Number(connectionsCompletedRow?.n ?? 0),
 				probeRows,
-				rollbacks: Number(rollbackRows?.n ?? 0),
+				rapidRollbacks: Number(rapidRollbackRes.rows[0]?.n ?? 0),
 				failedFunctionRows,
 			};
 		});
+
+		// System-level operational counters (abandoned OAuth states + pg-boss queue health), degraded safely to 0.
+		const connectorOauthAbandons = await this.db
+			.systemRead('telemetry-oauth-abandons')
+			.run((tx) =>
+				tx
+					.selectFrom('connection_states')
+					.select(sql<number>`count(*)::int`.as('n'))
+					.where('workspace_id', '=', workspaceId)
+					.where('expires_at', '<=', now)
+					.where('expires_at', '>=', since)
+					.executeTakeFirst(),
+			)
+			.then((r) => Number(r?.n ?? 0))
+			.catch(() => 0);
+
+		const jobHealth = await this.db
+			.systemRead('telemetry-pgboss-health')
+			.run(async (tx) => {
+				const failed = await sql<{ n: number }>`
+					select count(*)::int as n from pgboss.job
+					where state = 'failed' and completed_on >= ${since}
+				`.execute(tx);
+				const lag = await sql<{ lag: number | null }>`
+					select max(extract(epoch from (now() - start_after)))::float8 as lag
+					from pgboss.job
+					where state = 'created' and start_after <= now()
+				`.execute(tx);
+				return {
+					failedJobs: Number(failed.rows[0]?.n ?? 0),
+					jobQueueMaxLagSec: Math.max(0, Math.round(Number(lag.rows[0]?.lag ?? 0) * 10) / 10),
+				};
+			})
+			.catch(() => ({ failedJobs: 0, jobQueueMaxLagSec: 0 }));
 
 		const trailCounts = { ok: 0, refused: 0, conflict: 0, error: 0 };
 		for (const row of dbData.trailOutcomeRows) {
@@ -590,11 +686,14 @@ export class TelemetryService {
 		const wsCounters = this.byWorkspace.get(workspaceId) ?? emptyWorkspaceCounters();
 		const hasFeedback = Object.values(wsCounters.feedbackTags).some((n) => n > 0);
 		const sortedLatencies = [...this.apiLatencies].sort((a, b) => a - b);
+		const sortedTtfpa = [...dbData.ttfpaSeconds].sort((a, b) => a - b);
+		const ttfpaMedianSec = percentile(sortedTtfpa, 50);
 
 		const outcomes: OutcomeRollup = {
 			...emptyOutcomeRollup(),
 			buildsStarted: dbData.buildsStarted,
 			buildsPublished: dbData.buildsPublished,
+			...(ttfpaMedianSec !== undefined ? { ttfpaMedianSec } : {}),
 			appsPublishedTotal: dbData.appsPublishedTotal,
 			appsActiveNonBuilderD7: dbData.appsActiveD7,
 			appsActiveNonBuilderD30: dbData.appsActiveD30,
@@ -602,6 +701,7 @@ export class TelemetryService {
 			mcpProposalsConfirmed: mcpConfirmed,
 			mcpProposalsDismissed: mcpDismissed,
 			mcpProposalsExpired: mcpExpired,
+			connectorConnectsStarted: wsCounters.connectorConnectsStarted,
 			connectorConnectsCompleted: dbData.connectionsCompleted,
 		};
 
@@ -609,11 +709,13 @@ export class TelemetryService {
 			...emptyFrictionRollup(),
 			aiToolErrorLoops: wsCounters.aiToolErrorLoops,
 			aiPlanRefusals: wsCounters.aiPlanRefusals,
-			rapidRollbacks: dbData.rollbacks,
+			rapidRollbacks: dbData.rapidRollbacks,
 			trailPassed: trailCounts.ok,
 			trailRefused: trailCounts.refused,
 			trailConflict: trailCounts.conflict,
 			trailError: trailCounts.error,
+			saveRetryBursts: dbData.saveRetryBursts,
+			connectorOauthAbandons,
 			...(hasFeedback ? { feedbackTags: { ...wsCounters.feedbackTags } } : {}),
 		};
 
@@ -626,8 +728,12 @@ export class TelemetryService {
 			aiMaxRoundsPeak: wsCounters.aiMaxRoundsPeak,
 			aiMaxRoundsHitCount: wsCounters.aiMaxRoundsHitCount,
 			aiMaxTokensTruncations: wsCounters.aiMaxTokensTruncations,
+			jobQueueMaxLagSec: jobHealth.jobQueueMaxLagSec,
+			failedJobs: jobHealth.failedJobs,
 			functionTimeouts,
 			functionEgressBlocks,
+			connectorRateLimits: wsCounters.connectorRateLimits,
+			buildFailures: wsCounters.buildFailures,
 		};
 
 		const p50 = percentile(sortedLatencies, 50);

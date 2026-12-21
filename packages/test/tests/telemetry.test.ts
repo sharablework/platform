@@ -63,12 +63,20 @@ describe('platform telemetry — self-hosted kill switch (default off)', () => {
 		const pub = await admin.request('POST', `/api/admin/v1/w/${wsSlug}/apps/crm/publish`, { note: 'v1' });
 		expect(pub.status).toBeLessThan(300);
 
-		// Drive one passing read trail and one refused write trail (missing required field).
+		// Drive one passing read trail and three consecutive refused write trails (triggers saveRetryBursts).
 		const listRes = await admin.request('GET', `/api/w/${wsSlug}/apps/crm/v1/deal?limit=1`);
 		expect(listRes.status).toBe(200);
-		const badWrite = await admin.request('POST', `/api/w/${wsSlug}/apps/crm/v1/deal`, { amount: -100 });
-		expect(badWrite.status).toBe(422);
+		for (let i = 0; i < 3; i++) {
+			const badWrite = await admin.request('POST', `/api/w/${wsSlug}/apps/crm/v1/deal`, { amount: -100 });
+			expect(badWrite.status).toBe(422);
+		}
 		await env.server.core.trails.flush();
+
+		// Publish a v2 and immediately roll back to v1 (< 15 min) to verify rapidRollbacks detection.
+		const pub2 = await admin.request('POST', `/api/admin/v1/w/${wsSlug}/apps/crm/publish`, { note: 'v2' });
+		expect(pub2.status).toBeLessThan(300);
+		const rb = await admin.request('POST', `/api/admin/v1/w/${wsSlug}/apps/crm/rollback`, { number: 1 });
+		expect(rb.status).toBeLessThan(300);
 
 		// Record a valid structured feedback tag and verify invalid/free-text tags are rejected.
 		const goodTag = await admin.request('POST', `/api/admin/v1/w/${wsSlug}/telemetry/feedback`, { tag: 'too_slow' });
@@ -84,9 +92,12 @@ describe('platform telemetry — self-hosted kill switch (default off)', () => {
 		expect(health.status).toBe(200);
 		expect(health.body.window.durationSeconds).toBe(3600);
 		expect(health.body.outcomes.appsPublishedTotal).toBeGreaterThanOrEqual(1);
-		expect(health.body.outcomes.buildsPublished).toBeGreaterThanOrEqual(1);
+		expect(health.body.outcomes.buildsPublished).toBeGreaterThanOrEqual(2);
+		expect(health.body.outcomes.ttfpaMedianSec).toBeGreaterThanOrEqual(0);
 		expect(health.body.friction.trailPassed).toBeGreaterThanOrEqual(1);
-		expect(health.body.friction.trailRefused).toBeGreaterThanOrEqual(1);
+		expect(health.body.friction.trailRefused).toBeGreaterThanOrEqual(3);
+		expect(health.body.friction.saveRetryBursts).toBeGreaterThanOrEqual(1);
+		expect(health.body.friction.rapidRollbacks).toBeGreaterThanOrEqual(1);
 		expect(health.body.friction.feedbackTags.too_slow).toBe(1);
 		expect(health.body.health.apiRequestsTotal).toBeGreaterThan(0);
 		expect(health.body.health.apiLatencyP95Ms).toBeGreaterThanOrEqual(0);

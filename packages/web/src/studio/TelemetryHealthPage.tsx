@@ -45,6 +45,7 @@ interface WorkspaceHealthResponse {
 	outcomes: {
 		buildsStarted: number;
 		buildsPublished: number;
+		ttfpaMedianSec?: number;
 		appsPublishedTotal: number;
 		appsActiveNonBuilderD7: number;
 		appsActiveNonBuilderD30: number;
@@ -52,6 +53,7 @@ interface WorkspaceHealthResponse {
 		mcpProposalsConfirmed: number;
 		mcpProposalsDismissed: number;
 		mcpProposalsExpired: number;
+		connectorConnectsStarted: number;
 		connectorConnectsCompleted: number;
 	};
 	friction: {
@@ -62,6 +64,8 @@ interface WorkspaceHealthResponse {
 		trailRefused: number;
 		trailConflict: number;
 		trailError: number;
+		saveRetryBursts: number;
+		connectorOauthAbandons: number;
 		feedbackTags?: Record<string, number>;
 	};
 	headroom: {
@@ -72,8 +76,12 @@ interface WorkspaceHealthResponse {
 		aiMaxRoundsPeak: number;
 		aiMaxRoundsHitCount: number;
 		aiMaxTokensTruncations: number;
+		jobQueueMaxLagSec: number;
+		failedJobs: number;
 		functionTimeouts: number;
 		functionEgressBlocks: number;
+		connectorRateLimits: number;
+		buildFailures: number;
 	};
 	health: {
 		apiRequestsTotal: number;
@@ -291,6 +299,8 @@ export function TelemetryHealthPage({ ws }: { ws: string }) {
 								<Table.Td>App versions published</Table.Td>
 								<Table.Td ta="right" fw={600}>
 									{report.outcomes.buildsPublished}
+									{report.outcomes.ttfpaMedianSec !== undefined &&
+										` · median ${Math.round(report.outcomes.ttfpaMedianSec)}s to 1st publish`}
 								</Table.Td>
 							</Table.Tr>
 							<Table.Tr>
@@ -307,7 +317,7 @@ export function TelemetryHealthPage({ ws }: { ws: string }) {
 								</Table.Td>
 							</Table.Tr>
 							<Table.Tr>
-								<Table.Td>Rollbacks in window</Table.Td>
+								<Table.Td>Rapid rollbacks (&lt;15m after publish)</Table.Td>
 								<Table.Td ta="right" fw={600}>
 									{report.friction.rapidRollbacks}
 								</Table.Td>
@@ -316,6 +326,12 @@ export function TelemetryHealthPage({ ws }: { ws: string }) {
 								<Table.Td>Refused / conflicted record writes</Table.Td>
 								<Table.Td ta="right" fw={600}>
 									{report.friction.trailRefused} / {report.friction.trailConflict}
+								</Table.Td>
+							</Table.Tr>
+							<Table.Tr>
+								<Table.Td>Save retry bursts (&ge;3 refusals in 60s)</Table.Td>
+								<Table.Td ta="right" fw={600}>
+									{report.friction.saveRetryBursts}
 								</Table.Td>
 							</Table.Tr>
 						</Table.Tbody>
@@ -370,6 +386,12 @@ export function TelemetryHealthPage({ ws }: { ws: string }) {
 								<Table.Td>Function timeouts / egress blocks</Table.Td>
 								<Table.Td ta="right" fw={600}>
 									{report.headroom.functionTimeouts} / {report.headroom.functionEgressBlocks}
+								</Table.Td>
+							</Table.Tr>
+							<Table.Tr>
+								<Table.Td>Background job lag / failed jobs</Table.Td>
+								<Table.Td ta="right" fw={600}>
+									{report.headroom.jobQueueMaxLagSec}s / {report.headroom.failedJobs}
 								</Table.Td>
 							</Table.Tr>
 							<Table.Tr>

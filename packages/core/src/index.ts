@@ -255,6 +255,11 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 		if (kind === 'connector') connections.forget(ws);
 		if (kind === 'function') events.forget(ws);
 	};
+	const telemetry = new TelemetryService(db, host, {
+		...opts.telemetry,
+		trailsDropped: () => trails.dropped,
+	});
+	connections.onConnectStart = (ws) => telemetry.observeConnectorStart(ws);
 	return {
 		db,
 		host,
@@ -265,10 +270,7 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 		events,
 		exports: new ExportsService(db, host, records, workspaces),
 		privacy,
-		telemetry: new TelemetryService(db, host, {
-			...opts.telemetry,
-			trailsDropped: () => trails.dropped,
-		}),
+		telemetry,
 		monitor: new MonitorService(db, host, connections),
 		identity: new IdentityService(db),
 		groups: new GroupsService(db),
