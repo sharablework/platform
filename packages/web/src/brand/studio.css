@@ -1,58 +1,65 @@
 /*
- * The Sharable brand in Workspace, Build with AI and admin pages (D50). Outside any cascade layer, so it wins over Mantine's.
+ * The Sharable brand ("Golden Hour") in Workspace, Build with AI and admin pages (D50). Outside any cascade layer, so
+ * it wins over Mantine's.
  *
  * Mantine's body colour is the colour of cards and panels (white, or #211426 in dark mode); the surround behind them
  * defaults to Sunset Mist (configurable per workspace in Workspace → Appearance) so Sharable's chrome stays distinct
- * from the `#faf7f5` / `#160c1a` app card inside.
+ * from the `#fffbf8` / `#160c1a` app card inside.
  */
 :root[data-mantine-color-scheme="light"] {
-	--sharable-canvas: #f0eff3;
-	--sharable-surround: linear-gradient(155deg, #f2ebf5 0%, #ebf2f6 52%, #f4ede5 100%);
+	--sharable-canvas: #f3eff7;
+	--sharable-surround: linear-gradient(145deg, #f5eaff 0%, #e9f6ff 52%, #fff1e4 100%);
+	--sharable-cta-bg: linear-gradient(135deg, #a8329b 0%, #c83e9e 100%);
+	--sharable-cta-hover: linear-gradient(135deg, #942988 0%, #b8328f 100%);
+	--sharable-focus: #009ebf;
 }
 :root[data-mantine-color-scheme="dark"] {
-	--sharable-canvas: #131119;
-	--sharable-surround: linear-gradient(155deg, #170d1e 0%, #0e141c 55%, #191215 100%);
+	--sharable-canvas: #17121e;
+	--sharable-surround: linear-gradient(145deg, #20102b 0%, #111b26 54%, #24161a 100%);
+	--sharable-cta-bg: linear-gradient(135deg, #b844ab 0%, #d250b0 100%);
+	--sharable-cta-hover: linear-gradient(135deg, #a8329b 0%, #c23d9c 100%);
+	--sharable-focus: #57d8f8;
 }
 
 :root[data-mantine-color-scheme="light"][data-surround="plum-mist"] {
-	--sharable-canvas: #efe9f3;
-	--sharable-surround: #efe9f3;
+	--sharable-canvas: #f3e9fa;
+	--sharable-surround: linear-gradient(145deg, #f5ebfc 0%, #f1e6f9 55%, #faedf7 100%);
 }
 :root[data-mantine-color-scheme="dark"][data-surround="plum-mist"] {
-	--sharable-canvas: #0f0813;
-	--sharable-surround: #0f0813;
+	--sharable-canvas: #180c22;
+	--sharable-surround: linear-gradient(145deg, #1b0e26 0%, #150b1f 100%);
 }
 
 :root[data-mantine-color-scheme="light"][data-surround="cool-slate"] {
-	--sharable-canvas: #eceff4;
-	--sharable-surround: #eceff4;
+	--sharable-canvas: #ecf0f6;
+	--sharable-surround: linear-gradient(150deg, #eff3f8 0%, #e8eef5 100%);
 }
 :root[data-mantine-color-scheme="dark"][data-surround="cool-slate"] {
-	--sharable-canvas: #0e1116;
-	--sharable-surround: #0e1116;
+	--sharable-canvas: #0e1218;
+	--sharable-surround: #0e1218;
 }
 
 :root[data-mantine-color-scheme="light"][data-surround="warm-linen"] {
-	--sharable-canvas: #efeae2;
-	--sharable-surround: #efeae2;
+	--sharable-canvas: #f8efe5;
+	--sharable-surround: linear-gradient(145deg, #fbf0e1 0%, #f8ece5 56%, #f8ebf0 100%);
 }
 :root[data-mantine-color-scheme="dark"][data-surround="warm-linen"] {
-	--sharable-canvas: #14100d;
-	--sharable-surround: #14100d;
+	--sharable-canvas: #1c1411;
+	--sharable-surround: linear-gradient(145deg, #1e1610 0%, #1a1214 100%);
 }
 
 :root[data-mantine-color-scheme="light"][data-surround="sky-wash"] {
-	--sharable-canvas: #eaf2f6;
-	--sharable-surround: #eaf2f6;
+	--sharable-canvas: #e8f6fd;
+	--sharable-surround: linear-gradient(145deg, #e5f6ff 0%, #e8faf5 56%, #ecf7ff 100%);
 }
 :root[data-mantine-color-scheme="dark"][data-surround="sky-wash"] {
-	--sharable-canvas: #0c1319;
-	--sharable-surround: #0c1319;
+	--sharable-canvas: #0f1d24;
+	--sharable-surround: linear-gradient(145deg, #0e1c26 0%, #0f201e 100%);
 }
 
 :root[data-mantine-color-scheme="light"][data-surround="paper"] {
-	--sharable-canvas: #faf7f5;
-	--sharable-surround: #faf7f5;
+	--sharable-canvas: #fffbf8;
+	--sharable-surround: #fffbf8;
 }
 :root[data-mantine-color-scheme="dark"][data-surround="paper"] {
 	--sharable-canvas: #160c1a;
@@ -69,16 +76,16 @@ body {
 }
 
 /*
- * The landing page and the sign-in panel (§10.9): a 70s sunset in the logo's colours. Soft curved bands rise from the
- * bottom (marigold, crimson, orchid, sky) into the paper at the top, with a light halo behind the prompt so it stays
- * the focus. Hues next to each other in the bands are neighbours on the colour wheel, so they blend without mud.
+ * The landing page and the sign-in panel (§10.9): a Golden Hour 70s sunset in the brand's colours. Soft curved bands
+ * rise from the bottom (marigold, crimson, orchid, sky) into the paper at the top, with a light halo behind the prompt
+ * so it stays the focus. Hues next to each other in the bands are neighbours on the colour wheel, so they blend without mud.
  */
 .sharable-hero {
-	--hero-marigold: #f4b35e;
-	--hero-crimson: #e8577a;
-	--hero-orchid: #c779c0;
-	--hero-sky: #6cc3e2;
-	--hero-halo: rgb(255 255 255 / 0.75);
+	--hero-marigold: #ffc85e;
+	--hero-crimson: #ff6b93;
+	--hero-orchid: #d480f2;
+	--hero-sky: #75dcff;
+	--hero-halo: rgb(255 255 255 / 0.76);
 	background:
 		radial-gradient(34% 22% at 50% 52%, var(--hero-halo), transparent 75%),
 		radial-gradient(
@@ -106,30 +113,41 @@ body {
 		var(--sharable-canvas);
 }
 :root[data-mantine-color-scheme="dark"] .sharable-hero {
-	--hero-marigold: #8a5a22;
-	--hero-crimson: #7d2340;
-	--hero-orchid: #5a2a5c;
-	--hero-sky: #1f4a5e;
-	--hero-halo: rgb(22 12 26 / 0.6);
+	--hero-marigold: #966323;
+	--hero-crimson: #94294c;
+	--hero-orchid: #6d2e7d;
+	--hero-sky: #1e5670;
+	--hero-halo: rgb(22 12 26 / 0.58);
 }
 
-/* The prompt box: white (or the card colour) on the glow, softly lifted. */
+/* The prompt box: white (or the card colour) on the glow, softly lifted with plum-tinted elevation. */
 .sharable-prompt {
 	background: var(--mantine-color-body);
 	border: 1px solid var(--mantine-color-default-border);
 	border-radius: 24px;
 	box-shadow:
-		0 24px 60px -24px rgb(56 21 64 / 0.35),
-		0 2px 6px rgb(56 21 64 / 0.06);
+		0 24px 60px -24px rgb(107 38 153 / 0.34),
+		0 2px 8px rgb(40 15 50 / 0.06);
 	transition:
 		box-shadow 150ms ease,
 		border-color 150ms ease;
 }
 .sharable-prompt:focus-within {
-	border-color: #34b0d8;
+	border-color: #2ccdf5;
 	box-shadow:
-		0 24px 60px -24px rgb(56 21 64 / 0.4),
-		0 0 0 3px rgb(52 176 216 / 0.25);
+		0 24px 60px -24px rgb(107 38 153 / 0.4),
+		0 0 0 3px rgb(44 205 245 / 0.3);
+}
+:root[data-mantine-color-scheme="dark"] .sharable-prompt {
+	box-shadow:
+		0 24px 60px -24px rgb(0 0 0 / 0.6),
+		0 2px 6px rgb(0 0 0 / 0.3);
+}
+:root[data-mantine-color-scheme="dark"] .sharable-prompt:focus-within {
+	border-color: #57d8f8;
+	box-shadow:
+		0 24px 60px -24px rgb(0 0 0 / 0.7),
+		0 0 0 3px rgb(87 216 248 / 0.32);
 }
 
 /* Everything you can click shows the hand (Mantine and the browser default buttons to the arrow). Disabled ones don't. */
@@ -175,8 +193,13 @@ body {
 .sharable-preview-card {
 	overflow: hidden;
 	box-shadow:
-		0 1px 2px rgb(38 16 41 / 0.04),
-		0 8px 24px -12px rgb(38 16 41 / 0.12);
+		0 2px 6px rgb(40 15 50 / 0.05),
+		0 14px 32px -14px rgb(107 38 153 / 0.18);
+}
+:root[data-mantine-color-scheme="dark"] .sharable-preview-card {
+	box-shadow:
+		0 2px 6px rgb(0 0 0 / 0.3),
+		0 18px 38px -14px rgb(0 0 0 / 0.55);
 }
 
 /* The Build with AI left chat pane: glides smoothly between its resized width and the collapsed 52px icon rail. */
@@ -332,7 +355,7 @@ body {
 	color: var(--mantine-color-text);
 }
 .sharable-breadcrumb-link:focus-visible {
-	outline: 2px solid #34b0d8;
+	outline: 2px solid var(--sharable-focus);
 	outline-offset: 2px;
 }
 
@@ -353,7 +376,7 @@ body {
 	background-color: var(--mantine-color-default-hover);
 }
 .sharable-logo-link:focus-visible {
-	outline: 2px solid #34b0d8;
+	outline: 2px solid var(--sharable-focus);
 	outline-offset: 2px;
 }
 
@@ -439,7 +462,7 @@ body {
 	font-family: var(--mantine-font-family);
 }
 .sharable-arch-grid-dot {
-	fill: rgb(56 21 64 / 0.11);
+	fill: rgb(93 33 130 / 0.11);
 }
 :root[data-mantine-color-scheme="dark"] .sharable-arch-grid-dot {
 	fill: rgb(255 255 255 / 0.08);
@@ -448,36 +471,36 @@ body {
 	stroke-width: 1;
 }
 .sharable-arch-zone-plum {
-	fill: rgb(118 54 148 / 0.06);
-	stroke: rgb(118 54 148 / 0.24);
+	fill: rgb(168 50 155 / 0.06);
+	stroke: rgb(168 50 155 / 0.25);
 }
 .sharable-arch-zone-sky {
-	fill: rgb(52 176 216 / 0.07);
-	stroke: rgb(52 176 216 / 0.28);
+	fill: rgb(44 205 245 / 0.08);
+	stroke: rgb(44 205 245 / 0.32);
 }
 .sharable-arch-zone-mint {
-	fill: rgb(44 181 115 / 0.06);
-	stroke: rgb(44 181 115 / 0.26);
+	fill: rgb(34 217 138 / 0.07);
+	stroke: rgb(34 217 138 / 0.3);
 }
 .sharable-arch-zone-amber {
-	fill: rgb(240 165 54 / 0.07);
-	stroke: rgb(240 165 54 / 0.3);
+	fill: rgb(255 196 94 / 0.1);
+	stroke: rgb(255 196 94 / 0.4);
 }
 :root[data-mantine-color-scheme="dark"] .sharable-arch-zone-plum {
-	fill: rgb(186 124 214 / 0.09);
-	stroke: rgb(186 124 214 / 0.28);
+	fill: rgb(217 142 245 / 0.1);
+	stroke: rgb(217 142 245 / 0.3);
 }
 :root[data-mantine-color-scheme="dark"] .sharable-arch-zone-sky {
-	fill: rgb(52 176 216 / 0.1);
-	stroke: rgb(52 176 216 / 0.3);
+	fill: rgb(87 216 248 / 0.1);
+	stroke: rgb(87 216 248 / 0.3);
 }
 :root[data-mantine-color-scheme="dark"] .sharable-arch-zone-mint {
-	fill: rgb(44 181 115 / 0.09);
-	stroke: rgb(44 181 115 / 0.28);
+	fill: rgb(66 230 158 / 0.1);
+	stroke: rgb(66 230 158 / 0.3);
 }
 :root[data-mantine-color-scheme="dark"] .sharable-arch-zone-amber {
-	fill: rgb(240 165 54 / 0.09);
-	stroke: rgb(240 165 54 / 0.3);
+	fill: rgb(255 201 107 / 0.1);
+	stroke: rgb(255 201 107 / 0.32);
 }
 .sharable-arch-zone-label {
 	font-size: 10px;
@@ -494,11 +517,11 @@ body {
 		fill 120ms ease;
 }
 .sharable-arch-card-primary {
-	stroke: rgb(44 181 115 / 0.55);
+	stroke: rgb(34 217 138 / 0.58);
 	stroke-width: 1.5;
 }
 .sharable-arch-card-plum {
-	stroke: rgb(118 54 148 / 0.4);
+	stroke: rgb(168 50 155 / 0.42);
 }
 .sharable-arch-node {
 	cursor: pointer;
@@ -532,12 +555,12 @@ body {
 	stroke-width: 1;
 }
 .sharable-arch-pill-plum {
-	fill: rgb(118 54 148 / 0.12);
-	stroke: rgb(118 54 148 / 0.25);
+	fill: rgb(168 50 155 / 0.12);
+	stroke: rgb(168 50 155 / 0.26);
 }
 .sharable-arch-pill-mint {
-	fill: rgb(44 181 115 / 0.14);
-	stroke: rgb(44 181 115 / 0.28);
+	fill: rgb(34 217 138 / 0.15);
+	stroke: rgb(34 217 138 / 0.3);
 }
 .sharable-arch-pill-text {
 	font-size: 10.5px;
@@ -599,7 +622,7 @@ body {
 	background: var(--mantine-color-body);
 	color: inherit;
 	text-decoration: none;
-	box-shadow: 0 1px 2px rgb(38 16 41 / 0.03);
+	box-shadow: 0 2px 6px rgb(40 15 50 / 0.04);
 	transition:
 		transform 150ms ease,
 		box-shadow 150ms ease,
@@ -609,11 +632,11 @@ body {
 	transform: translateY(-2px);
 	border-color: var(--mantine-primary-color-light-color);
 	box-shadow:
-		0 8px 20px -10px rgb(38 16 41 / 0.16),
-		0 2px 6px rgb(38 16 41 / 0.05);
+		0 14px 28px -14px rgb(107 38 153 / 0.24),
+		0 2px 6px rgb(40 15 50 / 0.06);
 }
 .sharable-project-card:focus-visible {
-	outline: 2px solid #34b0d8;
+	outline: 2px solid var(--sharable-focus);
 	outline-offset: 2px;
 }
 .sharable-project-card-arrow {
@@ -648,22 +671,22 @@ body {
 @property --hero-a {
 	syntax: "<color>";
 	inherits: false;
-	initial-value: #f4b35e;
+	initial-value: #ffc85e;
 }
 @property --hero-b {
 	syntax: "<color>";
 	inherits: false;
-	initial-value: #e8577a;
+	initial-value: #ff6b93;
 }
 @property --hero-c {
 	syntax: "<color>";
 	inherits: false;
-	initial-value: #c779c0;
+	initial-value: #d480f2;
 }
 @property --hero-d {
 	syntax: "<color>";
 	inherits: false;
-	initial-value: #6cc3e2;
+	initial-value: #75dcff;
 }
 @property --hero-rise {
 	syntax: "<percentage>";

@@ -2,7 +2,7 @@
  * The Sharable brand in Mantine (§7.10): the Studio's colours, and an app's accent for Mantine components drawn in its
  * look (custom UI components written before the kit). The kit's own colours live in `@sharablework/ui/theme`.
  */
-import type { MantineColorsTuple, MantineThemeOverride } from '@mantine/core';
+import { Button, type MantineColorsTuple, type MantineThemeOverride } from '@mantine/core';
 import { accentOf } from '@sharablework/metadata';
 import { BRAND, ensureContrast, paletteOf, STEPS } from '@sharablework/ui/theme';
 
@@ -52,13 +52,13 @@ const dark = BRAND.surfaces.dark;
 const PLUM_GRAY: MantineColorsTuple = [
 	light.bg,
 	light.hover,
-	'#ece4ee',
+	'#f0e4f4',
 	light.border,
-	'#dcd0df',
+	light.borderStrong,
 	ensureContrast(light.muted, light.surface, 4.5),
 	light.secondary,
-	'#4e3b55',
-	'#3a2840',
+	'#50365c',
+	'#3c2247',
 	light.fg,
 ];
 
@@ -68,18 +68,18 @@ const PLUM_GRAY: MantineColorsTuple = [
  */
 const PLUM_DARK: MantineColorsTuple = [
 	dark.fg,
-	'#ded3e3',
+	'#e3d8ea',
 	dark.secondary,
 	ensureContrast(dark.muted, dark.surface, 4.5),
 	dark.border,
 	dark.hover,
 	dark.subtle,
 	dark.surface,
-	'#1b1020',
+	'#1b1021',
 	dark.bg,
 ];
 
-/** The Studio's Mantine theme: the brand's berry, its palettes, plum greys, Inter. */
+/** The Studio's Mantine theme: Golden Hour berry, 5-petal palettes, plum greys, Plus Jakarta Sans headings + Inter. */
 export const studioTheme: MantineThemeOverride = {
 	// Checkboxes, radios, switches and the like show the hand, as on the web at large.
 	cursorType: 'pointer',
@@ -89,6 +89,24 @@ export const studioTheme: MantineThemeOverride = {
 	black: light.fg,
 	defaultRadius: 'md',
 	fontFamily: 'Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+	headings: {
+		fontFamily: "'Plus Jakarta Sans', Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif",
+	},
+	components: {
+		Button: Button.extend({
+			vars: (_theme, props) => {
+				const isPrimaryFilled =
+					(!props.variant || props.variant === 'filled') && (!props.color || props.color === 'sharable');
+				if (!isPrimaryFilled) return { root: {} };
+				return {
+					root: {
+						'--button-bg': 'var(--sharable-cta-bg)',
+						'--button-hover': 'var(--sharable-cta-hover)',
+					},
+				};
+			},
+		}),
+	},
 };
 
 /**

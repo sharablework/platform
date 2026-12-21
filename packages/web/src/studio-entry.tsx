@@ -9,6 +9,7 @@ import '@sharablework/ui/styles.css';
 import './brand/studio.css';
 import { createTheme, MantineProvider } from '@mantine/core';
 import { Notifications } from '@mantine/notifications';
+import { loadFont } from '@sharablework/ui/fonts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -18,6 +19,9 @@ import { studioTheme } from './brand/mantine.ts';
 import iconUrl from './brand/sharable-icon.svg?url';
 
 const theme = createTheme(studioTheme);
+
+// Load Plus Jakarta Sans for Golden Hour display headings in the Studio (never loaded by shared apps).
+loadFont('plus-jakarta');
 
 // The brand's icon in the tab, for the Studio and admin pages only: shared apps keep their own.
 const icon = document.createElement('link');

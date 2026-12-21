@@ -13,57 +13,56 @@ import {
 import { contrast, ensureContrast, hexToOklch, type Oklch, oklchToHex, type Step, scaleFrom } from './color.ts';
 
 /**
- * The Sharable brand (§7.10): the logo's swatches, the berry of its buttons, and the light and dark surfaces of its
- * plum neutral, as designed. Every app starts in these colours.
+ * The Sharable brand (§7.10, "Golden Hour" palette): the bright 5-petal swatches, the berry of its buttons, and the
+ * light and dark surfaces of its plum neutral, as designed. Every app starts in these colours.
  */
 export const BRAND = {
-	plum: '#381540',
-	crimson: '#e03760',
-	marigold: '#f0a536',
-	sky: '#34b0d8',
-	mint: '#2cb573',
-	/** The doc's orchid (#A855F7), made as vivid as the logo's colours and warmed towards plum. */
-	orchid: '#a55dbf',
+	plum: '#5d2182',
+	crimson: '#ff5c8a',
+	marigold: '#ffc45e',
+	sky: '#2ccdf5',
+	mint: '#22d98a',
+	/** Bright, airy orchid for soft gradient transitions and purple accents. */
+	orchid: '#c978eb',
 	/**
-	 * Buttons and links: berry, the rail's plum turned up, as vivid as the logo's colours (the doc's electric violet,
-	 * #7C3AED, was brighter and cooler than everything else). A little lighter on dark backgrounds.
+	 * Buttons and links: Golden Hour berry, vibrant and warm across light and dark backgrounds.
 	 */
-	action: { light: { fill: '#883183', hover: '#722a6e' }, dark: { fill: '#9b3d95', hover: '#883183' } },
+	action: { light: { fill: '#a8329b', hover: '#8f2884' }, dark: { fill: '#b844ab', hover: '#a8329b' } },
 	/** The plum neutral: `secondary` is labels and headers, `muted` is placeholders and timestamps. */
 	surfaces: {
 		light: {
-			rail: '#381540',
-			bg: '#faf7f5',
+			rail: '#5d2182',
+			bg: '#fffbf8',
 			surface: '#ffffff',
-			subtle: '#f7f2f5',
-			hover: '#f3edf5',
-			border: '#e6dce8',
-			borderStrong: '#d6c9d9',
-			fg: '#240d2a',
-			secondary: '#695470',
-			muted: '#98839e',
+			subtle: '#fbf5fa',
+			hover: '#f5ebf7',
+			border: '#ecdff0',
+			borderStrong: '#dbc9e2',
+			fg: '#280f32',
+			secondary: '#684f73',
+			muted: '#8f7799',
 		},
 		dark: {
-			rail: '#230e29',
+			rail: '#2e1142',
 			bg: '#160c1a',
 			surface: '#211426',
-			subtle: '#26182c',
-			hover: '#2d1c34',
-			border: '#392542',
-			borderStrong: '#4d3757',
+			subtle: '#27182e',
+			hover: '#301d38',
+			border: '#3d2747',
+			borderStrong: '#533961',
 			fg: '#f8f4fa',
-			secondary: '#b8a8c0',
-			muted: '#7d6a87',
+			secondary: '#bfaecd',
+			muted: '#8f7c9c',
 		},
 	},
 } as const;
 
 /**
- * Each palette's hue and chroma (OKLCH, at step 500), all in the logo's band (D50): about as vivid as its colours,
- * with hues leaning warm, so any two sit together. The logo's own colours are their palettes' bases.
+ * Each palette's hue and chroma (OKLCH, at step 500), all in the brand's band (D50): about as vivid as its 5-petal
+ * colours, with hues leaning warm, so any two sit together. The brand's own colours are their palettes' bases.
  */
 export const PALETTES: Record<AccentName | Exclude<Neutral, 'slate'>, Oklch> = {
-	sharable: { l: 0.52, c: 0.165, h: 330 },
+	sharable: hexToOklch(BRAND.action.light.fill),
 	indigo: { l: 0.58, c: 0.13, h: 280 },
 	blue: { l: 0.6, c: 0.125, h: 250 },
 	sky: hexToOklch(BRAND.sky),
@@ -79,13 +78,13 @@ export const PALETTES: Record<AccentName | Exclude<Neutral, 'slate'>, Oklch> = {
 	purple: hexToOklch(BRAND.orchid),
 	violet: { l: 0.58, c: 0.145, h: 300 },
 	slate: { l: 0.554, c: 0.046, h: 257.4 },
-	plum: { l: 0.553, c: 0.05, h: 318 },
+	plum: { l: 0.553, c: 0.055, h: 315 },
 	stone: { l: 0.553, c: 0.013, h: 58.1 },
 	zinc: { l: 0.552, c: 0.016, h: 285.9 },
 };
 
 /** A grey chip (slate, gray, a neutral status) is plum-grey, so it belongs with the plum surfaces. */
-const CHIP_GREY: Oklch = { l: 0.55, c: 0.035, h: 318 };
+const CHIP_GREY: Oklch = { l: 0.55, c: 0.038, h: 315 };
 
 const scales = new Map<string, Record<Step, string>>();
 
@@ -274,7 +273,8 @@ export function themeVars(theme: ResolvedTheme, scheme: Scheme): Record<string, 
 			: mix(primary, '#000000', 0.12);
 	// The brand's focus ring is sky, kept visible against the page (3:1 for controls).
 	const ring = sharable ? ensureContrast(BRAND.sky, bg, 3) : light ? a[500] : a[400];
-	const tint = plum ? '36 13 42' : '15 23 42';
+	const tint = plum ? '40 15 50' : '15 23 42';
+	const glow = plum ? '107 38 153' : '15 23 42';
 	// Links and accent text on the page background.
 	const accentText = ensureContrast(light ? (brand ?? (sharable ? BRAND.action.light.fill : a[600])) : a[300], bg, 4.5);
 	const soft = light ? a[50] : mix(a[900], bg, 0.45);
@@ -293,10 +293,10 @@ export function themeVars(theme: ResolvedTheme, scheme: Scheme): Record<string, 
 			? 'none'
 			: theme.surface === 'elevated'
 				? light
-					? `0 4px 16px -4px rgb(${tint} / 0.13), 0 1px 3px rgb(${tint} / 0.08)`
+					? `0 6px 20px -6px rgb(${glow} / 0.18), 0 1px 3px rgb(${tint} / 0.06)`
 					: '0 6px 18px -4px rgb(0 0 0 / 0.65), 0 1px 3px rgb(0 0 0 / 0.5)'
 				: light
-					? `0 1px 2px rgb(${tint} / 0.06), 0 1px 3px rgb(${tint} / 0.08)`
+					? `0 1px 2px rgb(${tint} / 0.05), 0 1px 3px rgb(${glow} / 0.08)`
 					: '0 1px 2px rgb(0 0 0 / 0.5)';
 
 	const density = DENSITY[theme.density];
@@ -328,7 +328,7 @@ export function themeVars(theme: ResolvedTheme, scheme: Scheme): Record<string, 
 		'--ui-overlay': light ? `rgb(${tint} / 0.35)` : 'rgb(0 0 0 / 0.6)',
 		'--ui-shadow': shadow,
 		'--ui-shadow-lg': light
-			? `0 10px 30px -10px rgb(${tint} / 0.25), 0 4px 10px -6px rgb(${tint} / 0.1)`
+			? `0 14px 34px -12px rgb(${glow} / 0.24), 0 4px 10px -6px rgb(${tint} / 0.08)`
 			: '0 10px 30px -10px rgb(0 0 0 / 0.7)',
 		'--ui-radius': RADIUS[theme.radius],
 		'--ui-radius-control': CONTROL_RADIUS[theme.radius],

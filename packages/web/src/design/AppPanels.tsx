@@ -38,7 +38,7 @@ import {
 	type ThemeFont,
 } from '@sharablework/metadata';
 import { loadAllPreviewFonts, loadFont } from '@sharablework/ui/fonts';
-import { FONT_STACKS, paletteOf, themeVars } from '@sharablework/ui/theme';
+import { BRAND, FONT_STACKS, paletteOf, themeVars } from '@sharablework/ui/theme';
 import {
 	IconArrowDown,
 	IconArrowUp,
@@ -60,7 +60,9 @@ export const APP_COLORS: string[] = [...ACCENT_NAMES];
 
 /** A palette's colour for a swatch; older colour names (grape, yellow, gray) map onto the kit's. */
 export function swatch(name: string | undefined): string {
-	return paletteOf(accentOf(name) ?? 'slate')[500];
+	const resolved = accentOf(name) ?? 'slate';
+	if (resolved === 'sharable') return BRAND.action.light.fill;
+	return paletteOf(resolved)[500];
 }
 
 export function MenuPanel({ ws, app }: { ws: string; app: string }) {
@@ -313,7 +315,7 @@ const SEGMENTS = {
 } as const;
 
 const NEUTRAL_SWATCH: Record<Neutral, string> = {
-	plum: '#f1eaf0',
+	plum: '#f5ebf7',
 	slate: '#e2e8f0',
 	stone: '#e7e2d8',
 	zinc: '#e4e4e7',
