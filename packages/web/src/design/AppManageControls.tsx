@@ -67,6 +67,7 @@ import { AiAssistantsEditor, DataApiEditor } from '../studio/MachineEditors.tsx'
 import { problemLines, useAssetLabel } from '../studio/problem.ts';
 import { SharingComplianceView } from '../studio/SharingComplianceView.tsx';
 import { SiteDomainsView } from '../studio/SiteDomainsView.tsx';
+import { TemplatesEditor } from '../studio/TemplatesEditor.tsx';
 import { WebhooksView } from '../studio/WebhooksView.tsx';
 import { AppLookPanel } from './AppPanels.tsx';
 import { NewPageButton } from './PagePanels.tsx';
@@ -74,11 +75,21 @@ import { PromoteModal } from './PromoteModal.tsx';
 import { RolesPanel } from './RolesPanel.tsx';
 import { RulesPanel } from './RulesPanel.tsx';
 
-export type AppManageTab = 'versions' | 'sharing' | 'roles' | 'connect' | 'explain' | 'files' | 'general' | 'updates';
+export type AppManageTab =
+	| 'versions'
+	| 'sharing'
+	| 'roles'
+	| 'templates'
+	| 'connect'
+	| 'explain'
+	| 'files'
+	| 'general'
+	| 'updates';
 const VALID_TABS = new Set<string>([
 	'versions',
 	'sharing',
 	'roles',
+	'templates',
 	'connect',
 	'explain',
 	'files',
@@ -302,17 +313,19 @@ export function AppManageControls({
 							? 'Sharing & compliance'
 							: drawerTab === 'roles'
 								? 'Roles & rules'
-								: drawerTab === 'connect'
-									? 'Connect & API'
-									: drawerTab === 'explain'
-										? 'How this app works'
-										: drawerTab === 'files'
-											? 'Files & GitHub'
-											: drawerTab === 'general'
-												? 'General'
-												: drawerTab === 'updates'
-													? 'Updates'
-													: ''
+								: drawerTab === 'templates'
+									? 'Templates'
+									: drawerTab === 'connect'
+										? 'Connect & API'
+										: drawerTab === 'explain'
+											? 'How this app works'
+											: drawerTab === 'files'
+												? 'Files & GitHub'
+												: drawerTab === 'general'
+													? 'General'
+													: drawerTab === 'updates'
+														? 'Updates'
+														: ''
 				}
 			>
 				{drawerTab && (
@@ -332,6 +345,7 @@ export function AppManageControls({
 								Sharing &amp; compliance
 							</Tabs.Tab>
 							<Tabs.Tab value="roles">Roles &amp; rules</Tabs.Tab>
+							<Tabs.Tab value="templates">Templates</Tabs.Tab>
 							<Tabs.Tab value="connect">Connect &amp; API</Tabs.Tab>
 							<Tabs.Tab value="explain">How this app works</Tabs.Tab>
 							<Tabs.Tab value="files">Files &amp; GitHub</Tabs.Tab>
@@ -379,6 +393,10 @@ export function AppManageControls({
 									/>
 								)}
 							</DrawerRuntimeScope>
+						</Tabs.Panel>
+
+						<Tabs.Panel value="templates">
+							<TemplatesEditor ws={ws} app={app} />
 						</Tabs.Panel>
 
 						<Tabs.Panel value="connect">
