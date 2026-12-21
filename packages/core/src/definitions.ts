@@ -825,13 +825,17 @@ function normalizeFields(input: unknown[], existing: FieldDef[], renames: Map<st
 		// `null` clears a setting of the field (e.g. a calculated field's template).
 		for (const [k, v] of Object.entries(f)) if (v === null) delete (merged as Record<string, unknown>)[k];
 		if (merged.formula) merged.formula = rename(merged.formula);
+		if (merged.lookup && renames.has(merged.lookup.reference)) {
+			merged.lookup = { ...merged.lookup, reference: renames.get(merged.lookup.reference) ?? merged.lookup.reference };
+		}
+		const derived = Boolean(merged.formula || merged.lookup || merged.rollup);
 		const typeChanged = merged.type !== prev.type;
 		const formulaChanged = (merged.formula ?? '') !== (rename(prev.formula) ?? '');
 		if (typeChanged || formulaChanged) {
 			// A new field next to the old one (§8.12): stored values always belong to one definition.
 			const fresh = makeField({ ...merged, label: merged.label, type: merged.type });
 			const migration =
-				typeChanged && !merged.formula
+				typeChanged && !derived
 					? {
 							from: prev.id,
 							fromType: prev.type,
@@ -843,14 +847,15 @@ function normalizeFields(input: unknown[], existing: FieldDef[], renames: Map<st
 				...merged,
 				id: fresh.id,
 				capabilities: typeChanged ? fresh.capabilities : merged.capabilities,
-				computed: Boolean(merged.formula) || undefined,
+				computed: derived || undefined,
 				...(migration ? { migration } : { migration: undefined }),
 			};
 		}
 		return merged;
 	});
 	return out.map((f) => {
-		if (f.formula) return { ...f, computed: true, createable: false, updateable: false, required: false };
+		if (f.formula || f.lookup || f.rollup)
+			return { ...f, computed: true, createable: false, updateable: false, required: false };
 		const { computed: _c, ...rest } = f;
 		return f.computed ? f : (rest as FieldDef);
 	});

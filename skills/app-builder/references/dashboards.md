@@ -19,7 +19,9 @@ Summaries always run as the person looking, so they only ever count records that
    - `{kind: "chart", query, chart: "bar" | "line" | "area" | "pie" | "donut" | "scatter", x: <the group field>, series: [<measure
      names>], title}`. Line and area charts suit dates; pie and donut a few groups.
    - `{kind: "table", query, title}`: the summary as a table.
-   - `{kind: "view", view: "<data type>_list", filter?, title?}`: a list on the page.
+   - `{kind: "view", view: "<data type>_list", filter?, selectParam?, title?}`: a list on the page. Add
+     `selectParam: "<field>"` (e.g. `selectParam: "company"` on a Companies list) to turn it into a master-detail
+     selector: clicking a row filters sibling lists, numbers and charts on the same page via `?f.<selectParam>=<id>`.
    - `{kind: "form", formView, title?}`: a form on the page (used for public forms too).
    - `{kind: "markdown", content}`: text; `#` headings, `-` bullets and `**bold**`.
    - `{kind: "image", file, alt}` and `{kind: "component", component, props?, title?}`: an uploaded page image or a custom UI component.

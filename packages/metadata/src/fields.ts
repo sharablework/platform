@@ -145,6 +145,38 @@ export const FieldCapabilities = z.object({
 });
 export type FieldCapabilities = z.infer<typeof FieldCapabilities>;
 
+/** Pull a field's value across a single-cardinality `reference` field on this table (computed on read). */
+export const LookupSpec = z
+	.object({
+		/** Name of a single-cardinality `reference` field on this table. */
+		reference: z.string().min(1),
+		/** Name of the field on the target table to show. */
+		field: z.string().min(1),
+	})
+	.strict();
+export type LookupSpec = z.infer<typeof LookupSpec>;
+
+export const ROLLUP_FNS = ['count', 'sum', 'avg', 'min', 'max'] as const;
+export const RollupFn = z.enum(ROLLUP_FNS);
+export type RollupFn = z.infer<typeof RollupFn>;
+
+/** Aggregate rows in another native/synced table whose `reference` field (`via`) links to this table (computed on read). */
+export const RollupSpec = z
+	.object({
+		/** Name of the related table to aggregate rows from. */
+		table: z.string().min(1),
+		/** Name of the `reference` field on `table` pointing back to this table. */
+		via: z.string().min(1),
+		/** Aggregate function over the matching related rows. */
+		fn: RollupFn,
+		/** Field on `table` to aggregate (required for sum, avg, min, max; optional for count). */
+		field: z.string().min(1).optional(),
+		/** Optional Filter AST over `table`'s fields (validated by `validateTable`). */
+		filter: z.record(z.string(), z.unknown()).optional(),
+	})
+	.strict();
+export type RollupSpec = z.infer<typeof RollupSpec>;
+
 export const FieldDef = z.object({
 	id: z.string().regex(/^fld_[a-z0-9]+$/, "Field ids look like 'fld_…'"),
 	name: ApiName,
@@ -167,6 +199,10 @@ export const FieldDef = z.object({
 	formula: z.string().optional(),
 	/** How a calculated field was built in the designer (`FormulaTemplate`), so it can be edited without a formula. */
 	formulaTemplate: z.record(z.string(), z.unknown()).optional(),
+	/** Value pulled across a single-cardinality link on this table. */
+	lookup: LookupSpec.optional(),
+	/** Aggregate computed over rows in a related table linking to this record. */
+	rollup: RollupSpec.optional(),
 	computed: z.boolean().optional(),
 	defaultValue: Value.optional(),
 	role: FieldRole.optional(),

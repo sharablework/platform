@@ -40,7 +40,9 @@ import * as m0034 from './migrations/0034_access_list_from_definitions.ts';
 import * as m0035 from './migrations/0035_notifications.ts';
 import * as m0036 from './migrations/0036_slack.ts';
 import * as m0037 from './migrations/0037_connection_options.ts';
-import * as m0038 from './migrations/0038_groups.ts';
+import * as m0038 from './migrations/0038_record_approvals.ts';
+import * as m0039 from './migrations/0039_record_comments.ts';
+import * as m0040 from './migrations/0040_groups.ts';
 
 export interface MigrationOptions {
 	appRole: string;
@@ -92,6 +94,8 @@ export const MIGRATIONS: Migration[] = [
 	m0036,
 	m0037,
 	m0038,
+	m0039,
+	m0040,
 ];
 
 // biome-ignore lint/suspicious/noExplicitAny: migrations run on any schema

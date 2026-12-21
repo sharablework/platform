@@ -24,6 +24,8 @@ import {
 	DEFINITION_KINDS,
 	type DefinitionKind,
 	defaultAudienceForEmail,
+	deriveWorkflowCapabilities,
+	describeWorkflowSteps,
 	FIELD_ROLES,
 	FIELD_TYPES,
 	NAV_STYLES,
@@ -35,6 +37,7 @@ import {
 	SURFACES,
 	THEME_FONTS,
 	toApiName,
+	WorkflowStep,
 } from '@sharablework/metadata';
 import { buildMigrationBlueprint, executeSupabaseMigration, verifyScannerHandoffToken } from '@sharablework/migrator';
 import { z } from 'zod';
@@ -57,6 +60,23 @@ const Field = z
 			.optional()
 			.describe("For reference fields: target table names, or '@member' for people in the workspace"),
 		formula: z.string().optional().describe('CEL over the record’s fields, for calculated fields'),
+		lookup: z
+			.object({
+				reference: z.string().describe('Single-cardinality reference field on this table'),
+				field: z.string().describe('Field name on the referenced table to pull across the link'),
+			})
+			.optional()
+			.describe('Pull a field from a linked parent record (computed on read, read-only)'),
+		rollup: z
+			.object({
+				table: z.string().describe('Related native or synced table to aggregate'),
+				via: z.string().describe('Reference field on that table pointing back to this table'),
+				fn: z.enum(['count', 'sum', 'avg', 'min', 'max']).describe('Aggregate function'),
+				field: z.string().optional().describe('Field on the related table to aggregate (optional for count)'),
+				filter: z.record(z.string(), z.unknown()).optional().describe('Optional Filter AST over the related table'),
+			})
+			.optional()
+			.describe('Aggregate rows from a related table linking to this record (computed on read, read-only)'),
 		defaultValue: z.unknown().optional(),
 		constraints: z.record(z.string(), z.unknown()).optional(),
 		role: z.enum(FIELD_ROLES as unknown as [string, ...string[]]).optional(),
@@ -1076,7 +1096,7 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'upsert_record_type',
 			title: 'Create or change a data type',
 			description:
-				'Create a data type over a table, or change one: labels, which fields show, required/readOnly per field, defaults, visibleWhen/requiredWhen, validation rules (CEL with messages), scope, operations, display and AI exposure. Send only what changes.',
+				'Create a data type over a table, or change one: labels, which fields show, required/readOnly per field, defaults, visibleWhen/requiredWhen, validation rules (CEL with messages), lifecycle ({field, initial?, terminal?, transitions: [{from, to, label?, roles?, requireFields?, when?, message?, approval?: {roles?, approverField?, onReject?, instructions?}}]} for state machines & record approvals), scope, operations, display and AI exposure. Send only what changes.',
 			servers: ['builder'],
 			input: {
 				workspace: ws,
@@ -1107,6 +1127,44 @@ export function builderTools(core: Core): ToolDef[] {
 			input: { workspace: ws, name: z.string(), changes: z.record(z.string(), z.unknown()) },
 			async run(ctx, a) {
 				return definitionWrite(core, ctx, 'query', a.name, a.changes);
+			},
+		}),
+		defineTool({
+			name: 'upsert_template',
+			title: 'Add or change an email, Slack, or document template',
+			description:
+				'Create or update a declarative Liquid template on an app for governed emails (`kind: "email"`, sent via MailPort), Slack messages (`kind: "slack"`, Block Kit), or printable documents (`kind: "document"`, PDF/print HTML). Always renders over records read through the data plane so roles and masking apply automatically.',
+			servers: ['builder'],
+			input: {
+				workspace: ws,
+				app: appArg,
+				name: z.string().describe('snake_case, e.g. booking_confirmation'),
+				label: z.string(),
+				kind: z.enum(['email', 'slack', 'document']),
+				recordType: z.string().describe('Data type whose records the template renders over'),
+				subject: z.string().describe('Email subject, Slack header, or document title (Liquid supported)'),
+				body: z.string().describe('Body text with Liquid variables such as {{ title }} or {{ amount | currency }}'),
+				toField: z.string().optional().describe('For email templates: default recipient email field on recordType'),
+			},
+			next: 'get_app',
+			async run(ctx, a) {
+				const app = (await core.definitions.get(ctx.principal, 'app', a.app)).definition as {
+					templates?: Record<string, unknown>[];
+				};
+				const entry = {
+					name: a.name,
+					label: a.label,
+					kind: a.kind,
+					recordType: a.recordType,
+					subject: a.subject,
+					body: a.body,
+					...(a.toField ? { toField: a.toField } : {}),
+				};
+				const prev = app.templates ?? [];
+				const next = prev.some((t) => t.name === a.name)
+					? prev.map((t) => (t.name === a.name ? entry : t))
+					: [...prev, entry];
+				return definitionWrite(core, ctx, 'app', a.app, { templates: next });
 			},
 		}),
 		defineTool({
@@ -1237,6 +1295,170 @@ export function builderTools(core: Core): ToolDef[] {
 						: r.warnings.length
 							? 'It would publish. Fix the warnings if you can.'
 							: 'Everything passes.',
+				};
+			},
+		}),
+		// Declarative workflows & actions (Phase 10b — Least Power First: prefer these over TypeScript upsert_function)
+		defineTool({
+			name: 'upsert_action',
+			title: 'Add or change a declarative action button',
+			description:
+				'Create or update a no-code button on records (and optional AI tool) using declarative steps — no TypeScript required. Use this before upsert_function whenever a button updates fields, creates/deletes linked records, loops over selected rows, branches with if, or sends notifications. Steps support literal values, {context: "currentUser"|"today"|"now"}, {ref: "record.<field>"|"input.<name>"|"steps.<id>.<field>"|"item.<field>"}, {template: "Liquid {{ record.title }}"}, and {cel: "record.amount * 0.1"}. Capabilities are derived automatically from steps.',
+			servers: ['builder'],
+			input: {
+				workspace: ws,
+				app: appArg,
+				name: z.string().describe('snake_case, e.g. escalate_case'),
+				label: z.string().describe('The button label, e.g. "Escalate"'),
+				description: z.string().optional(),
+				recordType: z.string().optional().describe('Data type whose records the button acts on'),
+				bulk: z.boolean().optional().describe('True to run over multiple ticked rows in a list'),
+				ai: z.object({ expose: z.boolean(), confirm: z.boolean().optional() }).optional(),
+				inputs: z
+					.array(
+						z.object({
+							name: z.string(),
+							label: z.string(),
+							type: z.enum(['text', 'longText', 'number', 'date', 'boolean', 'select', 'email', 'url']),
+							required: z.boolean().optional(),
+							options: z.array(z.string()).optional(),
+							helpText: z.string().optional(),
+						}),
+					)
+					.optional()
+					.describe('Optional fields asked in a modal before the button runs'),
+				when: z.record(z.string(), z.unknown()).optional().describe('Optional Filter AST condition on the record'),
+				steps: z.array(WorkflowStep).min(1).describe('Ordered declarative steps to run through the data plane'),
+			},
+			next: 'run_function',
+			async run(ctx, a) {
+				const capabilities = { data: deriveWorkflowCapabilities(a.steps, a.recordType ? [a.recordType] : []) };
+				const written = await definitionWrite(core, ctx, 'function', a.name, {
+					name: a.name,
+					label: a.label,
+					...(a.description ? { description: a.description } : {}),
+					trigger: {
+						kind: 'action',
+						label: a.label,
+						...(a.recordType ? { recordType: a.recordType } : {}),
+						...(a.bulk ? { bulk: true } : {}),
+						...(a.ai ? { ai: a.ai } : {}),
+					},
+					capabilities,
+					runAs: 'invoker',
+					...(a.inputs?.length ? { inputs: a.inputs } : {}),
+					...(a.when ? { when: a.when } : {}),
+					steps: a.steps,
+					generatedBy: ctx.model ?? ctx.host ?? 'ai',
+				});
+				const app = (await core.definitions.get(ctx.principal, 'app', a.app)).definition as { assets: string[] };
+				if (!app.assets.includes(`function:${a.name}`))
+					await definitionWrite(core, ctx, 'app', a.app, { assets: [...app.assets, `function:${a.name}`] });
+				const check = await core.functions.check(ctx.principal, a.app, a.name);
+				return {
+					...written,
+					steps: describeWorkflowSteps(a.steps),
+					check,
+					say: check.errors.length
+						? 'Fix these errors in the steps and call upsert_action again.'
+						: 'Action saved. Try it with run_function or click the button in the preview.',
+				};
+			},
+		}),
+		defineTool({
+			name: 'upsert_workflow',
+			title: 'Add or change a declarative workflow',
+			description:
+				'Create or update a no-code automation using declarative steps — no TypeScript or build required. Use this before upsert_function for reactive workflows (when a record is created/updated/deleted, optionally gated by changedFields and a `when` filter), scheduled sweeps (findRecords + forEach + updateRecord), manual workflows, or before/after record hooks. Capabilities are derived automatically from steps.',
+			servers: ['builder'],
+			input: {
+				workspace: ws,
+				app: appArg,
+				name: z.string().describe('snake_case, e.g. onboard_won_deal'),
+				label: z.string(),
+				description: z.string().optional(),
+				on: z
+					.object({
+						events: z.array(z.enum(APP_EVENT_TYPES)).min(1),
+						recordTypes: z.array(z.string()).optional(),
+						changedFields: z
+							.array(z.string())
+							.optional()
+							.describe('For record.updated: fire only when at least one of these fields changed'),
+					})
+					.optional()
+					.describe('Run when these events happen in production'),
+				schedule: z.string().optional().describe('Five-field cron in workspace time zone, e.g. "0 7 * * 1-5"'),
+				timeZone: z.string().optional(),
+				hookOn: z
+					.array(
+						z.object({
+							recordType: z.string(),
+							event: z.enum([
+								'beforeCreate',
+								'beforeUpdate',
+								'beforeDelete',
+								'afterCreate',
+								'afterUpdate',
+								'afterDelete',
+							]),
+						}),
+					)
+					.optional()
+					.describe('Bind as a declarative hook before or after saving a record'),
+				when: z
+					.record(z.string(), z.unknown())
+					.optional()
+					.describe('Optional Filter AST condition on the triggering record'),
+				steps: z.array(WorkflowStep).min(1).describe('Ordered declarative steps to run through the data plane'),
+			},
+			next: 'run_function',
+			async run(ctx, a) {
+				const triggerRts = [...(a.on?.recordTypes ?? []), ...(a.hookOn?.map((h) => h.recordType) ?? [])];
+				const capabilities = { data: deriveWorkflowCapabilities(a.steps, triggerRts) };
+				const written = await definitionWrite(core, ctx, 'function', a.name, {
+					name: a.name,
+					label: a.label,
+					...(a.description ? { description: a.description } : {}),
+					trigger: a.on
+						? {
+								kind: 'event',
+								events: a.on.events,
+								...(a.on.recordTypes?.length ? { recordTypes: a.on.recordTypes } : {}),
+								...(a.on.changedFields?.length ? { changedFields: a.on.changedFields } : {}),
+							}
+						: a.hookOn?.length
+							? { kind: 'hook' }
+							: a.schedule
+								? { kind: 'schedule', cron: a.schedule.trim(), ...(a.timeZone ? { timeZone: a.timeZone } : {}) }
+								: { kind: 'manual' },
+					capabilities,
+					runAs: a.hookOn?.length ? 'invoker' : 'app',
+					...(a.when ? { when: a.when } : {}),
+					steps: a.steps,
+					generatedBy: ctx.model ?? ctx.host ?? 'ai',
+				});
+				const app = (await core.definitions.get(ctx.principal, 'app', a.app)).definition as { assets: string[] };
+				if (!app.assets.includes(`function:${a.name}`))
+					await definitionWrite(core, ctx, 'app', a.app, { assets: [...app.assets, `function:${a.name}`] });
+				for (const h of a.hookOn ?? []) {
+					const rt = (await core.definitions.get(ctx.principal, 'recordType', h.recordType))
+						.definition as RecordTypeDef;
+					const hooks = rt.hooks ?? [];
+					if (!hooks.some((x) => x.event === h.event && x.function === a.name))
+						await definitionWrite(core, ctx, 'recordType', h.recordType, {
+							hooks: [...hooks, { event: h.event, function: a.name }],
+						});
+				}
+				const check = await core.functions.check(ctx.principal, a.app, a.name);
+				return {
+					...written,
+					when: a.schedule ? cronWords(a.schedule.trim()) : a.on ? 'When matching events occur' : 'When triggered',
+					steps: describeWorkflowSteps(a.steps),
+					check,
+					say: check.errors.length
+						? 'Fix these errors in the steps and call upsert_workflow again.'
+						: 'Workflow saved. Try it with run_function or trigger it by saving a record.',
 				};
 			},
 		}),

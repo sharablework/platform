@@ -8,8 +8,11 @@
 import { z } from 'zod';
 import { ApiName, FieldDef, FieldType, Value } from './fields.ts';
 import { Filter } from './filter.ts';
+import { LifecycleDef } from './lifecycle.ts';
+import { MessageTemplateDef } from './message-templates.ts';
 import { ConnectorDef } from './rest-connector.ts';
 import { AppTheme } from './theme.ts';
+import { WorkflowStep } from './workflows.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Tables (§5.3)
@@ -120,6 +123,8 @@ export const RecordTypeDef = z.object({
 	validations: z
 		.array(z.object({ rule: z.string().min(1), message: z.string().min(1), fields: z.array(z.string()).optional() }))
 		.optional(),
+	/** Governed state machine & optional human-in-the-loop approval gates over a Choice (`select`) field. */
+	lifecycle: LifecycleDef.optional(),
 	hooks: z.array(z.object({ event: HookEvent, function: z.string() })).optional(),
 	display: z.object({
 		title: TitleSource,
@@ -150,7 +155,17 @@ export type RecordTypeDef = z.infer<typeof RecordTypeDef>;
 const BlockTitle = { title: z.string().optional() };
 
 export const Block = z.discriminatedUnion('kind', [
-	z.object({ kind: z.literal('view'), view: z.string(), filter: Filter.optional(), ...BlockTitle }),
+	z.object({
+		kind: z.literal('view'),
+		view: z.string(),
+		filter: Filter.optional(),
+		/**
+		 * Page cross-filtering (Phase 11d): clicking a row in this list binds its id to `?f.<selectParam>=<id>`,
+		 * filtering sibling lists, metrics, charts, and tables on the same page.
+		 */
+		selectParam: ApiName.optional(),
+		...BlockTitle,
+	}),
 	z.object({ kind: z.literal('form'), formView: z.string(), ...BlockTitle }),
 	z.object({
 		kind: z.literal('metric'),
@@ -227,6 +242,7 @@ export const Section = z.discriminatedUnion('kind', [
 		listView: z.string().optional(),
 	}),
 	z.object({ kind: z.literal('history'), label: z.string().optional() }),
+	z.object({ kind: z.literal('comments'), label: z.string().optional() }),
 	z.object({
 		kind: z.literal('component'),
 		component: z.string(),
@@ -532,6 +548,8 @@ export const AppDef = z.object({
 	 * people outside the workspace, `nobody` only sends screens to people who already have access.
 	 */
 	sharing: z.object({ invite: z.enum(['teammates', 'everyone', 'nobody']).optional() }).optional(),
+	/** Declarative Liquid templates for governed emails, Slack messages, and printable documents (Phase 11c). */
+	templates: z.array(MessageTemplateDef).optional(),
 });
 export type AppDef = z.infer<typeof AppDef>;
 
@@ -611,6 +629,8 @@ export const FunctionTrigger = z.discriminatedUnion('kind', [
 		kind: z.literal('event'),
 		events: z.array(z.enum(APP_EVENT_TYPES)).min(1),
 		recordTypes: z.array(z.string()).optional(),
+		/** For `record.updated`: run only when at least one of these fields changed. */
+		changedFields: z.array(z.string().min(1)).optional(),
 	}),
 	z.object({
 		kind: z.literal('action'),
@@ -650,8 +670,12 @@ export const FunctionDef = z.object({
 	runAs: z.enum(['app', 'invoker']).optional(),
 	/** Actions: what to ask the person for. */
 	inputs: z.array(ActionInput).optional(),
-	/** TypeScript module whose default export is `defineFunction(...)`. */
-	source: z.string().min(1),
+	/** TypeScript module whose default export is `defineFunction(...)`. Omit when using declarative `steps`. */
+	source: z.string().min(1).optional(),
+	/** Declarative steps executed directly through the data plane (no TypeScript or Lambda required). */
+	steps: z.array(WorkflowStep).min(1).optional(),
+	/** Optional trigger condition (Filter AST over the triggering record): skip execution when it does not match. */
+	when: Filter.optional(),
 	/** Tests, run on the test host at build: failures are warnings. */
 	test: z.string().optional(),
 	memoryMb: z.number().int().min(128).max(2048).optional(),

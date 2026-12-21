@@ -4,7 +4,7 @@
  */
 import { type Kysely, sql } from 'kysely';
 
-export const name = '0038_groups';
+export const name = '0040_groups';
 
 // biome-ignore lint/suspicious/noExplicitAny: migrations run on any schema
 export async function up(db: Kysely<any>): Promise<void> {

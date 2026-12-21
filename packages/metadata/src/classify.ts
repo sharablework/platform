@@ -175,7 +175,7 @@ const TABLE_RULES: Rule[] = [
 		op: 'add',
 		level: (d) => {
 			const f = d.to as Record<string, unknown>;
-			return f.required && f.defaultValue === undefined && !f.formula ? 'major' : 'minor';
+			return f.required && f.defaultValue === undefined && !f.formula && !f.lookup && !f.rollup ? 'major' : 'minor';
 		},
 		reason: (d) => `Field '${fieldName(d.to)}' added`,
 		kind: 'added',

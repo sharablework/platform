@@ -28,7 +28,12 @@ import type {
 	SecretsPort,
 } from '@sharablework/platform';
 import { systemClock } from '@sharablework/platform';
-import { createAnthropicModels, createInProcessJobs, createOutbox } from '@sharablework/platform-local';
+import {
+	createAnthropicModels,
+	createInProcessJobs,
+	createInProcessRealtime,
+	createOutbox,
+} from '@sharablework/platform-local';
 import { createCodeBuildBuilds } from './builds.ts';
 import { createCloudFrontDomains } from './domains.ts';
 import { createLambdaFunctions } from './functions.ts';
@@ -248,6 +253,7 @@ export function createCloudHost(
 		blobs: createS3Blobs({ bucket: config.blobsBucket, region: config.region }),
 		secrets: createKmsSecrets({ keyId: config.kmsKeyId, region: config.region }),
 		events: createNoopEvents(),
+		realtime: createInProcessRealtime(),
 		...(config.functions ? { functions: createLambdaFunctions({ region: config.region, ...config.functions }) } : {}),
 		...(models ? { models } : {}),
 		...(config.sites ? { domains: createCloudFrontDomains(config.sites) } : {}),

@@ -10,7 +10,8 @@ List views:
 - `filter`: a fixed filter `{field, op, value}`; values can be `{context: "currentUser" | "today"}`
 
 Detail and form views: `sections: [{kind: "fields", label?, layout: {columns: 12, rows: [{cells: [{field, span}]}]}}]`,
-plus `{kind: "related", label, recordType, via}` (rows of another data type pointing here) and
+plus `{kind: "related", label, recordType, via}` (rows of another data type pointing here),
+`{kind: "comments", label?}` (built-in discussion thread with `@email` mentions), and
 `{kind: "history"}` on detail views.
 
 Navigation (`set_navigation`): `[{kind: "view", view: "deal_list", label: "Pipeline"}, …]`.

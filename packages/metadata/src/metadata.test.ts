@@ -8,6 +8,7 @@ import {
 	idToName,
 	inferFieldType,
 	jsonSchemaFor,
+	makeField,
 	mapRecordTypeFields,
 	mapViewFields,
 	matchesFilter,
@@ -260,5 +261,121 @@ describe('JSON Schemas', () => {
 		expect(Object.keys(out)).toEqual(
 			expect.arrayContaining(['table.json', 'record-type.json', 'view.json', 'app.json', 'policies.json']),
 		);
+	});
+});
+
+describe('lookup and rollup fields', () => {
+	it('validates lookup and rollup specs and rejects type mismatches or live sources', () => {
+		const company = {
+			...fx.company,
+			fields: [
+				...fx.company.fields,
+				makeField({
+					name: 'deal_count',
+					label: 'Deals',
+					type: 'number',
+					rollup: { table: 'deal', via: 'company', fn: 'count' },
+				}),
+				makeField({
+					name: 'won_revenue',
+					label: 'Won revenue',
+					type: 'currency',
+					rollup: {
+						table: 'deal',
+						via: 'company',
+						fn: 'sum',
+						field: 'amount',
+						filter: { field: 'stage', op: 'eq', value: 'Won' },
+					},
+				}),
+			],
+		};
+		const deal = {
+			...fx.deal,
+			fields: [
+				...fx.deal.fields,
+				makeField({
+					name: 'company_name',
+					label: 'Company name',
+					type: 'text',
+					lookup: { reference: 'company', field: 'name' },
+				}),
+			],
+		};
+		const localCtx = {
+			table: (n: string) => (n === 'company' ? company : n === 'deal' ? deal : undefined),
+			tableNames: () => ['company', 'contact', 'deal'],
+		};
+		expect(validateTable(company, localCtx)).toEqual([]);
+		expect(validateTable(deal, localCtx)).toEqual([]);
+
+		// Mismatched lookup type fails cleanly
+		const badLookup = {
+			...deal,
+			fields: [
+				...fx.deal.fields,
+				makeField({
+					name: 'company_name',
+					label: 'Company name',
+					type: 'number',
+					lookup: { reference: 'company', field: 'name' },
+				}),
+			],
+		};
+		expect(validateTable(badLookup, localCtx)[0]?.code).toBe('type_mismatch');
+
+		// Sum over a text field fails cleanly
+		const badRollup = {
+			...company,
+			fields: [
+				...fx.company.fields,
+				makeField({
+					name: 'bad_sum',
+					label: 'Bad sum',
+					type: 'number',
+					rollup: { table: 'deal', via: 'company', fn: 'sum', field: 'title' },
+				}),
+			],
+		};
+		expect(validateTable(badRollup, localCtx)[0]?.code).toBe('invalid');
+
+		// Live target table is rejected cleanly
+		const liveDeal = { ...deal, storage: 'live' as const };
+		expect(
+			validateTable(company, {
+				table: (n) => (n === 'company' ? company : n === 'deal' ? liveDeal : undefined),
+				tableNames: () => ['company', 'deal'],
+			})[0]?.code,
+		).toBe('live_source');
+	});
+
+	it('resolves lookups and rollups as computed, read-only, and volatile', () => {
+		const deal = {
+			...fx.deal,
+			fields: [
+				...fx.deal.fields,
+				makeField({
+					name: 'company_name',
+					label: 'Company name',
+					type: 'text',
+					lookup: { reference: 'company', field: 'name' },
+				}),
+			],
+		};
+		const rt = {
+			...fx.recordTypes.deal,
+			fields: [...fx.recordTypes.deal.fields, { field: 'company_name', visible: true }],
+		};
+		const resolved = resolveRecordType(deal, rt);
+		const f = resolved.fields.find((x) => x.name === 'company_name')!;
+		expect(f).toMatchObject({
+			computed: true,
+			volatile: true,
+			readOnly: true,
+			createable: false,
+			updateable: false,
+			lookup: { reference: 'company', field: 'name' },
+		});
+		expect(f.capabilities).toEqual({ filter: [], sort: false, search: false, aggregate: false });
 	});
 });

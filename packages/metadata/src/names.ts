@@ -38,6 +38,21 @@ export function mapRecordTypeFields(rt: RecordTypeDef, map: FieldMap): RecordTyp
 		...(rt.validations
 			? { validations: rt.validations.map((v) => ({ ...v, ...(v.fields ? { fields: v.fields.map(map) } : {}) })) }
 			: {}),
+		...(rt.lifecycle
+			? {
+					lifecycle: {
+						...rt.lifecycle,
+						field: map(rt.lifecycle.field),
+						transitions: rt.lifecycle.transitions.map((t) => ({
+							...t,
+							...(t.requireFields ? { requireFields: t.requireFields.map(map) } : {}),
+							...(t.approval?.approverField
+								? { approval: { ...t.approval, approverField: map(t.approval.approverField) } }
+								: {}),
+						})),
+					},
+				}
+			: {}),
 		display: { ...rt.display, title, ...(subtitle ? { subtitle } : {}), cardFields: rt.display.cardFields.map(map) },
 	};
 }
