@@ -22,6 +22,12 @@ automations) run directly through the data plane with zero build time and automa
 - **Bulk actions:** set `bulk: true` on `upsert_action` and loop with `{ step: "forEach", over: { ref: "records" }, steps: [...] }`.
 - **Before-save hooks:** pass `hookOn: [{ recordType, event: "beforeUpdate" }]` with an `updateRecord` step on the same
   data type (no `recordId`) to stamp fields atomically before the write commits.
+- **All 18 field types on `inputs`:** `upsert_action` supports every Sharable field type (`text`, `longText`, `richText`,
+  `email`, `phone`, `url`, `number`, `currency`, `percent`, `date`, `datetime`, `time`, `boolean`, `select`,
+  `multiSelect`, `reference` with `reference: { targets: ["company"] }` or `["@member"]`, `file`, `json`), plus
+  `constraints`, `default`, `visibleWhen`, and `requiredWhen` (CEL over `input.<name>` and `record.<field>`).
+- **Multi-step Screen Flows (`screens`):** for guided form → form → form wizards with conditional branching, pass
+  `screens` instead of `inputs` on `upsert_action`. Each screen has `{ id, title, description?, banner?, inputs, nextLabel?, branches?: [{ to, when?, cel? }], next? }`. Set `to: "submit"` (or omit on the final screen) to run the action's server-side `steps` with every collected answer available via `{ ref: "input.<name>" }`. Back navigation automatically follows the exact conditional branch the user took, and server-side validation checks only fields along the taken path.
 
 ---
 

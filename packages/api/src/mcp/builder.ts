@@ -14,6 +14,7 @@ import {
 } from '@sharablework/core';
 import {
 	ACCENT_NAMES,
+	ActionInput,
 	APP_EVENT_TYPES,
 	type AppDef,
 	AppTheme,
@@ -28,6 +29,7 @@ import {
 	describeWorkflowSteps,
 	FIELD_ROLES,
 	FIELD_TYPES,
+	FlowScreen,
 	NAV_STYLES,
 	NEUTRALS,
 	type PageDef,
@@ -1327,9 +1329,9 @@ export function builderTools(core: Core): ToolDef[] {
 		// Declarative workflows & actions (Phase 10b — Least Power First: prefer these over TypeScript upsert_function)
 		defineTool({
 			name: 'upsert_action',
-			title: 'Add or change a declarative action button',
+			title: 'Add or change a declarative action button or Screen Flow',
 			description:
-				'Create or update a no-code button on records (and optional AI tool) using declarative steps — no TypeScript required. Use this before upsert_function whenever a button updates fields, creates/deletes linked records, loops over selected rows, branches with if, or sends notifications. Steps support literal values, {context: "currentUser"|"today"|"now"}, {ref: "record.<field>"|"input.<name>"|"steps.<id>.<field>"|"item.<field>"}, {template: "Liquid {{ record.title }}"}, and {cel: "record.amount * 0.1"}. Capabilities are derived automatically from steps.',
+				'Create or update a no-code button or multi-step Screen Flow wizard on records (and optional AI tool) using declarative steps — no TypeScript required. Supports ALL 18 Sharable field types on `inputs` (text, longText, richText, email, phone, url, number, currency, percent, date, datetime, time, boolean, select, multiSelect, reference [including @member], file, json) plus `visibleWhen` / `requiredWhen`. For multi-step form → form → form wizards with conditional branching, pass `screens: [{id, title, description?, banner?, inputs, nextLabel?, branches?: [{to, when?, cel?}], next?}]` instead of `inputs` (`to: "submit"` ends the wizard and runs `steps`). Steps support literal values, {context: "currentUser"|"today"|"now"}, {ref: "record.<field>"|"input.<name>"|"steps.<id>.<field>"|"item.<field>"}, {template: "Liquid {{ record.title }}"}, and {cel: "record.amount * 0.1"}. Capabilities are derived automatically from steps.',
 			servers: ['builder'],
 			input: {
 				workspace: ws,
@@ -1341,18 +1343,18 @@ export function builderTools(core: Core): ToolDef[] {
 				bulk: z.boolean().optional().describe('True to run over multiple ticked rows in a list'),
 				ai: z.object({ expose: z.boolean(), confirm: z.boolean().optional() }).optional(),
 				inputs: z
-					.array(
-						z.object({
-							name: z.string(),
-							label: z.string(),
-							type: z.enum(['text', 'longText', 'number', 'date', 'boolean', 'select', 'email', 'url']),
-							required: z.boolean().optional(),
-							options: z.array(z.string()).optional(),
-							helpText: z.string().optional(),
-						}),
-					)
+					.array(ActionInput)
 					.optional()
-					.describe('Optional fields asked in a modal before the button runs'),
+					.describe(
+						'Optional single-modal fields asked before the button runs (all 18 field types supported; omit if using `screens`)',
+					),
+				screens: z
+					.array(FlowScreen)
+					.min(1)
+					.optional()
+					.describe(
+						'Optional multi-step interactive Screen Flow (form → form → form with conditional `branches`) asked before running `steps`',
+					),
 				when: z.record(z.string(), z.unknown()).optional().describe('Optional Filter AST condition on the record'),
 				steps: z.array(WorkflowStep).min(1).describe('Ordered declarative steps to run through the data plane'),
 			},
@@ -1373,6 +1375,7 @@ export function builderTools(core: Core): ToolDef[] {
 					capabilities,
 					runAs: 'invoker',
 					...(a.inputs?.length ? { inputs: a.inputs } : {}),
+					...(a.screens?.length ? { screens: a.screens } : {}),
 					...(a.when ? { when: a.when } : {}),
 					steps: a.steps,
 					generatedBy: ctx.model ?? ctx.host ?? 'ai',

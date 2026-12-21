@@ -19,6 +19,7 @@ import {
 	coerceCell,
 	cronMatches,
 	cronWords,
+	evalScreenCondition,
 	type FunctionDef,
 	newId,
 	nextRun,
@@ -26,6 +27,7 @@ import {
 	type Principal,
 	ProblemError,
 	parseCron,
+	resolveScreenPath,
 	validateFunction,
 	validationProblem,
 	type WorkspaceRole,
@@ -692,7 +694,11 @@ export class FunctionsService {
 					),
 				)
 			: [];
-		const input = checkInputs(fn.inputs ?? [], a.input ?? {});
+		const singleRecord = records.length === 1 && !trigger.bulk ? (records[0] as Record<string, unknown>) : undefined;
+		const effectiveInputs = fn.screens?.length
+			? resolveScreenPath(fn.screens, a.input ?? {}, singleRecord).inputs
+			: (fn.inputs ?? []);
+		const input = checkInputs(effectiveInputs, a.input ?? {}, singleRecord);
 		return this.execute(p, app, fn, {
 			trigger: 'action',
 			draft,
@@ -701,7 +707,7 @@ export class FunctionsService {
 			...(invoker ? { actAs: p.memberId } : {}),
 			action: {
 				input,
-				...(records.length === 1 && !trigger.bulk ? { record: records[0] as Record<string, unknown> } : {}),
+				...(singleRecord ? { record: singleRecord } : {}),
 				...(trigger.bulk ? { records: records as Record<string, unknown>[] } : {}),
 			},
 			timeoutSeconds: ACTION_TIMEOUT_SECONDS,
@@ -1290,34 +1296,118 @@ export class FunctionsService {
 	}
 }
 
-/** An action's input, checked and typed by its `inputs`: unknown keys go, required ones must be there. */
-function checkInputs(inputs: ActionInput[], raw: Record<string, unknown>): Record<string, unknown> {
+/** An action's input, checked and typed across all 18 Sharable field types: unknown keys go, required ones must be there. */
+function checkInputs(
+	inputs: ActionInput[],
+	raw: Record<string, unknown>,
+	record?: Record<string, unknown>,
+): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
 	const errors: PathError[] = [];
 	for (const i of inputs) {
+		if (i.visibleWhen && !evalScreenCondition(i.visibleWhen, raw, record)) continue;
+		const isReq = Boolean(i.required || (i.requiredWhen && evalScreenCondition(i.requiredWhen, raw, record)));
 		const v = raw[i.name];
-		if (v === undefined || v === null || v === '') {
-			if (i.required) errors.push({ path: i.name, code: 'required', message: `'${i.label}' is required.` });
+		const isEmpty = v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);
+		if (isEmpty) {
+			if (isReq) errors.push({ path: i.name, code: 'required', message: `'${i.label}' is required.` });
 			continue;
 		}
-		const typed =
-			i.type === 'select'
-				? i.options?.includes(String(v))
-					? String(v)
-					: undefined
-				: coerceCell(typeof v === 'string' ? v : JSON.stringify(v), i.type === 'longText' ? 'text' : i.type);
-		if (typed === undefined) {
-			errors.push({
-				path: i.name,
-				code: 'invalid',
-				message:
-					i.type === 'select'
-						? `'${i.label}' must be one of: ${i.options?.join(', ')}.`
-						: `'${i.label}' isn't a valid ${i.type === 'boolean' ? 'yes or no' : i.type}.`,
-			});
-			continue;
+		const fail = (message: string) => {
+			errors.push({ path: i.name, code: 'invalid', message });
+		};
+		switch (i.type) {
+			case 'select': {
+				const s = String(v);
+				if (i.options?.length && !i.options.includes(s)) {
+					fail(`'${i.label}' must be one of: ${i.options.join(', ')}.`);
+				} else {
+					out[i.name] = s;
+				}
+				break;
+			}
+			case 'multiSelect': {
+				const arr = Array.isArray(v) ? v.map(String) : [String(v)];
+				const bad = i.options?.length ? arr.filter((x) => !i.options?.includes(x)) : [];
+				if (bad.length) fail(`'${i.label}' has invalid choice(s): ${bad.join(', ')}.`);
+				else out[i.name] = arr;
+				break;
+			}
+			case 'reference': {
+				const many = i.reference?.cardinality === 'many';
+				const idOf = (item: unknown): string | undefined => {
+					if (typeof item === 'string' && item.trim()) return item.trim();
+					if (item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string') {
+						return (item as { id: string }).id.trim() || undefined;
+					}
+					return undefined;
+				};
+				if (many) {
+					const items = (Array.isArray(v) ? v : [v]).map(idOf);
+					if (items.some((x) => !x)) fail(`'${i.label}' must contain valid record links.`);
+					else out[i.name] = items as string[];
+				} else {
+					const id = idOf(v);
+					if (!id) fail(`'${i.label}' must be a valid record link.`);
+					else out[i.name] = id;
+				}
+				break;
+			}
+			case 'number':
+			case 'currency':
+			case 'percent': {
+				const n = typeof v === 'number' ? v : Number(v);
+				if (!Number.isFinite(n)) fail(`'${i.label}' must be a valid number.`);
+				else out[i.name] = n;
+				break;
+			}
+			case 'boolean': {
+				if (typeof v === 'boolean') out[i.name] = v;
+				else if (v === 'true' || v === 'false') out[i.name] = v === 'true';
+				else fail(`'${i.label}' isn't a valid yes or no.`);
+				break;
+			}
+			case 'richText': {
+				if (typeof v === 'string') out[i.name] = v;
+				else if (v && typeof v === 'object' && typeof (v as { value?: unknown }).value === 'string') out[i.name] = v;
+				else fail(`'${i.label}' must be text.`);
+				break;
+			}
+			case 'json': {
+				if (typeof v === 'string') {
+					try {
+						out[i.name] = JSON.parse(v);
+					} catch {
+						fail(`'${i.label}' must be valid JSON.`);
+					}
+				} else {
+					out[i.name] = v;
+				}
+				break;
+			}
+			case 'file': {
+				if (typeof v === 'string' || (typeof v === 'object' && v !== null)) out[i.name] = v;
+				else fail(`'${i.label}' must be a file.`);
+				break;
+			}
+			case 'datetime':
+			case 'time':
+			case 'phone': {
+				out[i.name] = String(v).trim();
+				break;
+			}
+			default: {
+				const typed = coerceCell(
+					typeof v === 'string' ? v : JSON.stringify(v),
+					i.type === 'longText' ? 'text' : i.type,
+				);
+				if (typed === undefined) {
+					fail(`'${i.label}' isn't a valid ${i.type}.`);
+				} else {
+					out[i.name] = typed;
+				}
+			}
 		}
-		out[i.name] = typeof v === 'number' || typeof v === 'boolean' ? v : typed;
 	}
 	if (errors.length) throw validationProblem(errors);
 	return out;

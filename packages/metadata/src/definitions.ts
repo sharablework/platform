@@ -11,6 +11,7 @@ import { Filter } from './filter.ts';
 import { LifecycleDef } from './lifecycle.ts';
 import { MessageTemplateDef } from './message-templates.ts';
 import { ConnectorDef } from './rest-connector.ts';
+import { ActionInput, FlowScreen } from './screen-flows.ts';
 import { AppTheme } from './theme.ts';
 import { WorkflowStep } from './workflows.ts';
 
@@ -643,16 +644,7 @@ export const FunctionTrigger = z.discriminatedUnion('kind', [
 	}),
 ]);
 
-/** What an action asks the person for before it runs. */
-export const ActionInput = z.object({
-	name: ApiName,
-	label: z.string().min(1),
-	type: z.enum(['text', 'longText', 'number', 'date', 'boolean', 'select', 'email', 'url']),
-	required: z.boolean().optional(),
-	options: z.array(z.string()).optional(),
-	helpText: z.string().optional(),
-});
-export type ActionInput = z.infer<typeof ActionInput>;
+export { ActionInput, FlowScreen, ScreenBranch } from './screen-flows.ts';
 export type FunctionTrigger = z.infer<typeof FunctionTrigger>;
 
 export const FunctionDef = z.object({
@@ -668,8 +660,10 @@ export const FunctionDef = z.object({
 	 * default for actions) or the app (its owner's access, the default for everything else).
 	 */
 	runAs: z.enum(['app', 'invoker']).optional(),
-	/** Actions: what to ask the person for. */
+	/** Actions: single-modal inputs (all 18 field types). Mutually exclusive with `screens`. */
 	inputs: z.array(ActionInput).optional(),
+	/** Actions: multi-step interactive Screen Flow (form → form → form with conditional branching) before running `steps`. */
+	screens: z.array(FlowScreen).min(1).optional(),
 	/** TypeScript module whose default export is `defineFunction(...)`. Omit when using declarative `steps`. */
 	source: z.string().min(1).optional(),
 	/** Declarative steps executed directly through the data plane (no TypeScript or Lambda required). */

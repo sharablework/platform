@@ -5,6 +5,7 @@
 
 import type { ComponentDef, FunctionDef } from './definitions.ts';
 import type { PathError } from './problem.ts';
+import { validateActionInputs, validateFlowScreens } from './screen-flows.ts';
 import type { DefinitionContext } from './validate.ts';
 import { validateWorkflowSteps } from './workflows.ts';
 
@@ -195,13 +196,26 @@ export function validateFunction(fn: FunctionDef, ctx: DefinitionContext): PathE
 					code: 'unknown_record_type',
 					message: `There is no data type '${rt}' to listen to.`,
 				});
-	const names = new Set<string>();
-	for (const [i, inp] of (fn.inputs ?? []).entries()) {
-		if (names.has(inp.name))
-			errors.push({ path: `inputs.${i}.name`, code: 'duplicate', message: `Two inputs are called '${inp.name}'.` });
-		names.add(inp.name);
-		if (inp.type === 'select' && !inp.options?.length)
-			errors.push({ path: `inputs.${i}.options`, code: 'required', message: `'${inp.label}' needs its choices.` });
+	if (fn.inputs?.length && fn.screens?.length) {
+		errors.push({
+			path: 'screens',
+			code: 'invalid',
+			message: 'Use either single-step inputs or a multi-step screen flow (screens), not both.',
+		});
+	}
+	if (fn.inputs?.length) {
+		errors.push(...validateActionInputs(fn.inputs, ctx, 'inputs'));
+	}
+	if (fn.screens?.length) {
+		if (fn.trigger.kind !== 'action') {
+			errors.push({
+				path: 'screens',
+				code: 'invalid',
+				message: 'Screen flows (screens) can only be attached to an action button.',
+			});
+		} else {
+			errors.push(...validateFlowScreens(fn.screens, ctx));
+		}
 	}
 	for (const name of Object.keys(fn.capabilities.data ?? {})) {
 		if (!ctx.recordType(name) && !ctx.table(name))

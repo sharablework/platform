@@ -69,3 +69,20 @@ Every construct added under this roadmap must uphold Sharable's core invariants:
 
 ### 12d. Cloud Runtime & Security Plane Hardening (§15)
 - EventBridge `EventsPort` backend, Envoy VPC egress proxy & separate build/runtime AWS accounts, distributed rate limiting across Fargate tasks, Fargate long-runner egress SG / VPC endpoints, and Amazon SES OpenTofu wiring.
+
+---
+
+## Phase 13 — Declarative Screen Flows & Universal 18-Field-Type Action Inputs
+
+### 13a. All 18 Sharable Field Types on Action & Flow Inputs (`ActionInput`)
+- **Problem solved:** Action input dialogs previously supported only 8 basic field types (`text`, `longText`, `number`, `date`, `boolean`, `select`, `email`, `url`), preventing actions and guided flows from asking for record links (`reference`), people pickers (`@member`), `multiSelect`, `currency`, `percent`, `datetime`, `time`, `phone`, `richText`, `file`, or `json`.
+- **Construct:** Upgrade `ActionInput` in `@sharablework/metadata` (`packages/metadata/src/screen-flows.ts`) to accept all 18 `FIELD_TYPES` plus optional `reference` (`ReferenceSpec`), `constraints` (`FieldConstraints`), `default`, `visibleWhen` (CEL), and `requiredWhen` (CEL).
+- **Runtime UI (`packages/runtime/src/actions/ActionFlowDialog.tsx`):** Lazy-loaded dialog powered directly by `FieldEditor` (the exact governed control used across forms and grid cells) so all 18 field types render with zero duplicated UI and zero impact on the 250 KB first-view shared-app bundle budget.
+
+### 13b. Multi-Step Interactive Screen Flows (`FunctionDef.screens`)
+- **Problem solved:** Guided enterprise processes (deal desk intake → conditional legal/finance review screen → confirmation; customer onboarding wizards; incident triage) require multi-step form → form → form flows that branch dynamically based on answers and current record data before executing governed server-side workflow steps.
+- **Constructs (`packages/metadata/src/screen-flows.ts`):**
+  - `FlowScreen`: `{ id, title, description?, banner?, inputs: ActionInput[], nextLabel?, branches?: ScreenBranch[], next? }`.
+  - `ScreenBranch`: `{ to: string /* screen id or 'submit' */, when?: Filter, cel?: string }` — evaluated in order; first match determines the next screen.
+  - Pure browser-safe router (`resolveNextScreen`, `resolveScreenPath`, `evalScreenCondition`, `renderScreenBanner`) shared identically between the browser wizard (`ActionFlowDialog.tsx` with Back-trail history) and server-side action validation (`core/functions/service.ts` validating only inputs along the conditional path actually taken before running declarative `steps` through the One Data Plane).
+- **3D Inspect & Builder MCP:** Floor 2 (`core/machine.ts`) surfaces Screen Flows as `A screen flow (N screens) · M steps` with branch counts per screen; `upsert_action` exposes `screens` and all 18 input field types to makers and AI.
