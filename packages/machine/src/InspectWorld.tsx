@@ -302,6 +302,10 @@ const SLOT_CY = FL0_DY; // -20
 
 const FLIGHT_OUT_MS = 700;
 const FLIGHT_IN_MS = 620;
+const LIVE_OPEN_MS = 400;
+const LIVE_CLOSE_MS = 420;
+const LIVE_HEADER_H = 40;
+const LIVE_PAD_Y = 20;
 const ZOOM_PAD = 32;
 const EASE = 'cubic-bezier(.22,.82,.22,1)';
 
@@ -439,12 +443,12 @@ export function InspectWorld({
 	const [configView, setConfigView] = useState<ConfigViewState | undefined>();
 	const [configShown, setConfigShown] = useState(false);
 	const configTimerRef = useRef<{ raf1?: number; raf2?: number; close?: ReturnType<typeof setTimeout> }>({});
-	// Zoomed Live View modal state (FLIP animation directly out of Floor 1's live slot and back into it,
-	// keeping the 3D stack completely stationary behind the modal with zero blank flash!)
+	// Zoomed Live View modal state: lifts directly out of Floor 1's exact 3D slot in the shared perspective space
+	// and glides back into the exact same 3D coordinates while keeping the background 3D stack stationary.
 	const [liveModalPhase, setLiveModalPhase] = useState<'closed' | 'entering' | 'open' | 'closing'>('closed');
-	const [liveFlipFrom, setLiveFlipFrom] = useState<string>(
-		'perspective(1700px) translate(0px, 0px) scale(0.5) rotateX(20deg) rotateZ(-8deg)',
-	);
+	const [iframeFrameMode, setIframeFrameMode] = useState<'viewport' | 'modal'>('viewport');
+	const liveModalPhaseRef = useRef(liveModalPhase);
+	liveModalPhaseRef.current = liveModalPhase;
 	const liveModalOpen = liveModalPhase !== 'closed';
 	const liveModalShown = liveModalPhase === 'open';
 	const liveModalTimerRef = useRef<{ raf1?: number; raf2?: number; close?: ReturnType<typeof setTimeout> }>({});
@@ -509,35 +513,23 @@ export function InspectWorld({
 	useEffect(() => () => clearConfigTimers(), [clearConfigTimers]);
 	useEffect(() => () => clearLiveModalTimers(), [clearLiveModalTimers]);
 
+	const finishCloseLiveModal = useCallback(() => {
+		clearLiveModalTimers();
+		setSmooth(false);
+		setLiveModalPhase('closed');
+	}, [clearLiveModalTimers]);
+
 	const openLiveModal = useCallback(() => {
 		clearLiveModalTimers();
 		setPlaying(false);
 		setHoveredHotspot(undefined);
-
-		// Measure Floor 1's live slot right now so the modal lifts directly out of its exact 3D spot (FLIP).
-		const vpRect = viewportRef.current?.getBoundingClientRect();
-		const slotRect = liveSlotRef.current?.getBoundingClientRect();
-		let fromTransform = 'perspective(1700px) translate(0px, 0px) rotateX(18deg) rotateZ(-6deg) scale(0.5, 0.5)';
-		if (vpRect && slotRect && vpRect.width > 0 && vpRect.height > 0) {
-			const targetW = Math.max(320, vpRect.width - ZOOM_PAD * 2);
-			const targetH = Math.max(240, vpRect.height - ZOOM_PAD * 2);
-			const dx = slotRect.left - vpRect.left + slotRect.width / 2 - vpRect.width / 2;
-			const dy = slotRect.top - vpRect.top + slotRect.height / 2 - vpRect.height / 2;
-			const c = last3DCamRef.current;
-			const curSlotH = Math.max(180, Math.min(276, Math.round((SLOT_W * vpRect.height) / Math.max(1, vpRect.width))));
-			const perspectiveBoost = 1700 / Math.max(400, 1700 - (Z_FLOOR_1 + c.tz));
-			const sx = Math.max(0.2, Math.min(0.95, (SLOT_W * c.scale * perspectiveBoost) / targetW));
-			const sy = Math.max(0.2, Math.min(0.95, (curSlotH * c.scale * perspectiveBoost) / targetH));
-			// Apply scale BEFORE rotateX/rotateZ (right-to-left in CSS) so Z is never stretched relative to X/Y!
-			fromTransform = `perspective(1700px) translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) rotateX(${c.rx.toFixed(1)}deg) rotateZ(${c.rz.toFixed(1)}deg) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
-		}
-		setLiveFlipFrom(fromTransform);
+		setIframeFrameMode('modal');
 
 		if (reduced) {
 			setLiveModalPhase('open');
 			return;
 		}
-		// Frame 0: mount modal + header at exact Floor 1 slot coordinates with transition='none' (zero jump/shunt).
+		// Frame 0: mount modal at Floor 1's exact 3D slot coordinates with transition='none' (zero jump/shunt).
 		setLiveModalPhase('entering');
 		liveModalTimerRef.current.raf1 = requestAnimationFrame(() => {
 			liveModalTimerRef.current.raf2 = requestAnimationFrame(() => {
@@ -547,19 +539,20 @@ export function InspectWorld({
 	}, [clearLiveModalTimers, reduced]);
 
 	const closeLiveModal = useCallback(() => {
+		const cur = liveModalPhaseRef.current;
+		if (cur === 'closed' || cur === 'closing') return;
 		clearLiveModalTimers();
-		if (reduced) {
-			setSmooth(false);
-			setLiveModalPhase('closed');
+		if (reduced || cur === 'entering') {
+			finishCloseLiveModal();
 			return;
 		}
-		// Glide back directly into Floor 1's slot at full opacity so no blank box is ever exposed.
+		// Glide smoothly back into Floor 1's exact 3D slot; `onTransitionEnd` hands off once settled,
+		// with a safety timeout fallback in case the transition event is skipped (e.g. backgrounded tab).
 		setLiveModalPhase('closing');
 		liveModalTimerRef.current.close = setTimeout(() => {
-			setSmooth(false);
-			setLiveModalPhase('closed');
-		}, 370);
-	}, [clearLiveModalTimers, reduced]);
+			finishCloseLiveModal();
+		}, LIVE_CLOSE_MS + 80);
+	}, [clearLiveModalTimers, finishCloseLiveModal, reduced]);
 
 	const openConfig = useCallback(
 		(next: ConfigViewState) => {
@@ -691,6 +684,7 @@ export function InspectWorld({
 				return;
 			}
 			// Frame 0: enter 3D scene at the EXACT flat fullscreen (or buffered) camera (zero visual jump).
+			setIframeFrameMode('viewport');
 			setSmooth(false);
 			setPhase('to-3d');
 			setCam(flatCameraFor(vpSizeRef.current, startInset));
@@ -741,6 +735,7 @@ export function InspectWorld({
 			setConfigView(undefined);
 			clearLiveModalTimers();
 			setLiveModalPhase('closed');
+			setIframeFrameMode('viewport');
 			flyToFlat(0);
 		}
 	}, [inspecting, flyTo3D, flyToFlat, clearLiveModalTimers]);
@@ -1471,8 +1466,37 @@ export function InspectWorld({
 	const iframeScale = SLOT_W / Math.max(1, vpSize.w);
 	const flightMs = phase === 'to-flat' ? FLIGHT_IN_MS : FLIGHT_OUT_MS;
 
+	// Size the zoomed Live View modal so its iframe body matches Floor 1's slot aspect ratio (uniform 3D ↔ modal scale
+	// with zero stretch, zero iframe reflow on close, and crisp even integer bounds centered in the viewport).
+	const maxModalW = Math.max(320, vpSize.w - ZOOM_PAD * 2);
+	const maxModalBodyH = Math.max(180, vpSize.h - LIVE_PAD_Y * 2 - LIVE_HEADER_H);
+	const slotAspect = SLOT_W / slotH;
+	let rawModalW = maxModalW;
+	let rawModalBodyH = maxModalBodyH;
+	if (rawModalW / rawModalBodyH > slotAspect) {
+		rawModalW = Math.max(320, rawModalBodyH * slotAspect);
+	} else {
+		rawModalBodyH = Math.max(180, rawModalW / slotAspect);
+	}
+	const modalW = Math.max(320, Math.round(rawModalW / 2) * 2);
+	const modalBodyH = Math.max(180, Math.round(rawModalBodyH / 2) * 2);
+	const modalH = modalBodyH + LIVE_HEADER_H;
+	const modalDockSx = SLOT_W / modalW;
+	const modalDockSy = slotH / modalBodyH;
+	const modalInvScale = modalW / SLOT_W;
+
+	const useModalFrameIn3D = iframeFrameMode === 'modal' && phase === 'in-3d';
+	const boardIframeW = useModalFrameIn3D ? modalW : vpSize.w;
+	const boardIframeH = useModalFrameIn3D ? modalBodyH : vpSize.h;
+	const boardIframeSx = useModalFrameIn3D ? modalDockSx : iframeScale;
+	const boardIframeSy = useModalFrameIn3D ? modalDockSy : iframeScale;
+
 	const zoomedLive = liveModalOpen;
 	const showLiveBg3D = liveModalOpen && Boolean(model);
+	const modalAnimate = !reduced && liveModalPhase !== 'entering';
+	const modalDurationMs = liveModalPhase === 'closing' ? LIVE_CLOSE_MS : LIVE_OPEN_MS;
+	const bgCam = last3DCamRef.current;
+
 	const sceneStyle: CSSProperties = inBoard3D
 		? {
 				position: 'absolute',
@@ -1483,15 +1507,25 @@ export function InspectWorld({
 				transform: `translate(${cam.tx}px, ${cam.ty}px) scale(${cam.scale}) rotateX(${cam.rx}deg) rotateZ(${cam.rz}deg) translateZ(${cam.tz}px)`,
 				transition: smooth && !reduced ? `transform ${flightMs}ms ${EASE}` : 'none',
 			}
-		: {
-				position: 'absolute',
-				inset: 0,
-				zIndex: zoomedLive ? 20 : undefined,
-				pointerEvents: zoomedLive ? 'none' : undefined,
-				transform: 'none',
-			};
+		: zoomedLive
+			? {
+					position: 'absolute',
+					top: '50%',
+					left: '50%',
+					zIndex: 40,
+					pointerEvents: 'none',
+					transformStyle: 'preserve-3d',
+					transform: liveModalShown
+						? 'translate(0px, 0px) scale(1) rotateX(0deg) rotateZ(0deg) translateZ(0px)'
+						: `translate(${bgCam.tx}px, ${bgCam.ty}px) scale(${bgCam.scale}) rotateX(${bgCam.rx}deg) rotateZ(${bgCam.rz}deg) translateZ(${bgCam.tz}px)`,
+					transition: modalAnimate ? `transform ${modalDurationMs}ms ${EASE}` : 'none',
+				}
+			: {
+					position: 'absolute',
+					inset: 0,
+					transform: 'none',
+				};
 
-	const bgCam = last3DCamRef.current;
 	const bgSceneStyle: CSSProperties = {
 		position: 'absolute',
 		top: '50%',
@@ -1602,20 +1636,19 @@ export function InspectWorld({
 		: zoomedLive
 			? {
 					position: 'absolute',
-					inset: ZOOM_PAD,
-					pointerEvents: liveModalPhase === 'open' ? 'auto' : 'none',
+					left: -modalW / 2,
+					top: -modalH / 2,
+					width: modalW,
+					height: modalH,
+					pointerEvents: liveModalShown ? 'auto' : 'none',
 					display: 'flex',
 					flexDirection: 'column',
-					overflow: 'hidden',
+					overflow: 'visible',
 					opacity: 1,
-					transform:
-						liveModalPhase === 'open'
-							? 'perspective(1700px) translate(0px, 0px) rotateX(0deg) rotateZ(0deg) scale(1, 1)'
-							: liveFlipFrom,
-					transition:
-						reduced || liveModalPhase === 'entering'
-							? 'none'
-							: `transform ${liveModalPhase === 'closing' ? 360 : 400}ms ${EASE}`,
+					transform: liveModalShown
+						? 'translate3d(0px, 0px, 0px) scale(1, 1) translateY(0px)'
+						: `translate3d(${SLOT_CX}px, ${FL0_DY + fl0ExtraY}px, ${Z_FLOOR_1}px) scale(${modalDockSx.toFixed(6)}, ${modalDockSy.toFixed(6)}) translateY(${(-LIVE_HEADER_H / 2).toFixed(2)}px)`,
+					transition: modalAnimate ? `transform ${modalDurationMs}ms ${EASE}` : 'none',
 				}
 			: {
 					position: 'absolute',
@@ -1807,9 +1840,16 @@ export function InspectWorld({
 		);
 	};
 
-	const hudVisible = show3DWorld && !configView && !liveModalOpen && hudOpen && Boolean(model && activeNode);
-	const scaledIframeW = vpSize.w * iframeScale;
-	const scaledIframeH = vpSize.h * iframeScale;
+	const hudVisible =
+		show3DWorld &&
+		!configView &&
+		(!liveModalOpen || liveModalPhase === 'closing') &&
+		hudOpen &&
+		Boolean(model && activeNode);
+	const scaledIframeW = boardIframeW * boardIframeSx;
+	const scaledIframeH = boardIframeH * boardIframeSy;
+	const dockedSlotRadius = (8 * modalInvScale).toFixed(2);
+	const dockedSlotShadow = `0 0 0 ${(2 * modalInvScale).toFixed(2)}px var(--ui-primary), 0 ${(4 * modalInvScale).toFixed(2)}px ${(6 * modalInvScale).toFixed(2)}px ${(-1 * modalInvScale).toFixed(2)}px rgb(0 0 0 / 0.1)`;
 
 	return (
 		<div
@@ -1834,7 +1874,7 @@ export function InspectWorld({
 					: undefined
 			}
 		>
-			{/* Stationary faded 3D architecture kept completely still behind the zoomed live view modal */}
+			{/* Stationary 3D architecture kept completely still behind the zoomed live view modal (pixel-matched to inBoard3D) */}
 			{showLiveBg3D && (
 				<div aria-hidden="true" style={bgSceneStyle}>
 					<div
@@ -1849,11 +1889,11 @@ export function InspectWorld({
 							boxShadow:
 								viewMode === 'screens' ? `inset 0 0 0 1.5px ${f1Colors.stripe}` : `inset 0 0 0 1px ${f1Colors.edge}`,
 							transform: `translate(calc(-50% + ${FL0_DX}px), calc(-50% + ${FL0_DY + fl0ExtraY}px)) translateZ(${Z_FLOOR_1}px)`,
-							opacity: viewMode === 'engine' ? 0.45 : viewMode === 'vaults' ? 0.35 : 1,
+							opacity: viewMode === 'engine' ? 0.45 : viewMode === 'vaults' ? 0.35 : viewMode === 'external' ? 0.3 : 1,
 						}}
 					>
 						<div
-							className="absolute -top-5 left-1 font-mono text-[9.5px] font-bold tracking-[0.09em] uppercase"
+							className="absolute -top-5 left-1 rounded px-1 font-mono text-[9.5px] font-bold tracking-[0.09em] uppercase"
 							style={{ color: f1Colors.ink }}
 						>
 							Floor 1 · Screens &amp; Summaries
@@ -1861,19 +1901,44 @@ export function InspectWorld({
 						<div className="grid grid-cols-[342px_minmax(0,1fr)] gap-2.5">
 							<div
 								className="rounded-[8px] border border-dashed border-primary/35 bg-subtle/50"
-								style={{ width: SLOT_W, height: slotH }}
+								style={{
+									width: SLOT_W,
+									height: slotH,
+									opacity: liveModalShown ? 1 : 0,
+									transition: reduced ? 'none' : 'opacity 200ms ease',
+								}}
 							/>
-							<div className="flex flex-col gap-1.5 overflow-hidden" style={{ maxHeight: slotH }}>
-								{f1Screens.map((n) => (
-									<div
-										key={n.id}
-										className="flex shrink-0 flex-col rounded-[6px] border border-line bg-surface/95 px-2 py-1.5"
-										style={{ borderLeftWidth: 3, borderLeftColor: f1Colors.stripe }}
-									>
-										<span className="truncate text-[10.5px] font-semibold text-fg">{n.label}</span>
-										<span className="truncate text-[9px] text-muted">{n.sub}</span>
-									</div>
-								))}
+							<div className="flex flex-col gap-1.5 overflow-hidden pr-0.5" style={{ maxHeight: slotH }}>
+								{f1Screens.map((n) => {
+									const isCurrent = n.id === model?.originId;
+									const dimmed = Boolean(isolatedTrailId && hops.length > 0 && !isolatedNodeIds.has(n.id));
+									return (
+										<div
+											key={n.id}
+											className={cn(
+												'relative flex shrink-0 flex-col rounded-[6px] border px-2 py-1.5 text-left',
+												isCurrent
+													? 'border-primary bg-primary/10 ring-1 ring-primary/40'
+													: activeId === n.id
+														? 'border-ring bg-surface ring-2 ring-ring/40'
+														: !isolatedTrailId && flowingNodeIds.has(n.id)
+															? 'border-ring/60 bg-surface'
+															: 'border-line bg-surface/95',
+											)}
+											style={{
+												opacity: dimmed ? 0.22 : 1,
+												borderLeftWidth: 3,
+												borderLeftColor: isCurrent ? 'var(--ui-primary)' : f1Colors.stripe,
+											}}
+										>
+											<span className="flex items-center gap-1.5 truncate text-[10.5px] font-semibold text-fg">
+												{isCurrent && <span className="size-1.5 shrink-0 rounded-full bg-primary" />}
+												<span className="truncate">{n.label}</span>
+											</span>
+											<span className="truncate text-[9px] text-muted">{n.sub}</span>
+										</div>
+									);
+								})}
 							</div>
 						</div>
 					</div>
@@ -1889,11 +1954,11 @@ export function InspectWorld({
 							boxShadow:
 								viewMode === 'engine' ? `inset 0 0 0 1.5px ${f2Colors.stripe}` : `inset 0 0 0 1px ${f2Colors.edge}`,
 							transform: `translate(-50%, calc(-50% + ${FL1_DY + fl1ExtraY}px)) translateZ(${Z_FLOOR_2}px)`,
-							opacity: viewMode === 'screens' || viewMode === 'vaults' ? 0.45 : 1,
+							opacity: viewMode === 'screens' || viewMode === 'vaults' ? 0.45 : viewMode === 'external' ? 0.38 : 1,
 						}}
 					>
 						<div
-							className="absolute -top-5 left-1 font-mono text-[9.5px] font-bold tracking-[0.09em] uppercase"
+							className="absolute -top-5 left-1 rounded px-1 font-mono text-[9.5px] font-bold tracking-[0.09em] uppercase"
 							style={{ color: f2Colors.ink }}
 						>
 							Floor 2 · Engine Room — rules, formulas &amp; automations
@@ -1918,7 +1983,7 @@ export function InspectWorld({
 						}}
 					>
 						<div
-							className="absolute -top-5 left-1 font-mono text-[9.5px] font-bold tracking-[0.09em] uppercase"
+							className="absolute -top-5 left-1 rounded px-1 font-mono text-[9.5px] font-bold tracking-[0.09em] uppercase"
 							style={{ color: f3Colors.ink }}
 						>
 							Floor 3 · Data Vaults
@@ -1943,10 +2008,10 @@ export function InspectWorld({
 							}}
 						>
 							<div
-								className="absolute -top-5 left-1 font-mono text-[9.5px] font-bold tracking-[0.09em] uppercase"
+								className="absolute -top-5 left-1 rounded px-1 font-mono text-[9.5px] font-bold tracking-[0.09em] uppercase"
 								style={{ color: f4Colors.ink }}
 							>
-								Floor 4 · External Systems
+								Floor 4 · External Systems — connected apps &amp; databases
 							</div>
 							<div className="flex flex-wrap gap-2" style={{ minHeight: 64 }}>
 								{f4Nodes.map((n) => renderNode(n, f4Colors.stripe, f4Colors.edge))}
@@ -1964,6 +2029,7 @@ export function InspectWorld({
 					className="absolute inset-0 z-15 cursor-pointer bg-subtle/45 backdrop-blur-[2px]"
 					style={{
 						opacity: liveModalShown ? 1 : 0,
+						pointerEvents: liveModalShown ? 'auto' : 'none',
 						transition: reduced ? 'none' : 'opacity 260ms ease',
 					}}
 				/>
@@ -1974,8 +2040,17 @@ export function InspectWorld({
 				<div
 					ref={fl0Ref}
 					data-floor="screens"
-					className={cn(zoomedLive && 'rounded-[14px] border border-line bg-surface text-fg shadow-2xl')}
+					className={cn(zoomedLive && 'text-fg')}
 					style={fl0Style}
+					onTransitionEnd={
+						liveModalPhase === 'closing'
+							? (e) => {
+									if (e.target === fl0Ref.current && e.propertyName === 'transform') {
+										finishCloseLiveModal();
+									}
+								}
+							: undefined
+					}
 					onClick={
 						show3DWorld && !liveModalOpen
 							? (e) => {
@@ -2006,7 +2081,16 @@ export function InspectWorld({
 					{zoomedLive && (
 						<header
 							data-zoom-header
-							className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-3 py-2 text-fg"
+							className="flex shrink-0 items-center justify-between gap-2 rounded-t-[14px] border-b border-line bg-surface px-3 text-fg"
+							style={{
+								height: LIVE_HEADER_H,
+								opacity: liveModalShown ? 1 : 0,
+								transition: modalAnimate
+									? liveModalPhase === 'closing'
+										? 'opacity 140ms ease'
+										: 'opacity 240ms ease 80ms'
+									: 'none',
+							}}
 						>
 							<div className="flex min-w-0 items-center gap-2">
 								<span className="font-mono text-[10px] font-semibold tracking-[0.08em] text-accent uppercase">
@@ -2073,22 +2157,47 @@ export function InspectWorld({
 									? {
 											width: SLOT_W,
 											height: slotH,
-											transition: reduced ? 'none' : 'border-radius 400ms ease, box-shadow 400ms ease',
+											transition: canAnimateFloor ? 'border-radius 400ms ease, box-shadow 400ms ease' : 'none',
 										}
-									: undefined
+									: zoomedLive
+										? {
+												borderRadius: liveModalShown
+													? '0px 0px 14px 14px'
+													: `${dockedSlotRadius}px ${dockedSlotRadius}px ${dockedSlotRadius}px ${dockedSlotRadius}px`,
+												boxShadow: liveModalShown ? '0 0 0 0px transparent, 0 0 0 0px transparent' : dockedSlotShadow,
+												transition: modalAnimate
+													? `border-radius ${liveModalPhase === 'closing' ? 340 : 320}ms ${EASE}, box-shadow ${liveModalPhase === 'closing' ? 340 : 280}ms ${EASE}`
+													: 'none',
+											}
+										: undefined
 							}
 						>
 							{inBoard3D && <NodePorts />}
-							{inBoard3D && (
+							{(inBoard3D || zoomedLive) && (
 								<div
 									className={cn(
-										'pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between px-2 py-1 text-[10px] font-semibold transition-colors',
+										'pointer-events-none absolute top-0 left-0 z-20 flex items-center justify-between px-2 py-1 text-[10px] font-semibold transition-colors',
+										inBoard3D ? 'right-0' : undefined,
 										hoveredHotspot ? 'bg-accent text-white' : 'bg-primary/95 text-on-primary',
 									)}
-									style={{
-										opacity: show3DWorld ? 1 : 0,
-										transition: reduced ? 'none' : 'opacity 300ms ease, background-color 150ms ease',
-									}}
+									style={
+										zoomedLive
+											? {
+													width: SLOT_W,
+													transform: `scale(${modalInvScale.toFixed(6)})`,
+													transformOrigin: 'top left',
+													opacity: liveModalShown ? 0 : 1,
+													transition: modalAnimate
+														? liveModalPhase === 'closing'
+															? 'opacity 220ms ease 120ms'
+															: 'opacity 160ms ease'
+														: 'none',
+												}
+											: {
+													opacity: show3DWorld ? 1 : 0,
+													transition: reduced ? 'none' : 'opacity 300ms ease, background-color 150ms ease',
+												}
+									}
 								>
 									<span className="truncate">
 										{hoveredHotspot ? `${hoveredHotspot.role}: “${hoveredHotspot.label}”` : originLabel}
@@ -2103,9 +2212,9 @@ export function InspectWorld({
 									inBoard3D
 										? {
 												pointerEvents: 'none',
-												width: vpSize.w,
-												height: vpSize.h,
-												transform: `scale(${iframeScale})`,
+												width: boardIframeW,
+												height: boardIframeH,
+												transform: `scale(${boardIframeSx}, ${boardIframeSy})`,
 												transformOrigin: 'top left',
 											}
 										: { width: '100%', height: '100%' }
@@ -2235,6 +2344,20 @@ export function InspectWorld({
 							</div>
 						)}
 					</div>
+					{zoomedLive && (
+						<div
+							aria-hidden="true"
+							className="pointer-events-none absolute inset-0 z-30 rounded-[14px] border border-line shadow-2xl"
+							style={{
+								opacity: liveModalShown ? 1 : 0,
+								transition: modalAnimate
+									? liveModalPhase === 'closing'
+										? 'opacity 180ms ease'
+										: 'opacity 240ms ease 80ms'
+									: 'none',
+							}}
+						/>
+					)}
 				</div>
 
 				{/* FLOOR 2: ENGINE ROOM */}
@@ -2323,7 +2446,7 @@ export function InspectWorld({
 			</div>
 
 			{/* Real-time 3D-projected SVG data flows (above the 3D floors so lines visibly enter, pass through, and exit each block!) */}
-			{inBoard3D && (
+			{inScene3D && (
 				<svg
 					ref={pipesRef}
 					onPointerOver={(e) => {
@@ -2353,19 +2476,27 @@ export function InspectWorld({
 						}
 					}}
 					className="pointer-events-none absolute inset-0 z-25 h-full w-full"
-					style={{ opacity: show3DWorld ? 1 : 0, transition: reduced ? 'none' : 'opacity 260ms ease' }}
+					style={{
+						opacity: show3DWorld && !liveModalOpen ? 1 : 0,
+						transition: reduced ? 'none' : 'opacity 260ms ease',
+					}}
 					role="presentation"
 				/>
 			)}
 
 			{/* Minimal Zoom controls in bottom-right of 3D canvas */}
-			{show3DWorld && !configView && !liveModalOpen && (
+			{show3DWorld && !configView && (
 				<div
 					data-ui-chrome
 					className="absolute bottom-3 z-30 flex items-center gap-1.5"
 					style={{
 						right: hudVisible ? hudW + 12 : 12,
-						transition: reduced || resizingHud ? 'none' : `right 360ms ${EASE}`,
+						opacity: !liveModalOpen || liveModalPhase === 'closing' ? 1 : 0,
+						pointerEvents: !liveModalOpen ? 'auto' : 'none',
+						transition:
+							reduced || resizingHud
+								? 'none'
+								: `right 360ms ${EASE}, opacity ${liveModalPhase === 'closing' ? '240ms ease 120ms' : '160ms ease'}`,
 					}}
 				>
 					<Button
@@ -2418,7 +2549,7 @@ export function InspectWorld({
 						width: hudW,
 						transform: hudVisible ? 'translateX(0)' : `translateX(${hudW + 16}px)`,
 						opacity: hudVisible ? 1 : 0,
-						pointerEvents: hudVisible ? 'auto' : 'none',
+						pointerEvents: hudVisible && !liveModalOpen ? 'auto' : 'none',
 						transition: reduced || resizingHud ? 'none' : `transform 420ms ${EASE}, opacity 280ms ease`,
 					}}
 				>
