@@ -8,6 +8,7 @@ import type { Machine, MachineBlock, MachineLayer, MachinePart } from '@sharable
 import {
 	type AppDef,
 	type Channel,
+	describeLifecycle,
 	describeWorkflowSteps,
 	type PolicySet,
 	type ResolvedField,
@@ -76,7 +77,8 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 						? `Rollup ${f.rollup.fn}(${f.rollup.table}${f.rollup.field ? `.${f.rollup.field}` : ''}) via ${f.rollup.via}`
 						: undefined;
 		const formulas = table?.fields.filter(derived).length ?? 0;
-		const rules = rt.validations?.length ?? 0;
+		const lifecycleSummary = rt.lifecycle ? describeLifecycle(rt.lifecycle) : [];
+		const rules = (rt.validations?.length ?? 0) + lifecycleSummary.length;
 		const usedBy = otherApps(name);
 		const parts: MachinePart[] = [
 			...(rt.validations ?? []).map((v, idx) => ({
@@ -85,6 +87,13 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 				label: v.message,
 				detail: v.rule,
 				...(v.fields?.length ? { fields: v.fields } : {}),
+			})),
+			...lifecycleSummary.map((text, idx) => ({
+				id: `lifecycle:${name}:${idx}`,
+				kind: 'rule' as const,
+				label: text,
+				detail: `Lifecycle on ${rt.lifecycle!.field}`,
+				fields: [rt.lifecycle!.field],
 			})),
 			...(table?.fields.filter(derived).map((f) => ({
 				id: `formula:${name}:${f.name}`,
@@ -107,6 +116,7 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 			...(parts.length ? { parts } : {}),
 			summary: [
 				...(rt.validations ?? []).map((v) => ({ label: 'Rule', value: v.message })),
+				...lifecycleSummary.map((text) => ({ label: 'Lifecycle', value: text })),
 				...(table?.fields.filter(derived).map((f) => ({ label: 'Worked out', value: f.label })) ?? []),
 				{ label: 'Who can add', value: rt.operations.create ? 'Anyone with access' : 'Nobody here' },
 				{ label: 'Who can delete', value: rt.operations.delete ? 'Anyone with access' : 'Nobody here' },

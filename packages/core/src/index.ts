@@ -7,6 +7,7 @@ import type { Db } from '@sharablework/database';
 import { type Host, systemClock } from '@sharablework/platform';
 import { AdminRequestsService } from './admin-requests.ts';
 import { ApiKeysService } from './api-keys.ts';
+import { ApprovalsService } from './approvals.ts';
 import { AppsService } from './apps.ts';
 import { CatalogService } from './catalog.ts';
 import { CollaborationService } from './collaboration.ts';
@@ -118,6 +119,8 @@ export interface Core {
 	packages: PackagesService;
 	/** AI data writes the person confirms (§10.4). */
 	proposals: ProposalsService;
+	/** Human-in-the-loop record lifecycle approvals (Phase 10c). */
+	approvals: ApprovalsService;
 	links: LinksService;
 	/** Sharing with people: access lists, invitations, requests for access (§11.6). */
 	sharing: SharingService;
@@ -249,6 +252,7 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 		collaboration: new CollaborationService(db, definitions, versions),
 		packages,
 		proposals,
+		approvals: new ApprovalsService(db, records),
 		links: new LinksService(db),
 		sharing: new SharingService(db, host, workspaces, load, records),
 		notifications: new NotificationsService(db),

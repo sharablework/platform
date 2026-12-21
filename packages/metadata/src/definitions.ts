@@ -8,6 +8,7 @@
 import { z } from 'zod';
 import { ApiName, FieldDef, FieldType, Value } from './fields.ts';
 import { Filter } from './filter.ts';
+import { LifecycleDef } from './lifecycle.ts';
 import { ConnectorDef } from './rest-connector.ts';
 import { AppTheme } from './theme.ts';
 import { WorkflowStep } from './workflows.ts';
@@ -121,6 +122,8 @@ export const RecordTypeDef = z.object({
 	validations: z
 		.array(z.object({ rule: z.string().min(1), message: z.string().min(1), fields: z.array(z.string()).optional() }))
 		.optional(),
+	/** Governed state machine & optional human-in-the-loop approval gates over a Choice (`select`) field. */
+	lifecycle: LifecycleDef.optional(),
 	hooks: z.array(z.object({ event: HookEvent, function: z.string() })).optional(),
 	display: z.object({
 		title: TitleSource,

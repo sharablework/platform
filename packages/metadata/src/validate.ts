@@ -18,6 +18,7 @@ import {
 } from './definitions.ts';
 import { type FieldDef, isNumeric, MEMBER_TARGET } from './fields.ts';
 import { Filter, validateFilter } from './filter.ts';
+import { validateLifecycle } from './lifecycle.ts';
 import type { PathError } from './problem.ts';
 
 /** Read access to the other definitions a definition refers to (authored form). */
@@ -474,6 +475,7 @@ export function validateRecordType(rt: RecordTypeDef, ctx: DefinitionContext): P
 				errors.push({ path: `validations.${i}.fields`, code: 'unknown_field', message: `Unknown field '${f}'.` });
 		}
 	});
+	if (rt.lifecycle) errors.push(...validateLifecycle(rt.lifecycle, table.fields));
 	const title = rt.display.title;
 	if ('field' in title && !byName.has(title.field)) {
 		errors.push({ path: 'display.title.field', code: 'unknown_field', message: `Unknown field '${title.field}'.` });

@@ -14,6 +14,7 @@ export * from './governance.ts';
 export * from './ids.ts';
 export * from './infer.ts';
 export * from './json-schema.ts';
+export * from './lifecycle.ts';
 export * from './machine.ts';
 export * from './names.ts';
 export * from './package.ts';

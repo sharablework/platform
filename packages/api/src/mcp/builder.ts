@@ -1096,7 +1096,7 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'upsert_record_type',
 			title: 'Create or change a data type',
 			description:
-				'Create a data type over a table, or change one: labels, which fields show, required/readOnly per field, defaults, visibleWhen/requiredWhen, validation rules (CEL with messages), scope, operations, display and AI exposure. Send only what changes.',
+				'Create a data type over a table, or change one: labels, which fields show, required/readOnly per field, defaults, visibleWhen/requiredWhen, validation rules (CEL with messages), lifecycle ({field, initial?, terminal?, transitions: [{from, to, label?, roles?, requireFields?, when?, message?, approval?: {roles?, approverField?, onReject?, instructions?}}]} for state machines & record approvals), scope, operations, display and AI exposure. Send only what changes.',
 			servers: ['builder'],
 			input: {
 				workspace: ws,
