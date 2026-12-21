@@ -36,7 +36,8 @@ profile or a private window.
 | Stay in simple mode the whole way, then publish | No code, formulas, YAML or version numbers appear (this is the Phase 3 exit test, §16.3) |
 | Start from a spreadsheet (CSV or Excel) | Columns, types and personal or financial data are inferred |
 | Start from a template (Studio → Apps) | The app arrives with sample rows, as your own |
-| Design mode on the preview: click a list, form, field, the menu | Each opens its settings; "Preview as" shows the app as a role or a person |
+| Design mode on the preview (**Edit** in the View / Edit / Inspect switcher): click a list, form, field, page block, or the menu | Each opens its settings (popovers beside page blocks, side panel for lists/forms); **Theme** in the left chat rail composes personality, accent, neutral, navStyle, surface, corners, spacing, 20 web fonts, light/dark, and motion live |
+| Top bar controls: breadcrumb, **Collaborate**, **Publish**, **Advanced**, **Admin** | Breadcrumb roots at Workspace (`<Workspace> › <App>`) with inline app renaming; **Collaborate** invites builders; **Publish** publishes with audience picker; **Advanced** opens Versions, Sharing & compliance, Roles & rules, Connect & API, How this app works, Files & GitHub sync, General, and Notices; **Admin** opens the workspace architecture overview |
 | Add a rule ("say why the deal was lost") and break it | The save is refused on the field, in the rule's words |
 | Publish, change something, publish again, restore version 1 | Versions list both; restoring makes the old one live |
 
@@ -56,7 +57,7 @@ Try these in a shared app (`/w/<workspace>/a/<app>`) and in the preview. Each li
 | Click a title | The record opens beside the list; J and K step through the list; Escape closes it; the address can be shared |
 | Drag a card to another board column; drag a calendar event to another day | It moves, with **Undo**; in a Playful app, emptying a column into "Done" shows a short confetti burst |
 | ⌘K, and `?` | Search across records, pages and "new" actions; the list of shortcuts |
-| Design mode → Look and feel | Personality, colour (or a brand colour), corners, spacing, font, light or dark, motion and logo change the preview at once |
+| Left rail → **Theme** (or **Theme** in standalone preview) | Personality, colour (or a brand colour), neutral tone, sidebar style, card surface, corners, spacing, 20 web fonts, light or dark, motion and logo change the preview at once |
 | Ask the assistant to "polish this app" (or the **Polish this app** button) | It runs the design review and fixes what it finds |
 | Open the app on a phone, and with reduced motion turned on | Lists become cards, the calendar becomes an agenda; animations become fades |
 
@@ -67,24 +68,21 @@ ones the same way inside the `mcr.microsoft.com/playwright` image (`docker run -
 runners are x86). Fixture pages load the app's font, so no screenshot depends on the fonts a machine has installed. The speed checks time a fixed piece of work first
 and judge the app against a reference laptop, so a slow or busy CI runner doesn't fail them.
 
-### 1b. The machine (an app's home)
+### 1b. 3D Inspect (unified spatial architecture)
 
-Open an app in the Studio (**Apps**, then the app): **The app** tab shows it as a machine.
+Inside **Build with AI** (or standalone Preview), switch the top-bar mode toggle to **Inspect**.
 
 | Try | Expect |
 | --- | --- |
-| Look at the machine, then **Take apart** | Six layers, surfaces on top and storage at the bottom; apart, every block shows |
-| Click a layer on the machine, or its name in the tree | The camera flies to it: layers above lift away, the two below stay faint; the address has `?layer=`; the arrows move up and down the stack |
-| Click a block (on a layer, or on the top layer from the whole machine) | The camera goes to it and the block opens over its layer with all its settings, what passed through it, and what it uses and is used by |
-| Open each kind of block: a list, form, page, data type, table, automation, data rule, data flow, connection, the web app, Data API and AI assistants, and Webhooks on Logic | Each shows its settings in place; none sends you to another page. The workspace's rules, flows and connections say so |
-| Click empty space beside an opened block, press Esc, or use the breadcrumb | It goes back out one level (block → layer → whole machine) |
-| Open `…/apps/<app>/automations`, `/api-keys`, `/webhooks` or `/domain` | The machine opens at Logic, the Data API, Webhooks or the web app |
-| Tab into the tree and use the arrow keys and Enter | It moves through layers and blocks and selects them; a screen reader reads it as a tree |
-| Save a record in the preview, then turn on **Live** on the machine and save another | Each one sparks through the blocks it passed |
-| Save a record that a rule refuses, in the preview's form | The message shows with **See why**, which opens the trail: it ends in red on the data type, with the rule in words |
+| Turn **Inspect** on from a live screen | The live screen smoothly leans back into Floor 1 of the 3D building while neighbouring screens and Floors 2–3 (plus Floor 4 **External Systems** when connected) emerge beneath it |
+| Click a floor (`Screens & Summaries`, `Engine Room`, `Data Vaults`, `External Systems`) | The camera zooms face-forward onto that floor while keeping the other floors visible and clickable; clicking empty space or pressing Esc returns to the overview |
+| Click the live screen on Floor 1, or turn **Inspect** off | The screen smoothly flies back forward to 1:1 native sharp rendering |
+| Click a block (or a rule gate / formula calculator on Floor 2), then open Configure | Opens the block's full settings editor in place; clicking a button/action hotspot on the live screen focuses its setting directly |
+| Open legacy `…/studio/apps/<app>/automations`, `/api-keys`, `/webhooks`, `/files`, `/explain`, or `/versions` | Redirects cleanly into Build with AI (`?inspect=1` or the matching **Advanced** panel) |
+| Save a record in the preview, then inspect or turn on **Live** | Real write transactions appear as curved port-to-port flow lines passing through each floor; clicking a line or dot plays the transaction step-by-step across Floors 1 → 2 → 3 (→ 4) |
+| Save a record that a rule refuses in the preview's form | The message shows with **See why**, which opens the trail: it ends in red on the rule gate on Floor 2, with the rule in words |
 | Open a record's page in the preview and look at its history | Each change has **See how this was saved** |
-| Turn on **Stopped only**, **From AI assistants**, or search a record's title | The timeline and the list narrow |
-| Open the workspace home, and the Studio's **Apps** | Each app shows as a small machine, bigger for bigger apps; the Studio's shows what moved through each today |
+| Click **Admin** in the top right | Opens the flat interactive **Admin Overview** architecture diagram (`Connections`, `Shared tables`, `Tables`, `Data flows`, `Library`, `Workspace & team`, `Security & governance`); every block navigates directly to its section, and the breadcrumb keeps `<Workspace> › <App> › Admin` to return to the app |
 
 ## 2. Claude (Builder MCP and App MCP)
 

@@ -3,7 +3,7 @@ import { DecryptCommand, EncryptCommand, type KMSClient } from '@aws-sdk/client-
 import { GetObjectCommand, NoSuchKey, PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { databaseConfigFromEnv } from '@sharablework/database';
 import { describe, expect, it } from 'vitest';
-import { cloudHostConfigFromEnv, createKmsSecrets, createS3Blobs } from './index.ts';
+import { cloudHostConfigFromEnv, createCloudHost, createKmsSecrets, createS3Blobs } from './index.ts';
 
 /** A fake S3 that keeps objects in memory and checks the SHA-256 checksum the way S3 does. */
 function fakeS3() {
@@ -115,5 +115,18 @@ describe('configuration from the environment', () => {
 
 	it('keeps the local default without cloud settings', () => {
 		expect(databaseConfigFromEnv({}).ownerUrl).toBe('postgres://sharable:sharable@localhost:54329/sharable');
+	});
+});
+
+describe('cloud host events port', () => {
+	it('discards events without accumulating them in memory', async () => {
+		const host = createCloudHost({ region: 'us-east-2', blobsBucket: 'b', kmsKeyId: 'k', model: 'off' });
+		await host.events.publish({
+			type: 'record.created',
+			workspaceId: 'ws',
+			at: new Date().toISOString(),
+			data: { id: '1' },
+		});
+		expect('events' in host.events).toBe(false);
 	});
 });

@@ -1,6 +1,7 @@
 export * from './cel-values.ts';
 export * from './classify.ts';
 export * from './condition.ts';
+export * from './connect-options.ts';
 export * from './data-rules.ts';
 export * from './definitions.ts';
 export * from './display.ts';

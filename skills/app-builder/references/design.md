@@ -5,19 +5,23 @@ choices only the app's purpose can settle: its look, which view fits the work, w
 
 ## The look: `set_theme`
 
-Every app starts in the Sharable brand: plum-tinted backgrounds, berry buttons, a sky focus ring and the brand's
-status colours. Pick the personality that fits what the app is for, then change only what the request calls for.
+Every app starts with the Sharable brand accent (`sharable`: berry buttons, sky focus ring, and the brand's status
+colours). Pick the personality that fits what the app is for, then compose only the axes the request calls for.
 
 | Personality | For | Sets |
 | --- | --- | --- |
-| `calm` | wellbeing, bookings, community, anything personal | large corners, Geist, spacious, subtle motion |
-| `professional` | sales, finance, operations, anything with a lot of rows | small corners, Inter, compact, subtle motion |
-| `playful` | small businesses, events, teams, kids, hobbies | round (`full`) corners, a rounded font, comfortable, lively motion with a small celebration when work gets done |
-| `bold` | marketing, launches, public sites | square (`none`) corners, Geist, comfortable, standard motion |
+| `calm` | wellbeing, bookings, community, anything personal | warm `stone` neutral, `blended` menu, `flat` cards, large corners, `serif`, spacious, subtle motion |
+| `professional` | sales, finance, operations, anything with a lot of rows | cool `slate` neutral, `subtle` menu, `bordered` cards, small corners, `inter`, compact, subtle motion |
+| `playful` | small businesses, events, teams, kids, hobbies | `plum` neutral, `tinted` menu, `elevated` cards, round (`full`) corners, `rounded`, comfortable, lively motion with a small celebration when work gets done |
+| `bold` | marketing, launches, public sites | `zinc` neutral, deep `accent` menu, `bordered` cards, square (`none`) corners, `geist`, comfortable, standard motion |
 
-- **Another colour.** Change `accent` only when the person asks for a colour or names their own brand or website
-  (its main colour as `accent: "#rrggbb"`, adjusted just enough if it is hard to read). `neutral` (`plum`, the
-  default, or `slate`, `stone`, `zinc`) tints the backgrounds and greys. For a whole workspace, `set_workspace_brand` (admins).
+- **Composable theme axes.** Override any individual axis on top of a personality:
+  - `accent`: a palette name (`sharable`, `indigo`, `blue`, `sky`, `cyan`, `teal`, `green`, `lime`, `amber`, `orange`, `red`, `rose`, `pink`, `purple`, `violet`, `slate`) or a brand colour as `#rrggbb` (adjusted automatically if needed for contrast). Change only when the person asks for a colour or names their brand. For a whole workspace, `set_workspace_brand` (admins).
+  - `neutral`: `plum`, `slate`, `stone`, `zinc` (tints backgrounds, borders and greys).
+  - `navStyle`: `blended`, `subtle`, `tinted`, `dark`, `accent` (sidebar treatment; `accent` derives a deep sidebar from the chosen accent).
+  - `surface`: `flat`, `bordered`, `elevated` (card hairline, crisp border, or soft elevation).
+  - `radius`: `none`, `small`, `medium`, `large`, `full`; `density`: `compact`, `comfortable`, `spacious`; `motion`: `subtle`, `standard`, `lively`.
+  - `font`: 20 curated web fonts — 5 core self-hosted presets (`inter`, `geist`, `rounded`, `serif`, `mono`) plus 15 on-demand web fonts (`plus-jakarta`, `dm-sans`, `manrope`, `work-sans`, `ibm-plex-sans`, `open-sans`, `roboto`, `lato`, `montserrat`, `poppins`, `outfit`, `space-grotesk`, `playfair`, `lora`, `merriweather`).
 - **Light or dark** follows the person's device unless they ask (`colorScheme`).
 - **Don't** write CSS or a custom block to change the look. If the theme can't say it, say so and offer the closest
   setting.

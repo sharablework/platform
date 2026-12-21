@@ -216,11 +216,11 @@ Choose **Path A** (GitHub Actions CI/CD) or **Path B** (direct workstation deplo
    - `TF_STATE_BUCKET`
    - `TF_STATE_KMS_KEY`
 2. Go to **Settings → Environments** and create an environment named `dev` (matching `environments` in bootstrap). For production environments, enable required reviewers.
-3. Update `deploy/cells/dev/dev.tfvars` with your cell settings (keeping secrets out of git), commit, and push to `main`.
+3. Set the **`DEV_TFVARS`** GitHub repository variable (containing your cell `.tfvars` settings, keeping secrets in Secrets Manager) so `.github/workflows/deploy-dev.yml` and `.github/workflows/infra-plan.yml` load it automatically, then push to `main`.
 4. The `Deploy dev` workflow (`.github/workflows/deploy-dev.yml`) will:
    1. Run CI (`lint`, `typecheck`, `test`, web build, budget check, image build, `tofu validate`).
    2. Plan and apply `deploy/cells/dev` (it **refuses destructive plans** that delete/replace resources so a human must review and apply those manually).
-   3. Build and push the API Docker image to ECR, run the Fargate migration task, roll the ECS `api` service, sync the built web app to S3, invalidate CloudFront, and smoke-test `/api/health`.
+   3. Build and push the API Docker image to ECR, run the Fargate migration task, roll the ECS `api` service, sync the built web app to S3, invalidate CloudFront, and smoke-test `/api/health` (passing a scoped CI smoke-test header past CloudFront WAF).
 
 > First-time infrastructure provisioning takes **15–25 minutes** (primarily Aurora Serverless v2 and CloudFront). During the initial apply, the ECS `api` service starts before an image exists in ECR; this resolves automatically once the release step pushes the first image.
 
@@ -315,7 +315,7 @@ rm -f /tmp/td.json
 
 #### 5. Run Database Migrations on ECS Fargate
 
-The migration task connects using the RDS-managed owner credentials (`sharable_owner`), runs all schema & RLS migrations (`0001`–`0035`), creates the non-superuser `sharable_app` role, migrates Better Auth tables, and installs `pg-boss`.
+The migration task connects using the RDS-managed owner credentials (`sharable_owner`), runs all schema & RLS migrations (`0001`–`0037`), creates the non-superuser `sharable_app` role, migrates Better Auth tables, and installs `pg-boss`.
 
 ```sh
 TASK_ARN=$(aws ecs run-task --region "$AWS_REGION" \

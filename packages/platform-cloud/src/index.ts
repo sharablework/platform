@@ -7,7 +7,7 @@
  * - `blobs`: S3, content-addressed, in the cell's versioned bucket.
  * - `secrets`: KMS, with the encryption context bound to every ciphertext.
  * - `jobs`: the Postgres queue (pg-boss), given by the caller, which owns the database connection.
- * - `events`: recording until EventBridge lands.
+ * - `events`: no-op sink until EventBridge lands (never accumulates events in task memory).
  * - `mail`: SES from the cell's verified address (`SHARABLE_MAIL_FROM`); without one, an outbox that logs, so
  *   invitations still work as links to copy.
  */
@@ -18,14 +18,17 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { betaRefusalFallbackMiddleware } from '@anthropic-ai/sdk';
 import { DecryptCommand, EncryptCommand, KMSClient } from '@aws-sdk/client-kms';
 import { GetObjectCommand, NoSuchKey, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import type { BlobsPort, EncryptionContext, Host, JobsPort, ModelsPort, SecretsPort } from '@sharablework/platform';
+import type {
+	BlobsPort,
+	EncryptionContext,
+	EventsPort,
+	Host,
+	JobsPort,
+	ModelsPort,
+	SecretsPort,
+} from '@sharablework/platform';
 import { systemClock } from '@sharablework/platform';
-import {
-	createAnthropicModels,
-	createInProcessJobs,
-	createOutbox,
-	createRecordingEvents,
-} from '@sharablework/platform-local';
+import { createAnthropicModels, createInProcessJobs, createOutbox } from '@sharablework/platform-local';
 import { createCodeBuildBuilds } from './builds.ts';
 import { createCloudFrontDomains } from './domains.ts';
 import { createLambdaFunctions } from './functions.ts';
@@ -225,6 +228,13 @@ export function cloudHostConfigFromEnv(env: Record<string, string | undefined> =
 	};
 }
 
+/** Cloud events sink until EventBridge is wired: discards events so long-running API tasks never leak memory. */
+export function createNoopEvents(): EventsPort {
+	return {
+		async publish() {},
+	};
+}
+
 export function createCloudHost(
 	config: CloudHostConfig = cloudHostConfigFromEnv(),
 	ports: { jobs?: JobsPort } = {},
@@ -237,7 +247,7 @@ export function createCloudHost(
 		jobs: ports.jobs ?? createInProcessJobs(),
 		blobs: createS3Blobs({ bucket: config.blobsBucket, region: config.region }),
 		secrets: createKmsSecrets({ keyId: config.kmsKeyId, region: config.region }),
-		events: createRecordingEvents(),
+		events: createNoopEvents(),
 		...(config.functions ? { functions: createLambdaFunctions({ region: config.region, ...config.functions }) } : {}),
 		...(models ? { models } : {}),
 		...(config.sites ? { domains: createCloudFrontDomains(config.sites) } : {}),

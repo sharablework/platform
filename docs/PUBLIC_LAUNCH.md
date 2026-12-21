@@ -1,6 +1,8 @@
 # Public Launch Runbook (Moving to Organization Repos with Clean History)
 
-Use this checklist when moving `platform` from a private prototype repository to the public GitHub organization (`github.com/sharablework/platform`) with a fresh, single-commit git history.
+> **Status:** The initial public launch to `github.com/sharablework/platform` and the extraction of official connectors into `github.com/sharablework/connectors` are **complete** (December 2026). Keep this runbook as a reference for standing up fresh organization forks or re-bootstrapping AWS cells.
+
+Use this checklist when moving `platform` from a private prototype repository to a public GitHub organization (`github.com/sharablework/platform`) with a fresh, single-commit git history.
 
 ---
 
