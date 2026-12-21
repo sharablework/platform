@@ -25,6 +25,7 @@ import { GitSyncService } from './github/sync.ts';
 import { IdentityService } from './identity.ts';
 import { ImportsService } from './imports.ts';
 import { LinksService } from './links.ts';
+import { MessageTemplatesService } from './message-templates.ts';
 import { MonitorService } from './monitor.ts';
 import { NotificationsService } from './notifications.ts';
 import { OrganisationsService } from './organisations.ts';
@@ -139,6 +140,8 @@ export interface Core {
 	dataMap: DataMapService;
 	/** Ready-made apps to start from (§10.9). */
 	templates: TemplatesService;
+	/** Declarative email, Slack, and printable document templates (Phase 11c). */
+	messageTemplates: MessageTemplatesService;
 	/** Writing apps' packages to GitHub on publish (§8.6). */
 	github: GitSyncService;
 	/** Images on pages (§7.3). */
@@ -281,6 +284,7 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 		shares,
 		dataMap: new DataMapService(db, versions),
 		templates: new TemplatesService(definitions, records),
+		messageTemplates: new MessageTemplatesService(db, host, records),
 		pageFiles: new PageFilesService(db, host.blobs),
 		github: new GitSyncService(
 			db,

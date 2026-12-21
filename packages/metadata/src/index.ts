@@ -16,6 +16,7 @@ export * from './infer.ts';
 export * from './json-schema.ts';
 export * from './lifecycle.ts';
 export * from './machine.ts';
+export * from './message-templates.ts';
 export * from './names.ts';
 export * from './package.ts';
 export * from './page-layout.ts';

@@ -1301,6 +1301,40 @@ export function createApp(
 		);
 	};
 	ws.post('/apps/:app/v1/_actions/:name', runAction(false));
+	// Declarative email, Slack, and printable document templates (Phase 11c)
+	const templateRoutes = (draft: boolean) => {
+		const r = new Hono<Env>();
+		r.get('/', async (c) =>
+			c.json({ items: await core.messageTemplates.list(c.get('principal'), c.req.param('app') ?? '', { draft }) }),
+		);
+		r.post('/:name/render', async (c) => {
+			const body = (await c.req.json().catch(() => ({}))) as { recordId?: string };
+			if (!body.recordId) throw new ProblemError('validation', "Provide 'recordId' to render the template.");
+			const { rendered } = await core.messageTemplates.render(
+				c.get('principal'),
+				c.req.param('app') ?? '',
+				c.req.param('name') ?? '',
+				body.recordId,
+				{ draft },
+			);
+			return c.json(rendered);
+		});
+		r.post('/:name/send', async (c) => {
+			const body = (await c.req.json().catch(() => ({}))) as { recordId?: string; to?: string };
+			if (!body.recordId) throw new ProblemError('validation', "Provide 'recordId' to send the email.");
+			return c.json(
+				await core.messageTemplates.sendEmail(
+					c.get('principal'),
+					c.req.param('app') ?? '',
+					c.req.param('name') ?? '',
+					body.recordId,
+					{ to: body.to, draft },
+				),
+				201,
+			);
+		});
+		return r;
+	};
 	// Live app SSE stream (Phase 11b): pushes invalidation signals (`record.changed`, `comment.created`, …).
 	const appEventsStream = (draft: boolean) => async (c: Context<Env>) => {
 		const realtime = core.host.realtime;
@@ -1425,6 +1459,7 @@ export function createApp(
 			201,
 		);
 	};
+	ws.route('/apps/:app/v1/_templates', templateRoutes(false));
 	ws.get('/apps/:app/v1/_events', appEventsStream(false));
 	ws.route('/apps/:app/v1/:dataType/:id/_comments', commentRoutes(false));
 	ws.route('/apps/:app/v1/_approvals', approvalRoutes(false));
@@ -1565,6 +1600,7 @@ export function createApp(
 	});
 	ws.route('/apps/:app/preview/v1/_exports', exportRoutes(true));
 	ws.post('/apps/:app/preview/v1/_actions/:name', runAction(true));
+	ws.route('/apps/:app/preview/v1/_templates', templateRoutes(true));
 	ws.get('/apps/:app/preview/v1/_events', appEventsStream(true));
 	ws.route('/apps/:app/preview/v1/:dataType/:id/_comments', commentRoutes(true));
 	ws.route('/apps/:app/preview/v1/_approvals', approvalRoutes(true));

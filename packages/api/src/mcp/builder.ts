@@ -1130,6 +1130,44 @@ export function builderTools(core: Core): ToolDef[] {
 			},
 		}),
 		defineTool({
+			name: 'upsert_template',
+			title: 'Add or change an email, Slack, or document template',
+			description:
+				'Create or update a declarative Liquid template on an app for governed emails (`kind: "email"`, sent via MailPort), Slack messages (`kind: "slack"`, Block Kit), or printable documents (`kind: "document"`, PDF/print HTML). Always renders over records read through the data plane so roles and masking apply automatically.',
+			servers: ['builder'],
+			input: {
+				workspace: ws,
+				app: appArg,
+				name: z.string().describe('snake_case, e.g. booking_confirmation'),
+				label: z.string(),
+				kind: z.enum(['email', 'slack', 'document']),
+				recordType: z.string().describe('Data type whose records the template renders over'),
+				subject: z.string().describe('Email subject, Slack header, or document title (Liquid supported)'),
+				body: z.string().describe('Body text with Liquid variables such as {{ title }} or {{ amount | currency }}'),
+				toField: z.string().optional().describe('For email templates: default recipient email field on recordType'),
+			},
+			next: 'get_app',
+			async run(ctx, a) {
+				const app = (await core.definitions.get(ctx.principal, 'app', a.app)).definition as {
+					templates?: Record<string, unknown>[];
+				};
+				const entry = {
+					name: a.name,
+					label: a.label,
+					kind: a.kind,
+					recordType: a.recordType,
+					subject: a.subject,
+					body: a.body,
+					...(a.toField ? { toField: a.toField } : {}),
+				};
+				const prev = app.templates ?? [];
+				const next = prev.some((t) => t.name === a.name)
+					? prev.map((t) => (t.name === a.name ? entry : t))
+					: [...prev, entry];
+				return definitionWrite(core, ctx, 'app', a.app, { templates: next });
+			},
+		}),
+		defineTool({
 			name: 'upsert_page',
 			title: 'Create or change a dashboard',
 			description:

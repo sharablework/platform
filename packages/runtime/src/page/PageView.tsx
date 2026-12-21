@@ -15,6 +15,7 @@ import { ComponentFrame } from '../ComponentFrame.tsx';
 import { DesignGear, InspectBox, InspectHandle } from '../DesignHandle.tsx';
 import { useRuntimeEnv } from '../env.tsx';
 import { ListView } from '../list/ListView.tsx';
+import { CrossFilterProvider } from '../peek.tsx';
 import { PageForm } from '../record/Form.tsx';
 import { filterFor, PageFilters, usePageFilter } from './filters.tsx';
 import { Markdown } from './Markdown.tsx';
@@ -143,7 +144,7 @@ function BlockView({ block, page, at }: { block: Block; page: string; at: [numbe
 
 function BlockBody({ block, page, at }: { block: Block; page: string; at: [number, number] }) {
 	const env = useRuntimeEnv();
-	const [search] = useSearchParams();
+	const [search, setSearch] = useSearchParams();
 	const pageFilter = usePageFilter();
 	if (block.kind === 'markdown')
 		return (
@@ -153,19 +154,47 @@ function BlockBody({ block, page, at }: { block: Block; page: string; at: [numbe
 		);
 	if (block.kind === 'view') {
 		const resolved = env.runtime.views[block.view];
-		return (
-			<Frame plain>
-				{resolved?.view.kind === 'list' ? (
+		const sp = block.selectParam;
+		const selectedId = sp ? search.get(`f.${sp}`) : null;
+		const toggleSelect = sp
+			? (_rt: string, id: string) => {
+					const next = new URLSearchParams(search);
+					if (next.get(`f.${sp}`) === id) next.delete(`f.${sp}`);
+					else next.set(`f.${sp}`, id);
+					setSearch(next, { replace: true });
+				}
+			: undefined;
+		// A master list declaring `selectParam` should not filter itself by its own selection.
+		const effectiveFilter = sp ? pageFilter.filter((c) => c.field !== sp) : pageFilter;
+		const list =
+			resolved?.view.kind === 'list' ? (
+				<>
+					{sp && selectedId && (
+						<div className="mb-1 flex items-center gap-2 text-xs text-muted">
+							<span>Filtering other blocks by selected row</span>
+							<button
+								type="button"
+								onClick={() => toggleSelect?.('', selectedId)}
+								className="font-medium text-accent underline-offset-4 hover:underline"
+							>
+								Clear
+							</button>
+						</div>
+					)}
 					<ListView
 						resolved={resolved}
 						title={block.title}
-						extraFilter={filterFor(pageFilter, resolved.recordType.fields, block.filter)}
+						extraFilter={filterFor(effectiveFilter, resolved.recordType.fields, block.filter)}
 						embedded
 						scope={`b${at[0]}-${at[1]}`}
 					/>
-				) : (
-					<p className="text-sm text-muted">This list isn't available to you.</p>
-				)}
+				</>
+			) : (
+				<p className="text-sm text-muted">This list isn't available to you.</p>
+			);
+		return (
+			<Frame plain>
+				{toggleSelect ? <CrossFilterProvider value={toggleSelect}>{list}</CrossFilterProvider> : list}
 			</Frame>
 		);
 	}
