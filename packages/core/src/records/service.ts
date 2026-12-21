@@ -16,6 +16,7 @@ import type { Db, Tx } from '@sharablework/database';
 import { evaluateIn, isEmptyValue } from '@sharablework/expressions';
 import {
 	type AppDef,
+	allowedTransitionsFrom,
 	andFilters,
 	type Channel,
 	celVars,
@@ -24,6 +25,7 @@ import {
 	type FieldDef,
 	type Filter,
 	type FilterContext,
+	findTransition,
 	fromCelValue,
 	isNumeric,
 	MEMBER_TARGET,
@@ -65,7 +67,15 @@ import {
 	traced,
 	trailSurfaceOf as trailSurface,
 } from '../trails/trail.ts';
-import { accessFor, filterFields, listCounts, reachFilter, setRecordGrants, withRecordGrants } from './access.ts';
+import {
+	accessFor,
+	filterFields,
+	isAppBuilder,
+	listCounts,
+	reachFilter,
+	setRecordGrants,
+	withRecordGrants,
+} from './access.ts';
 import { migrateValue } from './convert.ts';
 import { LiveRecords } from './live.ts';
 import { overlayVendor } from './mirror.ts';
@@ -132,6 +142,8 @@ export interface CallOptions {
 	 * to a live or synced table must not reach the vendor at all, so it stops before the connection.
 	 */
 	dryRun?: boolean;
+	/** Set internally by `ApprovalsService` when applying an approved/rejected lifecycle transition. */
+	approvedTransition?: { id: string; kind: 'approve' | 'reject'; to: string };
 }
 
 /** Chooses the definitions a request runs against: the draft, or an app's live version (§8.9). */
@@ -1108,9 +1120,12 @@ export class RecordsService {
 		Object.assign(byName, scopeStamp(ctx.recordType.scope));
 		for (const [k, v] of Object.entries(parsed)) byName[k] = v;
 		this.applyDefaults(ctx, byName, parsed);
+		if (ctx.resolved.lifecycle?.initial && isEmptyValue(byName[ctx.resolved.lifecycle.field])) {
+			byName[ctx.resolved.lifecycle.field] = ctx.resolved.lifecycle.initial;
+		}
 		if (this.hooks && !opts.dryRun)
 			Object.assign(byName, await this.hooks.before(p, ctx, 'beforeCreate', byName, null, { draft: ctx.draft }));
-		const values = await this.finish(tx, ctx, byName, null);
+		const values = await this.finish(tx, ctx, byName, null, p, opts);
 		const connected = this.connectedFor(ctx);
 		if (connected)
 			return this.traceWrite(
@@ -1213,7 +1228,7 @@ export class RecordsService {
 						draft: ctx.draft,
 					}),
 				);
-			const values = await this.finish(tx, ctx, byName, row);
+			const values = await this.finish(tx, ctx, byName, row, p, opts);
 			const changed = changedIds(row.values, values);
 			if (changed.length === 0)
 				return ctx.table.storage === 'live' && connected
@@ -1667,6 +1682,8 @@ export class RecordsService {
 		ctx: RecordContext,
 		byName: Record<string, unknown>,
 		before: Row | null,
+		p?: RecordPrincipal,
+		callOpts?: CallOptions,
 	): Promise<Record<string, unknown>> {
 		const opts = { now: ctx.filterCtx.now, timeZone: ctx.timeZone };
 		// Formulas: in field order, so a formula may use an earlier one.
@@ -1732,6 +1749,92 @@ export class RecordsService {
 			});
 			if (!passed)
 				errors.push({ path: field ?? '(root)', code: 'rule', message: rule.message, ruleId: `validations[${i}]` });
+		}
+
+		// Record lifecycle (Phase 10c): state-machine transitions, role gates, required fields, and approval gates.
+		const lifecycle = ctx.resolved.lifecycle;
+		if (lifecycle) {
+			const stateField = lifecycle.field;
+			const nextState = typeof byName[stateField] === 'string' ? (byName[stateField] as string) : undefined;
+			const prevState = before
+				? (() => {
+						const v = this.allByName(ctx.table, before.values)[stateField];
+						return typeof v === 'string' ? v : undefined;
+					})()
+				: undefined;
+			const logLifecycle = (outcome: 'ok' | 'stopped', title: string, detail: Record<string, unknown>) =>
+				trail?.step({
+					block: `recordType:${ctx.recordType.name}`,
+					layer: 'types',
+					kind: 'rule',
+					outcome,
+					title,
+					detail: { lifecycle: true, field: stateField, ...detail },
+				});
+
+			if (!before) {
+				if (lifecycle.initial && nextState && nextState !== lifecycle.initial) {
+					const msg = `New ${ctx.resolved.pluralLabel} must start in '${lifecycle.initial}'.`;
+					logLifecycle('stopped', msg, { initial: lifecycle.initial, attempted: nextState });
+					errors.push({ path: stateField, code: 'lifecycle', message: msg });
+				}
+			} else if (prevState && nextState && prevState !== nextState) {
+				const approved = callOpts?.approvedTransition;
+				if (approved && approved.kind === 'reject' && approved.to === nextState) {
+					logLifecycle('ok', `Rejected → ${nextState}`, { from: prevState, to: nextState, approval: approved.id });
+				} else {
+					const transition = findTransition(lifecycle, prevState, nextState);
+					if (!transition) {
+						const nextOptions = allowedTransitionsFrom(lifecycle, prevState).map((t) => t.to);
+						const hint = nextOptions.length
+							? ` Allowed next steps: ${nextOptions.join(', ')}.`
+							: ` '${prevState}' is a final state.`;
+						const msg = `Can't move from '${prevState}' to '${nextState}'.${hint}`;
+						logLifecycle('stopped', msg, { from: prevState, to: nextState });
+						errors.push({ path: stateField, code: 'lifecycle', message: msg });
+					} else {
+						const isApproving = Boolean(approved && approved.kind === 'approve' && approved.to === nextState);
+						if (transition.approval && !isApproving) {
+							const msg = `Moving from '${prevState}' to '${nextState}' requires approval. Request approval first.`;
+							logLifecycle('stopped', msg, { from: prevState, to: nextState, approvalRequired: true });
+							errors.push({ path: stateField, code: 'approval_required', message: msg });
+						} else {
+							if (transition.roles?.length && !isApproving) {
+								const elevated =
+									p?.workspaceRole === 'owner' ||
+									p?.workspaceRole === 'admin' ||
+									(ctx.app && isAppBuilder(p!, ctx.app));
+								const callerRoles = p?.previewAs?.roles ?? p?.appRoles ?? [];
+								if (!elevated && !transition.roles.some((r) => callerRoles.includes(r))) {
+									const msg = `Only ${transition.roles.join(' or ')} can move this to '${nextState}'.`;
+									logLifecycle('stopped', msg, { from: prevState, to: nextState, roles: transition.roles });
+									errors.push({ path: stateField, code: 'forbidden', message: msg });
+								}
+							}
+							for (const rf of transition.requireFields ?? []) {
+								if (isEmptyValue(byName[rf])) {
+									const fl = labelOf.get(rf)?.label ?? rf;
+									const msg = `'${fl}' is required before moving to '${nextState}'.`;
+									logLifecycle('stopped', msg, { from: prevState, to: nextState, missingField: rf });
+									errors.push({ path: rf, code: 'required', message: msg });
+								}
+							}
+							if (transition.when && !evaluateIn('validation', transition.when, vars, opts)) {
+								const msg = transition.message ?? `This record isn't ready to move to '${nextState}'.`;
+								logLifecycle('stopped', msg, { from: prevState, to: nextState, expression: transition.when });
+								errors.push({ path: stateField, code: 'lifecycle', message: msg });
+							}
+							if (!errors.some((e) => e.path === stateField || transition.requireFields?.includes(e.path))) {
+								logLifecycle('ok', `${prevState} → ${nextState}`, {
+									from: prevState,
+									to: nextState,
+									...(isApproving ? { approval: approved?.id } : {}),
+								});
+							}
+						}
+					}
+				}
+			}
 		}
 
 		// Scope and row filter: the record must stay inside what the principal can see (§6).

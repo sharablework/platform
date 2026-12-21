@@ -90,6 +90,7 @@ export interface ResolvedRecordType {
 	display: RecordTypeDef['display'];
 	ai: RecordTypeDef['ai'];
 	validations: NonNullable<RecordTypeDef['validations']>;
+	lifecycle?: RecordTypeDef['lifecycle'];
 	actions: string[];
 	/**
 	 * For the app's screens: where the person can't change these in general but some were shared with them to change
@@ -178,6 +179,7 @@ export function resolveRecordType(
 		display: rt.display,
 		ai: rt.ai,
 		validations: rt.validations ?? [],
+		...(rt.lifecycle ? { lifecycle: rt.lifecycle } : {}),
 		actions: rt.actions ?? [],
 	};
 }

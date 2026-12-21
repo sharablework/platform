@@ -51,7 +51,7 @@ marked Lost needs a reason"), the calculated columns, what each list shows, and 
    views automatically. Link tables with `reference` fields (`targets: ["company"]`; people in the workspace:
    `targets: ["@member"]`). Create the tables a reference points to first.
 5. **Behaviour.** `upsert_record_type` for rules: `validations` (`{rule, message, fields}`, the rule is CEL and must
-   be true to save; write the message as the person would say it), `visibleWhen` / `requiredWhen` per field, defaults
+   be true to save; write the message as the person would say it), `lifecycle` (`{field, initial?, terminal?, transitions: [{from, to, roles?, requireFields?, when?, approval?: {roles?, approverField?, onReject?}}]}` for governed state transitions and human-in-the-loop record approvals such as expense/PTO/discount sign-off), `visibleWhen` / `requiredWhen` per field, defaults
    (`{kind: "context", ref: "currentUser"}`), and `ai.expose: true` with guidance on data types the person will use
    from Claude.
 6. **Calculated columns.** Add a field with a `formula` (CEL over the row's fields). Make formulas null-safe:
