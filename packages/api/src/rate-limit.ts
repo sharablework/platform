@@ -17,6 +17,13 @@ export interface RateLimits {
 	anonymousPerMinute: number;
 }
 
+export type RateLimitObserver = (obs: {
+	callerKind: 'signed_in' | 'anonymous';
+	count: number;
+	limit: number;
+	hit: boolean;
+}) => void;
+
 export const DEFAULT_RATE_LIMITS: RateLimits = { perMinute: 600, anonymousPerMinute: 60 };
 
 /** Routes that aren't counted: health checks, function callbacks, and Slack signature-verified webhooks. */
@@ -60,7 +67,11 @@ function setBounded(
 	map.set(key, value);
 }
 
-export function rateLimit(limits: RateLimits, now: () => number = Date.now): MiddlewareHandler {
+export function rateLimit(
+	limits: RateLimits,
+	now: () => number = Date.now,
+	onObserve?: RateLimitObserver,
+): MiddlewareHandler {
 	const counts = new Map<string, { window: number; n: number }>();
 	const ipInvalid = new Map<string, { window: number; n: number }>();
 	let swept = 0;
@@ -88,17 +99,24 @@ export function rateLimit(limits: RateLimits, now: () => number = Date.now): Mid
 			const entry = counts.get(ipKey);
 			const n = entry?.window === window ? entry.n + 1 : 1;
 			setBounded(counts, ipKey, { window, n });
-			if (n > limits.anonymousPerMinute) throw tooMany(limits.anonymousPerMinute, false);
+			const hit = n > limits.anonymousPerMinute;
+			onObserve?.({ callerKind: 'anonymous', count: n, limit: limits.anonymousPerMinute, hit });
+			if (hit) throw tooMany(limits.anonymousPerMinute, false);
 			await next();
 			return;
 		}
 		// Never allow rotating fake Authorization/Cookie headers to bypass anonymous IP limits.
 		const bad = ipInvalid.get(ipKey);
-		if (bad?.window === window && bad.n >= limits.anonymousPerMinute) throw tooMany(limits.anonymousPerMinute, false);
+		if (bad?.window === window && bad.n >= limits.anonymousPerMinute) {
+			onObserve?.({ callerKind: 'anonymous', count: bad.n + 1, limit: limits.anonymousPerMinute, hit: true });
+			throw tooMany(limits.anonymousPerMinute, false);
+		}
 		const entry = counts.get(key);
 		const n = entry?.window === window ? entry.n + 1 : 1;
 		setBounded(counts, key, { window, n });
-		if (n > limits.perMinute) throw tooMany(limits.perMinute, true);
+		const hit = n > limits.perMinute;
+		onObserve?.({ callerKind: 'signed_in', count: n, limit: limits.perMinute, hit });
+		if (hit) throw tooMany(limits.perMinute, true);
 		await next();
 		// If authentication rejected the presented credential (401), charge the caller's IP anonymous bucket and drop
 		// the fake credential key so spoofed headers cannot bypass limits or bloat memory.

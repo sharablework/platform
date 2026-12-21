@@ -41,6 +41,7 @@ import { SharesService } from './shares.ts';
 import { attachPeople, SharingService } from './sharing.ts';
 import { SitesService } from './sites.ts';
 import { StreamsService } from './streams.ts';
+import { TelemetryService, type TelemetryServiceOptions } from './telemetry.ts';
 import { TemplatesService } from './templates.ts';
 import { TrailsService } from './trails/service.ts';
 import { TrailStore } from './trails/store.ts';
@@ -90,6 +91,7 @@ export * from './sharing-mail.ts';
 export * from './sites.ts';
 export * from './snapshot.ts';
 export * from './streams.ts';
+export * from './telemetry.ts';
 export * from './templates.ts';
 export * from './trails/service.ts';
 export * from './trails/store.ts';
@@ -107,6 +109,8 @@ export interface Core {
 	events: EventsService;
 	exports: ExportsService;
 	privacy: PrivacyService;
+	/** Privacy-preserving structural telemetry preferences, hashing & envelope emission (ADR 0002). */
+	telemetry: TelemetryService;
 	monitor: MonitorService;
 	identity: IdentityService;
 	/** Workspace Groups / Teams & SCIM 2.0 `/Groups` provisioning (Phase 12a). */
@@ -168,6 +172,8 @@ export interface CoreOptions {
 	functions?: FunctionsOptions;
 	/** The Sharable GitHub App, when this server has one. */
 	github?: GitHubAppConfig;
+	/** Instance identity and HMAC salt for privacy-preserving platform telemetry (ADR 0002). */
+	telemetry?: TelemetryServiceOptions;
 }
 
 export { appRealtimeTopic, CommentsService, type RecordComment, userRealtimeTopic } from './comments.ts';
@@ -249,6 +255,11 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 		if (kind === 'connector') connections.forget(ws);
 		if (kind === 'function') events.forget(ws);
 	};
+	const telemetry = new TelemetryService(db, host, {
+		...opts.telemetry,
+		trailsDropped: () => trails.dropped,
+	});
+	connections.onConnectStart = (ws) => telemetry.observeConnectorStart(ws);
 	return {
 		db,
 		host,
@@ -259,6 +270,7 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 		events,
 		exports: new ExportsService(db, host, records, workspaces),
 		privacy,
+		telemetry,
 		monitor: new MonitorService(db, host, connections),
 		identity: new IdentityService(db),
 		groups: new GroupsService(db),

@@ -29,6 +29,7 @@ import { DetailView, FormView, makeEnv } from '@sharablework/runtime';
 import { AppRoot } from '@sharablework/ui';
 import { loadFont } from '@sharablework/ui/fonts';
 import {
+	IconActivity,
 	IconArrowLeft,
 	IconArrowsShuffle,
 	IconBooks,
@@ -82,6 +83,9 @@ const SharedTablesPage = lazy(() =>
 	import('../studio/SharedTablesPage.tsx').then((m) => ({ default: m.SharedTablesPage })),
 );
 const SsoPage = lazy(() => import('../studio/SsoPage.tsx').then((m) => ({ default: m.SsoPage })));
+const TelemetryHealthPage = lazy(() =>
+	import('../studio/TelemetryHealthPage.tsx').then((m) => ({ default: m.TelemetryHealthPage })),
+);
 
 interface NavItemDef {
 	slug: string;
@@ -126,6 +130,7 @@ const NAV_GROUPS: { title: string; items: NavItemDef[] }[] = [
 			{ slug: 'data-rules', label: 'Data rules', icon: IconShieldLock },
 			{ slug: 'data-map', label: 'Data map', icon: IconMap2 },
 			{ slug: 'privacy', label: 'Privacy requests', icon: IconUserShield },
+			{ slug: 'health', label: 'Health & telemetry', icon: IconActivity },
 		],
 	},
 ];
@@ -296,6 +301,7 @@ export function Workspace() {
 									<Route path="secrets" element={<SecretsPage ws={ws} />} />
 									<Route path="shared-tables" element={<SharedTablesPage ws={ws} />} />
 									<Route path="privacy" element={<PrivacyPage ws={ws} />} />
+									<Route path="health" element={<TelemetryHealthPage ws={ws} />} />
 									<Route path="appearance" element={<AppearancePage ws={ws} />} />
 									<Route path="sign-in" element={<SsoPage ws={ws} />} />
 									<Route path="members" element={<MembersPage ws={ws} />} />

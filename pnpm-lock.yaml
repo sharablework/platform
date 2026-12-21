@@ -463,6 +463,9 @@ importers:
       '@sharablework/connector-sdk':
         specifier: workspace:*
         version: link:../connector-sdk
+      '@sharablework/metadata':
+        specifier: workspace:*
+        version: link:../metadata
 
   packages/platform-cloud:
     dependencies:
@@ -502,6 +505,9 @@ importers:
       '@aws-sdk/s3-request-presigner':
         specifier: ^3.1189.0
         version: 3.1189.0
+      '@sharablework/metadata':
+        specifier: workspace:*
+        version: link:../metadata
       '@sharablework/platform':
         specifier: workspace:*
         version: link:../platform
@@ -518,6 +524,9 @@ importers:
       '@anthropic-ai/sdk':
         specifier: ~1.17.0
         version: 1.17.0(zod@4.6.7)
+      '@sharablework/metadata':
+        specifier: workspace:*
+        version: link:../metadata
       '@sharablework/platform':
         specifier: workspace:*
         version: link:../platform

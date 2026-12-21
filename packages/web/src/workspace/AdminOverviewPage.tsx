@@ -6,6 +6,7 @@
 import { Box, Group, Paper, SimpleGrid, Stack, Text, Title, UnstyledButton } from '@mantine/core';
 import { api } from '@sharablework/renderer';
 import {
+	IconActivity,
 	IconArrowsShuffle,
 	IconBooks,
 	IconKey,
@@ -115,6 +116,12 @@ const SECTION_GROUPS: { title: string; items: SectionSummary[] }[] = [
 				label: 'Privacy requests',
 				description: 'Data export and erasure requests for individuals.',
 				icon: IconUserShield,
+			},
+			{
+				slug: 'health',
+				label: 'Health & telemetry',
+				description: 'App outcomes, friction, limit headroom, and telemetry privacy controls.',
+				icon: IconActivity,
 			},
 		],
 	},

@@ -78,6 +78,7 @@ import { PromptInput } from './PromptInput.tsx';
 import { clearPendingPrompt } from './pending-prompt.ts';
 import { canBuild, useMe } from './session.tsx';
 import { Markdown } from './studio/Markdown.tsx';
+import { MicroFeedbackBar } from './studio/MicroFeedbackBar.tsx';
 import { TopBreadcrumb, WorkspaceLogoLink, WorkspaceNav } from './WorkspaceChrome.tsx';
 
 interface Step {
@@ -779,6 +780,9 @@ export function BuildPage() {
 													)}
 													{busy && i === items.length - 1 && !item.text && item.steps.length === 0 && (
 														<Loader size="xs" type="dots" />
+													)}
+													{!busy && i === items.length - 1 && (item.text || item.steps.length > 0) && (
+														<MicroFeedbackBar ws={ws} turnKey={`${conversation ?? 'draft'}:${i}`} />
 													)}
 												</Stack>
 											),

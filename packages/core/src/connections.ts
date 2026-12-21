@@ -67,6 +67,8 @@ export class ConnectionsService {
 	code?: Pick<FunctionsService, 'connectorInvoke'>;
 	/** Tables other workspaces share with this one (§13.4; set by core). */
 	shares?: Pick<SharesService, 'handle'>;
+	/** Optional structural telemetry callback when an OAuth connect flow starts (set by core). */
+	onConnectStart?: (workspaceId: string) => void;
 	/** What each connector's code declares, by its source. */
 	private described = new Map<string, Promise<CodeDescription>>();
 	private customs = new Map<
@@ -380,6 +382,7 @@ export class ConnectionsService {
 				})
 				.execute(),
 		);
+		this.onConnectStart?.(p.workspaceId);
 		return h.connector.auth.authorizeUrl({
 			redirectUri: opts.redirectUri,
 			state,

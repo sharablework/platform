@@ -6,9 +6,17 @@ import { DEFAULT_RATE_LIMITS, type RateLimits } from './rate-limit.ts';
 export const FAKE_GITHUB_PATH = '/api/dev/fake-github';
 
 import { createDb, createPool, type DatabaseConfig, databaseConfigFromEnv } from '@sharablework/database';
-import type { ConnectorsPort, Host } from '@sharablework/platform';
-import { createBedrockModels, createCloudHost } from '@sharablework/platform-cloud';
-import { createLocalHost, createPgBossJobs } from '@sharablework/platform-local';
+import type { ConnectorsPort, Host, TelemetryPort } from '@sharablework/platform';
+import { createBedrockModels, createCloudHost, createCloudTelemetry } from '@sharablework/platform-cloud';
+import {
+	createLocalHost,
+	createNoopTelemetry,
+	createOtlpMetricsExporter,
+	createPgBossJobs,
+	parseOtlpHeaders,
+	resolveTelemetryModeFromEnv,
+	withOtlpMetrics,
+} from '@sharablework/platform-local';
 import { MemorySlackStore, PostgresSlackStore } from '@sharablework/slack';
 import { type AppSlackMount, createApp } from './app.ts';
 import { type AuthOptions, authUrls, createAuth } from './auth.ts';
@@ -53,6 +61,10 @@ export function createServer(opts: ServerOptions = {}) {
 			secret: fnSecret ?? 'sharable-local-development-secret-change-me',
 		},
 		...(opts.github ? { github: opts.github } : githubFromEnv(process.env)),
+		telemetry: {
+			...(process.env.SHARABLE_INSTANCE_ID ? { instanceId: process.env.SHARABLE_INSTANCE_ID } : {}),
+			...(process.env.SHARABLE_TELEMETRY_SALT ? { salt: process.env.SHARABLE_TELEMETRY_SALT } : {}),
+		},
 		// The platform's own addresses (and the rest of their domain) are never a customer's site.
 		reservedDomains: [authUrls(opts.auth).web, authUrls(opts.auth).api].flatMap((u) => {
 			const host = new URL(u).hostname;
@@ -68,6 +80,7 @@ export function createServer(opts: ServerOptions = {}) {
 	core.github.start().catch((e) => console.error('Could not start looking for changes in GitHub', e));
 	core.monitor.start().catch((e) => console.error('Could not start the daily connection checks', e));
 	core.trails.start().catch((e) => console.error('Could not start record trails', e));
+	core.telemetry.start().catch((e) => console.error('Could not start telemetry rollups', e));
 	core.sites.start().catch((e) => console.error('Could not start checking site domains', e));
 	core.sharing
 		.start(authUrls(opts.auth).web)
@@ -98,6 +111,7 @@ export function createServer(opts: ServerOptions = {}) {
 		pool,
 		/** Stop taking jobs (a running one may finish), then close the database. */
 		async close() {
+			await host.telemetry?.flush?.();
 			await host.jobs.stop();
 			await db.destroy();
 		},
@@ -105,6 +119,20 @@ export function createServer(opts: ServerOptions = {}) {
 }
 
 export type Server = ReturnType<typeof createServer>;
+
+function attachOtlpIfConfigured(
+	base: TelemetryPort | undefined,
+	env: Record<string, string | undefined>,
+): TelemetryPort | undefined {
+	const endpoint = env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim();
+	if (!endpoint) return base;
+	const otlp = createOtlpMetricsExporter({
+		endpoint,
+		headers: parseOtlpHeaders(env.OTEL_EXPORTER_OTLP_HEADERS),
+		serviceName: env.OTEL_SERVICE_NAME?.trim() || 'sharable-platform',
+	});
+	return withOtlpMetrics(base ?? createNoopTelemetry(), otlp);
+}
 
 /**
  * `SHARABLE_HOST=cloud` runs on AWS (Bedrock, S3, KMS); anything else is the local single-process host. Both use
@@ -117,15 +145,34 @@ export function hostFromEnv(
 ): Host {
 	const jobs = env.SHARABLE_JOBS === 'memory' ? undefined : createPgBossJobs({ connectionString: config.appUrl });
 	const connectors = connectorsFromEnv(env, authUrls().api);
-	if (env.SHARABLE_HOST === 'cloud')
-		return { ...createCloudHost(undefined, { jobs }), ...(connectors ? { connectors } : {}) };
+	if (env.SHARABLE_HOST === 'cloud') {
+		const cloud = createCloudHost(undefined, { jobs });
+		const telemetry = attachOtlpIfConfigured(cloud.telemetry, env);
+		return { ...cloud, ...(telemetry ? { telemetry } : {}), ...(connectors ? { connectors } : {}) };
+	}
 	const model = env.SHARABLE_MODEL;
 	const models =
 		model && model !== 'off'
 			? createBedrockModels({ region: env.AWS_REGION ?? env.AWS_DEFAULT_REGION, model })
 			: undefined;
+	const localMode = resolveTelemetryModeFromEnv(env, 'local');
+	const baseTelemetry =
+		localMode === 'off'
+			? createNoopTelemetry()
+			: createCloudTelemetry({
+					mode: localMode,
+					...(env.SHARABLE_TELEMETRY_ENDPOINT ? { endpoint: env.SHARABLE_TELEMETRY_ENDPOINT } : {}),
+					...(env.SHARABLE_TELEMETRY_API_KEY ? { apiKey: env.SHARABLE_TELEMETRY_API_KEY } : {}),
+					log: false,
+				});
+	const telemetry = attachOtlpIfConfigured(baseTelemetry, env);
 	return {
-		...createLocalHost({ dataDir: env.SHARABLE_DATA_DIR ?? '.sharable', jobs, ...(models ? { models } : {}) }),
+		...createLocalHost({
+			dataDir: env.SHARABLE_DATA_DIR ?? '.sharable',
+			jobs,
+			...(telemetry ? { telemetry } : {}),
+			...(models ? { models } : {}),
+		}),
 		...(connectors ? { connectors } : {}),
 	};
 }

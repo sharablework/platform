@@ -9,6 +9,7 @@
 		".": "./src/index.ts"
 	},
 	"dependencies": {
-		"@sharablework/connector-sdk": "workspace:*"
+		"@sharablework/connector-sdk": "workspace:*",
+		"@sharablework/metadata": "workspace:*"
 	}
 }
