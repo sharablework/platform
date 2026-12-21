@@ -81,7 +81,9 @@ function hint(s: string): string {
 }
 
 const piiFields = (t: TableDef): FieldDef[] =>
-	t.fields.filter((f) => f.classification.labels.includes('pii') && !f.computed && !f.formula);
+	t.fields.filter(
+		(f) => f.classification.labels.includes('pii') && !f.computed && !f.formula && !f.lookup && !f.rollup,
+	);
 
 export class PrivacyService {
 	constructor(
