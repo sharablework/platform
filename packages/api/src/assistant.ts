@@ -40,6 +40,7 @@ export type AssistantEvent =
 			name: string;
 			title: string;
 			detail?: string;
+			readOnly?: boolean;
 			status: 'running' | 'done' | 'error';
 			message?: string;
 	  }
@@ -504,7 +505,15 @@ export class Assistant {
 				for (const use of uses) {
 					const tool = byName.get(use.name);
 					const detail = detailOf(use.input ?? {});
-					emit({ type: 'tool', id: use.id, name: use.name, title: tool?.title ?? use.name, detail, status: 'running' });
+					emit({
+						type: 'tool',
+						id: use.id,
+						name: use.name,
+						title: tool?.title ?? use.name,
+						detail,
+						...(tool?.readOnly ? { readOnly: true } : {}),
+						status: 'running',
+					});
 					if (!tool) {
 						markToolError();
 						results.push({
@@ -540,7 +549,15 @@ export class Assistant {
 						const out = await tool.run(ctx, parsed.data as never);
 						markToolSuccess();
 						results.push({ type: 'tool_result', tool_use_id: use.id, content: JSON.stringify(out) });
-						emit({ type: 'tool', id: use.id, name: use.name, title: tool.title, detail, status: 'done' });
+						emit({
+							type: 'tool',
+							id: use.id,
+							name: use.name,
+							title: tool.title,
+							detail,
+							...(tool.readOnly ? { readOnly: true } : {}),
+							status: 'done',
+						});
 						if (use.name === 'connect') {
 							const prompt = connectPromptFrom(parsed.data as Record<string, unknown>, out);
 							if (prompt) emit({ type: 'connect', connect: prompt });

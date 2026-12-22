@@ -161,12 +161,14 @@ export function AppManageControls({
 	onAskAi,
 	onNavigatePage,
 	onPreviewAs,
+	onRefresh,
 }: {
 	ws: string;
 	app: string;
 	onAskAi?: (prompt: string) => void;
 	onNavigatePage?: (page: string) => void;
 	onPreviewAs?: (as: string) => void;
+	onRefresh?: () => void;
 }) {
 	const qc = useQueryClient();
 	const [search, setSearch] = useSearchParams();
@@ -237,6 +239,7 @@ export function AppManageControls({
 	const refresh = () => {
 		void qc.invalidateQueries({ queryKey: [`draft:${ws}`] });
 		void qc.invalidateQueries({ queryKey: ['apps', ws] });
+		onRefresh?.();
 	};
 
 	const live = versions.data?.items.find((v) => v.live);

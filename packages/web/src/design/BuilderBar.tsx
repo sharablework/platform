@@ -52,6 +52,7 @@ export type PreviewCommand =
 	| { kind: 'navigate'; ref: string }
 	| { kind: 'panel'; open: boolean }
 	| { kind: 'previewAs'; as?: string }
+	| { kind: 'refresh' }
 	| { kind: 'rename'; name: string };
 
 /** Messages between the build page and the preview in its frame (same origin only). */
@@ -278,6 +279,7 @@ export function BuilderBar({
 						onAskAi={onAskAi}
 						onNavigatePage={(page) => onCommand({ kind: 'navigate', ref: `page:${page}` })}
 						onPreviewAs={(as) => onCommand({ kind: 'previewAs', as })}
+						onRefresh={() => onCommand({ kind: 'refresh' })}
 					/>
 				)}
 				<Divider orientation="vertical" my="sm" />

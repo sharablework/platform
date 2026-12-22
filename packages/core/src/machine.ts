@@ -1,7 +1,6 @@
 /**
  * The machine (§7.11): an app drawn from its definitions as layers of building blocks, with the wires between them.
- * Block names are the record trails' (§12.9), so what passed through each block can be laid on it. Pure, so it is
- * tested on the templates.
+ * Block names are the record trails' (§12.9), so what passed through each block can be laid on it. Pure.
  */
 
 import type { Machine, MachineBlock, MachineLayer, MachinePart } from '@sharablework/metadata';

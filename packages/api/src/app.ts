@@ -652,18 +652,6 @@ export function createApp(
 			throw new ProblemError('badRequest', 'Image exceeds the 6 MB upload limit.');
 		return c.json(await core.pageFiles.upload(c.get('principal'), bytes, c.req.query('name') ?? 'image'), 201);
 	});
-	// Templates (§10.9): ready-made apps to start from.
-	admin.get('/templates', (c) => c.json({ items: core.templates.list() }));
-	admin.post('/templates/:template/use', async (c) => {
-		const body = await jsonBody(c).catch(() => ({}) as Record<string, unknown>);
-		return c.json(
-			await core.templates.use(c.get('principal'), c.req.param('template'), {
-				...(typeof body.slug === 'string' ? { slug: body.slug } : {}),
-				...(typeof body.name === 'string' ? { name: body.name } : {}),
-			}),
-			201,
-		);
-	});
 	admin.get('/data-map', async (c) =>
 		c.json(await core.dataMap.dataMap(c.get('principal'), { all: c.req.query('all') === 'true' })),
 	);

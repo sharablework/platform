@@ -42,7 +42,6 @@ import { attachPeople, SharingService } from './sharing.ts';
 import { SitesService } from './sites.ts';
 import { StreamsService } from './streams.ts';
 import { TelemetryService, type TelemetryServiceOptions } from './telemetry.ts';
-import { TemplatesService } from './templates.ts';
 import { TrailsService } from './trails/service.ts';
 import { TrailStore } from './trails/store.ts';
 import { AUTO_UPDATE_JOB, VersionsService } from './versions.ts';
@@ -92,7 +91,6 @@ export * from './sites.ts';
 export * from './snapshot.ts';
 export * from './streams.ts';
 export * from './telemetry.ts';
-export * from './templates.ts';
 export * from './trails/service.ts';
 export * from './trails/store.ts';
 export * from './trails/trail.ts';
@@ -145,8 +143,6 @@ export interface Core {
 	functions: FunctionsService;
 	/** Where sensitive data is shown, and the activity log (§12.6). */
 	dataMap: DataMapService;
-	/** Ready-made apps to start from (§10.9). */
-	templates: TemplatesService;
 	/** Declarative email, Slack, and printable document templates (Phase 11c). */
 	messageTemplates: MessageTemplatesService;
 	/** Writing apps' packages to GitHub on publish (§8.6). */
@@ -299,7 +295,6 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 		functions,
 		shares,
 		dataMap: new DataMapService(db, versions),
-		templates: new TemplatesService(definitions, records),
 		messageTemplates: new MessageTemplatesService(db, host, records),
 		pageFiles: new PageFilesService(db, host.blobs),
 		github: new GitSyncService(

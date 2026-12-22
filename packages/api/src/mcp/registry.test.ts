@@ -67,5 +67,8 @@ describe('MCP tool registry', () => {
 			]),
 		);
 		expect(ro).not.toContain('publish');
+		const names = builder.map((t) => t.name);
+		expect(names).not.toContain('list_templates');
+		expect(names).not.toContain('use_template');
 	});
 });

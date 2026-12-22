@@ -184,10 +184,6 @@ export function BuildPage() {
 		if (routeApp) setApp(routeApp);
 	}, [routeApp]);
 
-	useEffect(() => {
-		if (!app) setPreview(null);
-	}, [app]);
-
 	/** Attach files for context: spreadsheets are imported (the assistant gets the import id), text files go as text. */
 	const attach = async (files: File[]) => {
 		if (!files.length) return;
@@ -229,18 +225,46 @@ export function BuildPage() {
 		}
 	};
 	const [busy, setBusy] = useState(false);
-	const [previewKey, setPreviewKey] = useState(0);
 	// The preview in its frame says what the builder's bar shows; the bar sends back what the builder chose.
 	const frame = useRef<HTMLIFrameElement>(null);
+	const previewReadyRef = useRef(false);
+	const pendingRefreshRef = useRef(false);
 	const [preview, setPreview] = useState<PreviewState | null>(null);
 	const [activeScreen, setActiveScreen] = useState<ActiveScreenInfo | undefined>();
 	const [latestTrail, setLatestTrail] = useState<LiveTrailPulse | undefined>();
 	const [jumpRequest, setJumpRequest] = useState<InspectJumpRequest | undefined>();
+
+	useEffect(() => {
+		previewReadyRef.current = false;
+		pendingRefreshRef.current = false;
+		setPreview(null);
+	}, [ws, app]);
+
+	// Refresh only the preview app's data/runtime inside its existing frame (no iframe reload), so open tools like
+	// Theme and the user's current route, filters, peek panel and scroll position stay intact while the app updates.
+	const refreshPreview = useCallback(() => {
+		const target = frame.current?.contentWindow;
+		if (!target || !previewReadyRef.current) {
+			pendingRefreshRef.current = true;
+			return;
+		}
+		target.postMessage({ type: PREVIEW_COMMAND, command: { kind: 'refresh' } }, window.location.origin);
+	}, []);
+
 	useEffect(() => {
 		const on = (e: MessageEvent) => {
 			if (e.origin !== window.location.origin || e.source !== frame.current?.contentWindow) return;
-			if (e.data?.type === PREVIEW_STATE) setPreview(e.data.state as PreviewState);
-			else if (e.data?.type === PREVIEW_SCREEN) setActiveScreen(e.data.screen as ActiveScreenInfo);
+			if (e.data?.type === PREVIEW_STATE) {
+				setPreview(e.data.state as PreviewState);
+				previewReadyRef.current = true;
+				if (pendingRefreshRef.current) {
+					pendingRefreshRef.current = false;
+					frame.current?.contentWindow?.postMessage(
+						{ type: PREVIEW_COMMAND, command: { kind: 'refresh' } },
+						window.location.origin,
+					);
+				}
+			} else if (e.data?.type === PREVIEW_SCREEN) setActiveScreen(e.data.screen as ActiveScreenInfo);
 			else if (e.data?.type === PREVIEW_TRAIL) setLatestTrail(e.data.trail as LiveTrailPulse);
 			else if (e.data?.type === PREVIEW_INSPECT) {
 				// Clicking "Inspect" or "See why" inside the preview ensures Inspect mode is on and flies to that block.
@@ -346,6 +370,7 @@ export function BuildPage() {
 					return next;
 				});
 			let breakBeforeText = false;
+			let mutated = false;
 			const onEvent = (e: AssistantEvent) => {
 				if (e.type === 'conversation') {
 					conversationRef.current = e.id;
@@ -370,8 +395,12 @@ export function BuildPage() {
 						const step = { id: e.id, title: e.title, detail: e.detail, status: e.status, message: e.message };
 						if (i >= 0) a.steps[i] = step;
 						else a.steps.push(step);
-						if (e.status === 'done') setPreviewKey((k) => k + 1);
 					});
+					if (e.status === 'done' && !e.readOnly) {
+						mutated = true;
+						refreshPreview();
+						void qc.invalidateQueries({ queryKey: [`draft:${ws}`] });
+					}
 				} else if (e.type === 'app') setApp(e.app);
 				else if (e.type === 'plan')
 					update((a) => {
@@ -403,14 +432,14 @@ export function BuildPage() {
 					});
 			} finally {
 				setBusy(false);
-				setPreviewKey((k) => k + 1);
+				if (mutated) refreshPreview();
 				qc.invalidateQueries({ queryKey: [`draft:${ws}`] });
 				qc.invalidateQueries({ queryKey: ['apps', ws] });
 				qc.invalidateQueries({ queryKey: ['assistant-changes', ws] });
 				qc.invalidateQueries({ queryKey: ['assistant-conversations', ws] });
 			}
 		},
-		[busy, ws, conversation, app, navigate, qc, attachments],
+		[busy, ws, conversation, app, navigate, qc, attachments, refreshPreview],
 	);
 
 	// Deep-link support: `?inspect=1` and/or `?trail=<id>` turns on 3D Inspect once the preview frame is ready.
@@ -874,7 +903,7 @@ export function BuildPage() {
 										conversation={conversation}
 										busy={busy}
 										onUndone={() => {
-											setPreviewKey((k) => k + 1);
+											refreshPreview();
 											qc.invalidateQueries({ queryKey: [`draft:${ws}`] });
 										}}
 									/>
@@ -1051,7 +1080,7 @@ export function BuildPage() {
 						>
 							<iframe
 								ref={frame}
-								key={previewKey}
+								key={`${ws}:${app}`}
 								title="Preview"
 								src={`/w/${ws}/p/${app}?frame=build`}
 								// While the handle is dragged, the pointer must not vanish into the preview.

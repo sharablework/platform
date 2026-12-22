@@ -18,6 +18,7 @@ import {
 	type ShareOutcome,
 } from '@sharablework/runtime';
 import { Button } from '@sharablework/ui';
+import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import {
@@ -43,6 +44,7 @@ import { RequestAccess } from './RequestAccess.tsx';
 /** `visitor`: opened without signing in (an app shared with anyone, or a public form). */
 export function AppRuntimePage({ preview = false, visitor = false }: { preview?: boolean; visitor?: boolean }) {
 	const { ws = '', app = '' } = useParams();
+	const qc = useQueryClient();
 	const [search] = useSearchParams();
 	// "Preview as" (builders, preview only): `role:<name>` or `member:<id>`; the server narrows what the preview shows.
 	const [previewAs, setPreviewAs] = useState<string | undefined>();
@@ -69,6 +71,16 @@ export function AppRuntimePage({ preview = false, visitor = false }: { preview?:
 	const inspecting = canDesign && inspectOn;
 	const saveDefinition = useSaveDefinition(ws, slug, 'page');
 	const saveAppDefinition = useSaveDefinition(ws, slug, 'app');
+	// Refresh only the app's preview queries (and non-mutating draft definitions) in place so open tools like Theme
+	// and the user's current screen/filters/scroll state survive live assistant builds without flashing.
+	const refreshPreview = useCallback(() => {
+		void qc.invalidateQueries({ queryKey: [`preview:${ws}:${slug}`] });
+		if (app && app !== slug) void qc.invalidateQueries({ queryKey: [`preview:${ws}:${app}`] });
+		void qc.invalidateQueries({
+			queryKey: [`draft:${ws}`],
+			predicate: (query) => qc.isMutating({ mutationKey: query.queryKey }) === 0,
+		});
+	}, [qc, ws, slug, app]);
 	const select = useCallback((t: DesignTarget | undefined, at?: HTMLElement) => {
 		setTarget(t);
 		setAnchor(t ? at : undefined);
@@ -355,7 +367,8 @@ export function AppRuntimePage({ preview = false, visitor = false }: { preview?:
 		else if (c.kind === 'navigate') navigateToBlock(c.ref);
 		else if (c.kind === 'previewAs') setPreviewAs(c.as);
 		else if (c.kind === 'rename') saveAppDefinition<AppDef>(slug, { name: c.name });
-		else {
+		else if (c.kind === 'refresh') refreshPreview();
+		else if (c.kind === 'panel') {
 			setPanelOpen(c.open);
 			if (c.open) {
 				setInspectOn(false);

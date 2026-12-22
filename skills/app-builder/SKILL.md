@@ -35,9 +35,8 @@ marked Lost needs a reason"), the calculated columns, what each list shows, and 
 ## 4. Build, in order, checking as you go
 
 1. **Reuse first.** Look at the Library in `get_workspace` (or `list_assets`). If a shared data type fits, add it with
-   `use_asset` instead of building a new one.
-   When the request is close to a ready-made app (CRM, bookings, inventory, project tracker, client portal, survey,
-   sales dashboard), `list_templates` and `use_template`, then adapt it rather than building from scratch.
+   `use_asset` instead of building a new one. Otherwise build tables tailored directly to the person's exact domain and
+   terminology.
 2. **From a spreadsheet.** When the person attaches or pastes one (an import id in their message, or CSV text), call
    `preview_import`, tell them in a line what you found (sheets, rows, the columns that hold personal or financial
    data), then `import_file` with a good label and any column fixes (rename unclear headers, skip empty ones). Its

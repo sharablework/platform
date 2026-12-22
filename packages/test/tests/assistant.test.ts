@@ -18,6 +18,7 @@ function scriptedModel(): ModelsPort {
 		[
 			{ type: 'thinking', thinking: '', signature: 'sig-1' },
 			{ type: 'text', text: 'Adding a Bookings table. ' },
+			{ type: 'tool_use', id: 'tu_0', name: 'get_workspace', input: {} },
 			{
 				type: 'tool_use',
 				id: 'tu_1',
@@ -106,11 +107,12 @@ describe('Studio assistant', () => {
 				.map((e) => e.delta)
 				.join(''),
 		).toBe('Adding a Bookings table. Your Bookings app is ready in the preview.');
-		const tools = events.filter((e) => e.type === 'tool' && e.status !== 'running').map((e) => [e.name, e.status]);
-		expect(tools).toEqual([
-			['create_table', 'done'],
-			['create_app', 'error'],
-			['create_app', 'done'],
+		const toolEvents = events.filter((e) => e.type === 'tool' && e.status !== 'running');
+		expect(toolEvents.map((e) => [e.name, e.status, Boolean(e.readOnly)])).toEqual([
+			['get_workspace', 'done', true],
+			['create_table', 'done', false],
+			['create_app', 'error', false],
+			['create_app', 'done', false],
 		]);
 		expect(events.find((e) => e.type === 'app')).toEqual({
 			type: 'app',
@@ -140,6 +142,8 @@ describe('Studio assistant', () => {
 		for (let i = 1; i < seen.length; i++)
 			expect(seen[i].messages.slice(0, seen[i - 1].messages.length)).toEqual(seen[i - 1].messages);
 		expect(seen[0].tools.map((t) => t.name)).toContain('create_table');
+		expect(seen[0].tools.map((t) => t.name)).not.toContain('list_templates');
+		expect(seen[0].tools.map((t) => t.name)).not.toContain('use_template');
 		expect(seen[0].system).toContain('Pre-flight');
 	});
 

@@ -34,7 +34,6 @@ import { clearAdminAppOrigin } from './nav-trail.ts';
 import { PromptInput } from './PromptInput.tsx';
 import { ProjectEmblem } from './project-icon.tsx';
 import { canBuild, useMe } from './session.tsx';
-import { TemplatesButton } from './studio/TemplatesButton.tsx';
 import {
 	EditableWorkspaceName,
 	TopBreadcrumb,
@@ -283,7 +282,6 @@ export function WorkspaceHome() {
 								autoFocus
 							/>
 							<Group gap="xs" justify="center">
-								<TemplatesButton ws={ws} />
 								<Button component={Link} to={`/w/${ws}/migrate`} variant="subtle" size="sm" radius="xl">
 									Port from Lovable / Supabase
 								</Button>
