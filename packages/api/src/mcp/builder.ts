@@ -2314,6 +2314,44 @@ export function builderTools(core: Core): ToolDef[] {
 			},
 		}),
 		defineTool({
+			name: 'plan_delete_app',
+			title: 'Preview deleting an app',
+			description:
+				'Read-only preflight check before deleting an app. Lists every exclusive table (with row counts), view, page, automation, integration, and chat that will be permanently deleted, every shared or cross-referenced table/asset that will be kept (with reasons), and any blockers such as active legal holds. Always call this before `delete_app` and show the summary to the user.',
+			servers: ['builder'],
+			input: {
+				workspace: ws,
+				app: appArg,
+				keepTables: z
+					.array(z.string())
+					.optional()
+					.describe('Optional app-exclusive table names to keep in the workspace instead of deleting'),
+			},
+			readOnly: true,
+			async run(ctx, a) {
+				return core.appDelete.plan(ctx.principal, a.app, { keepTables: a.keepTables });
+			},
+		}),
+		defineTool({
+			name: 'delete_app',
+			title: 'Delete an app permanently',
+			description:
+				'Permanently delete an app and its exclusive definitions, records, versions, access grants, API keys, webhooks, custom domains, and build chat history. Shared Library assets, tables used by other apps/pipelines, and cross-workspace shares are never deleted. ALWAYS call `plan_delete_app` first and get explicit confirmation from the user before calling this tool.',
+			servers: ['builder'],
+			input: {
+				workspace: ws,
+				app: appArg,
+				confirm: z.string().describe('Must exactly match the app slug to confirm permanent deletion'),
+				keepTables: z
+					.array(z.string())
+					.optional()
+					.describe('Optional app-exclusive table names to keep in the workspace instead of deleting'),
+			},
+			async run(ctx, a) {
+				return core.appDelete.remove(ctx.principal, a.app, { confirm: a.confirm, keepTables: a.keepTables });
+			},
+		}),
+		defineTool({
 			name: 'validate_app',
 			title: 'Check an app',
 			description: 'Run every check publish runs, without publishing. Fix each error and check again.',

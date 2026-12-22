@@ -628,6 +628,25 @@ body {
 		box-shadow 150ms ease,
 		border-color 150ms ease;
 }
+.sharable-project-card-wrap {
+	position: relative;
+	display: flex;
+}
+.sharable-project-card-wrap > .sharable-project-card {
+	flex: 1;
+	min-width: 0;
+}
+.sharable-project-card-menu {
+	position: absolute;
+	top: 14px;
+	right: 14px;
+	opacity: 0.55;
+	transition: opacity 150ms ease;
+}
+.sharable-project-card-wrap:hover .sharable-project-card-menu,
+.sharable-project-card-wrap:focus-within .sharable-project-card-menu {
+	opacity: 1;
+}
 .sharable-project-card:hover {
 	transform: translateY(-2px);
 	border-color: var(--mantine-primary-color-light-color);

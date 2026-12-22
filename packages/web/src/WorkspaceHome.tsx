@@ -9,12 +9,14 @@
  * opening apps directly as published apps.
  */
 import {
+	ActionIcon,
 	Box,
 	Button,
 	Card,
 	Center,
 	Group,
 	Loader,
+	Menu,
 	Paper,
 	ScrollArea,
 	SimpleGrid,
@@ -25,11 +27,20 @@ import {
 } from '@mantine/core';
 import { api } from '@sharablework/renderer';
 import { relativeTime } from '@sharablework/runtime';
-import { IconApps, IconArrowUpRight, IconChevronDown, IconFileText, IconMessageCircle } from '@tabler/icons-react';
+import {
+	IconApps,
+	IconArrowUpRight,
+	IconChevronDown,
+	IconDots,
+	IconFileText,
+	IconMessageCircle,
+	IconTrash,
+} from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import type { Conversation } from './build-layout.tsx';
+import { DeleteAppModal } from './design/DeleteAppModal.tsx';
 import { clearAdminAppOrigin } from './nav-trail.ts';
 import { PromptInput } from './PromptInput.tsx';
 import { ProjectEmblem } from './project-icon.tsx';
@@ -51,6 +62,7 @@ interface AppSummary {
 	logo?: string;
 	accent?: string;
 	canBuild: boolean;
+	canDelete?: boolean;
 }
 
 interface SharedItem {
@@ -72,6 +84,7 @@ export function WorkspaceHome() {
 	const workspaceName = workspace?.name ?? ws;
 	const navigate = useNavigate();
 	const [idea, setIdea] = useState('');
+	const [deletingApp, setDeletingApp] = useState<{ slug: string; name: string } | null>(null);
 	const projectsRef = useRef<HTMLDivElement>(null);
 
 	useEffect(() => {
@@ -102,28 +115,61 @@ export function WorkspaceHome() {
 	const projectsGrid = (
 		<SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="md">
 			{appItems.map((a) => (
-				<Link key={a.id} to={projectHref(a.slug)} data-project-app={a.slug} className="sharable-project-card">
-					<Group justify="space-between" align="flex-start" wrap="nowrap">
-						<ProjectEmblem
-							slug={a.slug}
-							name={a.name}
-							description={a.description}
-							icon={a.icon}
-							logo={a.logo}
-							accent={a.accent}
-							size={44}
-						/>
-						<IconArrowUpRight size={16} stroke={1.8} className="sharable-project-card-arrow" />
-					</Group>
-					<Stack gap={4} style={{ minWidth: 0 }}>
-						<Text fw={600} size="md" lh={1.3} lineClamp={1}>
-							{a.name}
-						</Text>
-						<Text size="xs" c="dimmed" lh={1.45} lineClamp={2}>
-							{a.description || (builder ? 'Continue in Build with AI' : 'Open app')}
-						</Text>
-					</Stack>
-				</Link>
+				<Box key={a.id} className="sharable-project-card-wrap">
+					<Link to={projectHref(a.slug)} data-project-app={a.slug} className="sharable-project-card">
+						<Group justify="space-between" align="flex-start" wrap="nowrap">
+							<ProjectEmblem
+								slug={a.slug}
+								name={a.name}
+								description={a.description}
+								icon={a.icon}
+								logo={a.logo}
+								accent={a.accent}
+								size={44}
+							/>
+							{!(a.canDelete ?? a.canBuild) && (
+								<IconArrowUpRight size={16} stroke={1.8} className="sharable-project-card-arrow" />
+							)}
+						</Group>
+						<Stack gap={4} style={{ minWidth: 0 }}>
+							<Text fw={600} size="md" lh={1.3} lineClamp={1}>
+								{a.name}
+							</Text>
+							<Text size="xs" c="dimmed" lh={1.45} lineClamp={2}>
+								{a.description || (builder ? 'Continue in Build with AI' : 'Open app')}
+							</Text>
+						</Stack>
+					</Link>
+					{(a.canDelete ?? a.canBuild) && (
+						<Box className="sharable-project-card-menu">
+							<Menu position="bottom-end" withinPortal shadow="md">
+								<Menu.Target>
+									<ActionIcon
+										variant="subtle"
+										color="gray"
+										size="sm"
+										aria-label={`More actions for ${a.name}`}
+										onClick={(e) => {
+											e.preventDefault();
+											e.stopPropagation();
+										}}
+									>
+										<IconDots size={16} />
+									</ActionIcon>
+								</Menu.Target>
+								<Menu.Dropdown>
+									<Menu.Item
+										color="red"
+										leftSection={<IconTrash size={14} />}
+										onClick={() => setDeletingApp({ slug: a.slug, name: a.name })}
+									>
+										Delete app…
+									</Menu.Item>
+								</Menu.Dropdown>
+							</Menu>
+						</Box>
+					)}
+				</Box>
 			))}
 			{apps.data && appItems.length === 0 && !builder && (
 				<Card withBorder padding="lg" radius="md">
@@ -315,6 +361,7 @@ export function WorkspaceHome() {
 					)}
 				</Paper>
 			</Stack>
+			<DeleteAppModal ws={ws} app={deletingApp} onClose={() => setDeletingApp(null)} />
 		</Group>
 	);
 }

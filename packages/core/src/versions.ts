@@ -336,6 +336,11 @@ export class VersionsService {
 		this.checkCode = check;
 	}
 
+	/** Drop cached immutable version snapshots (e.g. when an app is deleted). */
+	evictVersions(versionIds: readonly string[]): void {
+		for (const id of versionIds) this.cache.delete(id);
+	}
+
 	// Serving ------------------------------------------------------------------------------------
 
 	async liveRow(tx: Tx, appId: string): Promise<AppVersionRow | undefined> {
@@ -1711,7 +1716,13 @@ export class VersionsService {
 		const lives = await tx
 			.selectFrom('app_live')
 			.innerJoin('app_versions', 'app_versions.id', 'app_live.version_id')
+			.innerJoin('definitions', (j) =>
+				j
+					.onRef('definitions.workspace_id', '=', 'app_live.workspace_id')
+					.onRef('definitions.id', '=', 'app_live.app_id'),
+			)
 			.select(['app_versions.app', 'app_versions.lock'])
+			.where('definitions.archived_at', 'is', null)
 			.execute();
 		const out = new Map<string, { app: string; appName: string; version: string }[]>();
 		for (const r of lives) {

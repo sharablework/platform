@@ -1137,6 +1137,34 @@ export function createApp(
 		await core.sites.remove(c.get('principal'), c.req.param('app'), c.req.param('domain'));
 		return c.body(null, 204);
 	});
+	// Complete app deletion: preflight dependency plan + permanent delete (registered before generic `/:kind/:name`).
+	const parseKeepTables = (raw: unknown): string[] | undefined => {
+		if (Array.isArray(raw)) return raw.map(String).filter(Boolean);
+		if (typeof raw === 'string' && raw.trim())
+			return raw
+				.split(',')
+				.map((s) => s.trim())
+				.filter(Boolean);
+		return undefined;
+	};
+	admin.get('/apps/:app/delete-plan', async (c) =>
+		c.json(
+			await core.appDelete.plan(c.get('principal'), c.req.param('app'), {
+				keepTables: parseKeepTables(c.req.query('keepTables')),
+			}),
+		),
+	);
+	admin.delete('/apps/:app', async (c) => {
+		const body = await jsonBody(c);
+		const confirm = typeof body.confirm === 'string' ? body.confirm : (c.req.query('confirm') ?? '');
+		const keepTables = parseKeepTables(body.keepTables ?? c.req.query('keepTables'));
+		return c.json(
+			await core.appDelete.remove(c.get('principal'), c.req.param('app'), {
+				confirm,
+				...(keepTables ? { keepTables } : {}),
+			}),
+		);
+	});
 	// Organisations and their asset library (§8.7): the Library across workspaces.
 	admin.get('/organisations', async (c) =>
 		c.json({

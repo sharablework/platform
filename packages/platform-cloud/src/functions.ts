@@ -7,6 +7,7 @@
 import { crc32 } from 'node:zlib';
 import {
 	CreateFunctionCommand,
+	DeleteFunctionCommand,
 	GetFunctionCommand,
 	InvokeCommand,
 	type InvokeCommandOutput,
@@ -156,6 +157,16 @@ export function createLambdaFunctions(opts: LambdaFunctionsOptions): FunctionsPo
 				throw new Error(/Task timed out/.test(message) ? 'The function took too long and was stopped.' : message);
 			}
 			return text ? JSON.parse(text) : null;
+		},
+		async remove(ref, name) {
+			const at = ref.lastIndexOf(':');
+			const fnName = name ?? (at > 0 ? ref.slice(0, at) : ref);
+			if (!fnName) return;
+			try {
+				await lambda.send(new DeleteFunctionCommand({ FunctionName: fnName }));
+			} catch (e) {
+				if (!(e instanceof ResourceNotFoundException)) throw e;
+			}
 		},
 	};
 }

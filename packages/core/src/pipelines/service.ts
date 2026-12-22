@@ -265,6 +265,11 @@ export class PipelinesService {
 	/** Per workspace: the tables pipelines read, kept for a short while so writes don't each look them up. */
 	private sources = new Map<string, { at: number; tables: Set<string> }>();
 
+	/** Drop cached source tables for a workspace (after a pipeline or app is deleted). */
+	forget(workspaceId: string): void {
+		this.sources.delete(workspaceId);
+	}
+
 	private async sourceTables(workspaceId: string): Promise<Set<string>> {
 		const hit = this.sources.get(workspaceId);
 		if (hit && Date.now() - hit.at < 30_000) return hit.tables;

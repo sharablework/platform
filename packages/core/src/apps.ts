@@ -19,6 +19,7 @@ import {
 	type ShelfApp,
 	WorkspaceBrand,
 } from '@sharablework/metadata';
+import { canDeleteApp } from './app-delete.ts';
 import { type ActionSummary, appActions } from './functions/actions.ts';
 import { type ComponentScript, componentScript, type RendererScript, rendererScript } from './functions/components.ts';
 import { effectiveAudience, ownAudience } from './governance.ts';
@@ -46,6 +47,7 @@ export interface AppSummary {
 	logo?: string;
 	accent?: string;
 	canBuild: boolean;
+	canDelete: boolean;
 }
 
 export interface AppRuntime {
@@ -53,6 +55,7 @@ export interface AppRuntime {
 	/** Effective UI audience of this app (`public`, `authenticated`, `workspace`, `members`, `private`). */
 	audience?: AudienceKind;
 	canBuild: boolean;
+	canDelete?: boolean;
 	roles: string[];
 	recordTypes: Record<string, ResolvedRecordType>;
 	views: Record<string, ResolvedView>;
@@ -109,6 +112,7 @@ export class AppsService {
 					? { accent: accentOf(a.theme?.accent ?? a.theme?.primaryColor) }
 					: {}),
 				canBuild: isAppBuilder(p, a),
+				canDelete: canDeleteApp(p, a),
 			}));
 	}
 
@@ -445,6 +449,7 @@ export class AppsService {
 				},
 				audience: uiAudience.kind,
 				canBuild: appRef ? isAppBuilder(p, app) : true,
+				...(appRef ? { canDelete: canDeleteApp(p, app) } : {}),
 				roles: rolesOf(p, app),
 				...(appRef && isAppBuilder(p, app)
 					? { appRoles: app.roles.map((r) => ({ name: r.name, label: r.label })) }

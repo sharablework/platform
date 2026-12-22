@@ -187,3 +187,44 @@ export async function apps(api: Api) {
 	const ws = await api.workspace();
 	return (await api.request<{ items: { slug: string; name: string }[] }>('GET', `/api/w/${ws}/apps`)).items;
 }
+
+export interface CliDeletePlan {
+	app: { id: string; slug: string; name: string; published: boolean };
+	canDelete: boolean;
+	blockers: { code: string; message: string; tables?: string[] }[];
+	willDelete: {
+		tables: { name: string; label: string; storage: string; recordCount: number }[];
+		assets: { kind: string; name: string; label: string }[];
+		versions: number;
+		peopleWithAccess: number;
+		recordGrants: number;
+		apiKeys: number;
+		webhooks: number;
+		customDomains: string[];
+		githubRepo?: string;
+		conversations: number;
+		runningLongTasks: number;
+	};
+	willKeep: { kind: string; name: string; label: string; reasons: string[] }[];
+}
+
+export async function planDeleteApp(api: Api, app: string, opts: { keepTables?: string[] } = {}) {
+	const ws = await api.workspace();
+	const q = opts.keepTables?.length ? `?keepTables=${encodeURIComponent(opts.keepTables.join(','))}` : '';
+	return api.request<CliDeletePlan>('GET', `/api/admin/v1/w/${ws}/apps/${encodeURIComponent(app)}/delete-plan${q}`);
+}
+
+export async function deleteApp(api: Api, app: string, opts: { confirm: string; keepTables?: string[] }) {
+	const ws = await api.workspace();
+	return api.request<{
+		deleted: true;
+		app: { id: string; slug: string; name: string };
+		deletedAssets: { kind: string; name: string }[];
+		keptAssets: { kind: string; name: string; reasons: string[] }[];
+		recordCounts: Record<string, number>;
+		detachedDomains: string[];
+	}>('DELETE', `/api/admin/v1/w/${ws}/apps/${encodeURIComponent(app)}`, {
+		confirm: opts.confirm,
+		...(opts.keepTables?.length ? { keepTables: opts.keepTables } : {}),
+	});
+}
