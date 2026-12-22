@@ -767,6 +767,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'A pipeline makes a table from other tables and keeps it up to date: it reads the sources (native or copied tables, not live ones), renames their columns, runs steps in order, and writes the output table, which people can read but not change. Steps: normalise {columns, options: {trim, case, emailDomain, phoneE164}}; filter {filter}; dedupe {keys, keep: first|last|mostComplete}; combine {matchKey, columnOwners: [{column, sources}]} to merge rows from several sources; aggregate {groupBy, measures: [{to, fn: count|sum|min|max|avg, column}]}; mask {columns: [{column, strategy: full|partial|hash}]}. It runs shortly after its sources change, on an optional schedule (cron), and with run_pipeline. Saving runs it once; check with list_runs. Sensitive columns keep their classification in the output. Use it for clean or combined copies of data, summaries other apps share, or masked copies.',
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				name: z.string().describe('lower_snake_case'),
@@ -813,6 +814,7 @@ export function builderTools(core: Core): ToolDef[] {
 			title: 'Run a pipeline now',
 			description: 'Run a pipeline now instead of waiting for its sources or schedule. Then list_runs.',
 			servers: ['builder'],
+			destructive: true,
 			input: { workspace: ws, pipeline: z.string() },
 			next: 'list_runs',
 			async run(ctx, a) {
@@ -1285,6 +1287,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Create a data type over a table, or change one: labels, which fields show, required/readOnly per field, defaults, visibleWhen/requiredWhen, validation rules (CEL with messages), lifecycle ({field, initial?, terminal?, transitions: [{from, to, label?, roles?, requireFields?, when?, message?, approval?: {roles?, approverField?, onReject?, instructions?}}]} for state machines & record approvals), scope, operations, display and AI exposure. Send only what changes.',
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				name: z.string(),
@@ -1300,6 +1303,7 @@ export function builderTools(core: Core): ToolDef[] {
 			title: 'Create or change a view',
 			description: 'Create a list, detail or form view, or change one. Send only what changes.',
 			servers: ['builder'],
+			destructive: true,
 			input: { workspace: ws, name: z.string(), changes: z.record(z.string(), z.unknown()) },
 			next: 'get_definition',
 			async run(ctx, a) {
@@ -1312,6 +1316,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'A summary (query): recordType, optional joins: [{via: "<single_reference_field>", as?: "<alias>"}] for cross-table SQL joins (e.g. joins: [{via: "account"}], groupBy: [{field: "account.tier"}] — always use joins instead of grouping by computed lookup fields), filter, groupBy, measures (count, countDistinct, sum, avg, min, max), sort, limit.',
 			servers: ['builder'],
+			destructive: true,
 			input: { workspace: ws, name: z.string(), changes: z.record(z.string(), z.unknown()) },
 			async run(ctx, a) {
 				return definitionWrite(core, ctx, 'query', a.name, a.changes);
@@ -1323,6 +1328,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Create or update a declarative Liquid template on an app for governed emails (`kind: "email"`, sent via MailPort), Slack messages (`kind: "slack"`, Block Kit), or printable documents (`kind: "document"`, PDF/print HTML). Always renders over records read through the data plane so roles and masking apply automatically. Allowed Liquid filters ONLY: `date`, `number`, `currency`, `percent`, `default`, `truncate`, `upcase`, `downcase` (e.g. `{{ title }}`, `{{ amount | currency }}`, `{{ discount | percent }}`, `{{ close_date | date: "medium" }}`). Do not put math/arithmetic inside `{{ ... }}` — use a formula field on the table if you need a calculated value.',
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				app: appArg,
@@ -1370,6 +1376,7 @@ export function builderTools(core: Core): ToolDef[] {
 				'with upsert_query. Rows hold 12 columns: span 3 is a quarter, 6 a half, 12 the full width. Numbers and ' +
 				'charts only ever count what the person looking can see.',
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				app: appArg,
@@ -1498,6 +1505,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Create or update a no-code button or multi-step Screen Flow wizard on records (and optional AI tool) using declarative steps — no TypeScript required. Supports ALL 18 Sharable field types on `inputs` (text, longText, richText, email, phone, url, number, currency, percent, date, datetime, time, boolean, select, multiSelect, reference [including @member], file, json) plus `visibleWhen` / `requiredWhen`. For multi-step form → form → form wizards with conditional branching, pass `screens: [{id, title, description?, banner?, inputs, nextLabel?, branches?: [{to, when?, cel?}], next?}]` instead of `inputs` (`to: "submit"` ends the wizard and runs `steps`). Steps support literal values, {context: "currentUser"|"today"|"now"}, {ref: "record.<field>"|"input.<name>"|"steps.<id>.<field>"|"item.<field>"}, {template: "Liquid {{ record.title }}"}, and {cel: "record.amount * 0.1"}. Capabilities are derived automatically from steps.',
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				app: appArg,
@@ -1565,6 +1573,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Create or update a no-code automation using declarative steps — no TypeScript or build required. Use this before upsert_function for reactive workflows (when a record is created/updated/deleted, optionally gated by changedFields and a `when` filter), scheduled sweeps (findRecords + forEach + updateRecord), manual workflows, or before/after record hooks. Capabilities are derived automatically from steps.',
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				app: appArg,
@@ -2026,6 +2035,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				"Put one of this workspace's shared assets (share it first with `share_asset`), and the shared assets it depends on, in the organisation library, so the organisation's other workspaces can bring it in.",
 			servers: ['builder'],
+			destructive: true,
 			input: { workspace: ws, asset: z.string(), organisation: z.string().optional() },
 			async run(ctx, a) {
 				return core.organisations.publish(ctx.principal, a.asset, a.organisation);
@@ -2146,6 +2156,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Set the app’s menu: items of {kind:"view", view, label?}, {kind:"page", page}, {kind:"group", label, items} or {kind:"link", url, label}.',
 			servers: ['builder'],
+			destructive: true,
 			input: { workspace: ws, app: appArg, navigation: z.array(z.record(z.string(), z.unknown())) },
 			async run(ctx, a) {
 				return definitionWrite(core, ctx, 'app', a.app, { navigation: a.navigation });
@@ -2263,6 +2274,7 @@ export function builderTools(core: Core): ToolDef[] {
 				"The company's colour (a palette name or #rrggbb), font and logo, for every app that doesn't set its own. " +
 				'Admins only.',
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				accent: z.string().optional(),
@@ -2693,6 +2705,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'For a copy made with fork_asset: apply the changes the original has published since, to the copy’s draft. Nothing the copy changed itself is overwritten; if both changed the same things, nothing is applied and the places are listed. Then publish_asset when the person asks.',
 			servers: ['builder'],
+			destructive: true,
 			input: { workspace: ws, asset: z.string().describe('The copy, e.g. "recordType:deal_copy"') },
 			next: 'preview_asset_change',
 			async run(ctx, a) {
@@ -2766,6 +2779,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Merge a suggested change into the shared asset’s draft (owners and editors). Then preview_asset_change and publish_asset when the person asks.',
 			servers: ['builder'],
+			destructive: true,
 			input: { workspace: ws, request: z.string(), note: z.string().optional() },
 			next: 'preview_asset_change',
 			async run(ctx, a) {
@@ -2830,6 +2844,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Write the planned upgrade to the app’s draft. Then validate_app, preview, and publish when the person asks.',
 			servers: ['builder'],
+			destructive: true,
 			input: { workspace: ws, notice: z.string() },
 			next: 'validate_app',
 			async run(ctx, a) {
@@ -2843,6 +2858,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'"compatible" (default): fixes and compatible updates apply automatically. "patch": only fixes. "manual": every update is a notice.',
 			servers: ['builder'],
+			destructive: true,
 			input: { workspace: ws, app: appArg, updates: z.enum(['compatible', 'patch', 'manual']) },
 			async run(ctx, a) {
 				return definitionWrite(core, ctx, 'app', a.app, { updates: a.updates });
