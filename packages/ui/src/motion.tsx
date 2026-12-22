@@ -250,8 +250,14 @@ const reducedNow = () =>
  * `layout` (FLIP, §7.9.3): items marked `data-flip="<key>"` inside `container` glide from where they were to where
  * they are now, whenever `trigger` changes (an order, a filter, a column). Positions are measured after every
  * render; items that are new simply appear (give them `animate-enter`). At most `max` items move.
+ * Pass `skip` to record one item's new position without gliding it (e.g. a card the user just dropped there).
  */
-export function useFlip(container: RefObject<HTMLElement | null>, trigger: unknown, max = 60): void {
+export function useFlip(
+	container: RefObject<HTMLElement | null>,
+	trigger: unknown,
+	max = 60,
+	skip?: RefObject<string | null>,
+): void {
 	const last = useRef(new Map<string, { x: number; y: number }>());
 	const lastTrigger = useRef(trigger);
 	useLayoutEffect(() => {
@@ -262,13 +268,15 @@ export function useFlip(container: RefObject<HTMLElement | null>, trigger: unkno
 		const moves: [HTMLElement, number, number][] = [];
 		const changed = lastTrigger.current !== trigger;
 		lastTrigger.current = trigger;
+		const skipped = changed && skip ? skip.current : null;
+		if (changed && skip) skip.current = null;
 		for (const item of el.querySelectorAll<HTMLElement>('[data-flip]')) {
 			const r = item.getBoundingClientRect();
 			const p = { x: r.left - box.left + el.scrollLeft, y: r.top - box.top + el.scrollTop };
 			const key = item.dataset.flip ?? '';
 			next.set(key, p);
 			const was = last.current.get(key);
-			if (changed && was && (Math.abs(was.x - p.x) > 0.5 || Math.abs(was.y - p.y) > 0.5))
+			if (changed && key !== skipped && was && (Math.abs(was.x - p.x) > 0.5 || Math.abs(was.y - p.y) > 0.5))
 				moves.push([item, was.x - p.x, was.y - p.y]);
 		}
 		last.current = next;

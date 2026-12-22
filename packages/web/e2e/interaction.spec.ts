@@ -186,6 +186,100 @@ test('a card dragged to another column changes its status, with Undo', async ({ 
 	await expect(to.getByRole('button', { name: /Class/ })).toHaveCount(before);
 });
 
+test('a dragged board card settles in the target column without snapping back', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'no-preference' });
+	await open(page, '/v/booking_list?mode=board', { latency: 400 });
+	const from = page.getByRole('region', { name: 'Requested' });
+	const to = page.getByRole('region', { name: 'Done' });
+	const card = from.getByRole('button', { name: /Class/ }).first();
+	const id = await card.locator('span[data-hero]').getAttribute('data-hero');
+	if (!id) throw new Error('missing card id');
+	const fromBox = await from.boundingBox();
+	const toBox = await to.boundingBox();
+	const a = await card.boundingBox();
+	if (!fromBox || !toBox || !a) throw new Error('board not laid out');
+
+	// Drag right: Requested -> Done.
+	await page.mouse.move(a.x + 40, a.y + 20);
+	await page.mouse.down();
+	await page.mouse.move(a.x + 60, a.y + 40, { steps: 4 });
+	await page.mouse.move(toBox.x + 60, toBox.y + 120, { steps: 12 });
+	await page.mouse.up();
+
+	// Immediately and during the 300ms drop animation (before the 400ms save finishes),
+	// the card must already live in Done and neither card nor DragOverlay may fly back to Requested.
+	const midpoint = (fromBox.x + toBox.x) / 2;
+	for (const wait of [0, 60, 150]) {
+		if (wait) await page.waitForTimeout(wait);
+		const snap = await page.evaluate((cardId) => {
+			const el = document.querySelector(`[data-flip="${cardId}"]`);
+			const overlay = [...document.querySelectorAll('div')].find((d) => d.style.position === 'fixed');
+			return {
+				col: el?.closest('section')?.getAttribute('aria-label') ?? null,
+				cardLeft: el?.getBoundingClientRect().left ?? null,
+				overlayLeft: overlay?.getBoundingClientRect().left ?? null,
+			};
+		}, id);
+		expect(snap.col).toBe('Done');
+		expect(snap.cardLeft).toBeGreaterThan(midpoint);
+		if (snap.overlayLeft !== null && snap.overlayLeft >= 0) expect(snap.overlayLeft).toBeGreaterThan(midpoint);
+	}
+
+	// Wait for the save to finish, then drag left (Done -> Requested) and verify no snap-back the other way.
+	await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible();
+	const movedCard = to.locator(`[data-flip="${id}"] button`);
+	const c = await movedCard.boundingBox();
+	if (!c) throw new Error('moved card not laid out');
+	await page.mouse.move(c.x + 40, c.y + 20);
+	await page.mouse.down();
+	await page.mouse.move(c.x - 20, c.y + 20, { steps: 4 });
+	await page.mouse.move(fromBox.x + 60, fromBox.y + 120, { steps: 12 });
+	await page.mouse.up();
+
+	for (const wait of [0, 60, 150]) {
+		if (wait) await page.waitForTimeout(wait);
+		const snap = await page.evaluate((cardId) => {
+			const el = document.querySelector(`[data-flip="${cardId}"]`);
+			const overlay = [...document.querySelectorAll('div')].find((d) => d.style.position === 'fixed');
+			return {
+				col: el?.closest('section')?.getAttribute('aria-label') ?? null,
+				cardLeft: el?.getBoundingClientRect().left ?? null,
+				overlayLeft: overlay?.getBoundingClientRect().left ?? null,
+			};
+		}, id);
+		expect(snap.col).toBe('Requested');
+		expect(snap.cardLeft).toBeLessThan(midpoint);
+		if (snap.overlayLeft !== null && snap.overlayLeft >= 0) expect(snap.overlayLeft).toBeLessThan(midpoint);
+	}
+
+	// If a drag save is refused by the server, it moves optimistically then rolls back to the original column.
+	await page.waitForTimeout(500);
+	await page.evaluate(() => {
+		const orig = window.fetch.bind(window);
+		window.fetch = async (input, init) => {
+			if ((init?.method ?? 'GET').toUpperCase() === 'PATCH') {
+				window.fetch = orig;
+				await new Promise((r) => setTimeout(r, 250));
+				return new Response(JSON.stringify({ status: 422, title: "Can't save", detail: 'Transition not allowed.' }), {
+					status: 422,
+					headers: { 'content-type': 'application/problem+json' },
+				});
+			}
+			return orig(input, init);
+		};
+	});
+	const backCard = from.locator(`[data-flip="${id}"] button`);
+	const d = await backCard.boundingBox();
+	if (!d) throw new Error('card back in Requested not laid out');
+	await page.mouse.move(d.x + 40, d.y + 20);
+	await page.mouse.down();
+	await page.mouse.move(d.x + 60, d.y + 40, { steps: 4 });
+	await page.mouse.move(toBox.x + 60, toBox.y + 120, { steps: 12 });
+	await page.mouse.up();
+	await expect(to.locator(`[data-flip="${id}"]`)).toHaveCount(1);
+	await expect(from.locator(`[data-flip="${id}"]`)).toHaveCount(1, { timeout: 3000 });
+});
+
 test('⌘K finds records and pages', async ({ page }) => {
 	await open(page, '/v/booking_list');
 	await page.keyboard.press('ControlOrMeta+k');
