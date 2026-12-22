@@ -188,7 +188,7 @@ describe('automations', () => {
 	});
 
 	it('runs on the real data, as the app, into the output table', async () => {
-		const run = await call('run_function', { app: 'crm', name: 'flag_at_risk' });
+		const run = (await maker.request('POST', `/api/admin/v1/w/${ws}/apps/crm/functions/flag_at_risk/run`, {})).body;
 		expect(run).toMatchObject({
 			status: 'succeeded',
 			trigger: 'manual',
@@ -200,7 +200,7 @@ describe('automations', () => {
 		expect(rows.map((r: any) => r.title).sort()).toEqual(['Patient portal', 'Warehouse automation']);
 		expect(rows[0].deal.display).toBeTruthy();
 		// Run again: it replaces its own rows.
-		await call('run_function', { app: 'crm', name: 'flag_at_risk' });
+		await maker.request('POST', `/api/admin/v1/w/${ws}/apps/crm/functions/flag_at_risk/run`, {});
 		expect((await maker.request('GET', `/api/admin/v1/w/${ws}/records/at_risk_deal`)).body.items).toHaveLength(2);
 		// The writes are recorded as the automation, acting for the owner.
 		const history = (await maker.request('GET', `/api/admin/v1/w/${ws}/records/at_risk_deal/${rows[0].id}/history`))
@@ -212,7 +212,7 @@ describe('automations', () => {
 		await env.server.core.db
 			.systemWrite('test')
 			.run((tx) => tx.updateTable('function_deployments').set({ ref: '/nowhere/gone.cjs' }).execute());
-		const run = await call('run_function', { app: 'crm', name: 'flag_at_risk' });
+		const run = (await maker.request('POST', `/api/admin/v1/w/${ws}/apps/crm/functions/flag_at_risk/run`, {})).body;
 		expect(run.status).toBe('succeeded');
 	});
 
@@ -231,7 +231,7 @@ export default defineFunction<AppData>({
 	},
 });`,
 		});
-		const run = await call('run_function', { app: 'crm', name: 'sneaky' });
+		const run = (await maker.request('POST', `/api/admin/v1/w/${ws}/apps/crm/functions/sneaky/run`, {})).body;
 		expect(run.status).toBe('failed');
 		expect(run.error).toMatch(/didn’t declare 'update' on 'deal'/);
 		const deals = (await maker.request('GET', `/api/admin/v1/w/${ws}/records/deal`)).body.items;

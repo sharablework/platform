@@ -103,7 +103,9 @@ describe('the build service', () => {
 				types: expect.stringContaining('interface Deal'),
 			}),
 		]);
-		const run = await call('run_function', { app: 'crm', name: 'count_deals', live: true });
+		const run = (
+			await maker.request('POST', `/api/admin/v1/w/${ws}/apps/crm/functions/count_deals/run`, { live: true })
+		).body;
 		expect(run.output ?? run.run?.output, JSON.stringify(run)).toMatch(/deals \(built remotely\)$/);
 	});
 

@@ -28,7 +28,15 @@ describe('MCP tool registry', () => {
 	});
 
 	it('puts each tool on the right server', () => {
-		expect(builder.every((t) => t.servers.includes('builder') && !t.servers.includes('app'))).toBe(true);
+		expect(
+			builder.every(
+				(t) =>
+					!t.servers.includes('app') &&
+					(t.name === 'run_function'
+						? t.servers.includes('studio') && !t.servers.includes('builder')
+						: t.servers.includes('builder')),
+			),
+		).toBe(true);
 		expect(app.every((t) => t.servers.includes('app') && !t.servers.includes('builder'))).toBe(true);
 		expect(app.map((t) => t.name)).toEqual([
 			'describe_app',
@@ -80,6 +88,12 @@ describe('MCP tool registry', () => {
 				'publish_asset',
 				'share_app',
 				'set_audience',
+				'set_theme',
+				'check_table',
+				'run_stream',
+				'upsert_group',
+				'upsert_connector',
+				'upsert_function',
 				'write_files',
 				'upsert_fields',
 				'rebind_record_type',
@@ -92,11 +106,15 @@ describe('MCP tool registry', () => {
 			expect.arrayContaining([
 				'connect',
 				'upsert_connector',
+				'upsert_function',
 				'test_connector',
 				'browse_catalog',
 				'install_table',
 				'check_table',
 				'run_stream',
+				'promote_app',
+				'publish',
+				'rollback',
 				'run_function',
 				'share_app',
 				'analyze_supabase_migration',

@@ -443,6 +443,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				"Connect a system Sharable has NO built-in connector for (check list_connections → canConnect first), when it has a plain REST API: describe it, no code. NEVER use this for a system Sharable already connects to (such as Salesforce, Google Sheets, Airtable, Snowflake, or Supabase) or to work around an install_table error. Read the API documentation or OpenAPI document first. `baseUrl` (https); `auth`: {kind:'apiKey', in:'header'|'query', name, prefix?, help?} (the person pastes the key in Studio), {kind:'oauth2', authorizeUrl, tokenUrl, clientId, clientSecret: SECRET_NAME, scopes} (the client secret must be added as a workspace secret before connecting; never invent placeholder OAuth credentials), or {kind:'none'}. `objects`: each {name (lower_snake_case, e.g. 'opportunity'), label, idField, titleField, fields: [{name (the JSON key), label, type, path? (dot path when nested), options?, readOnly?, required?}], list: {path, itemsPath (where the array is, e.g. 'data')}, get?/create?/update? ({path with {id}, itemsPath, method, bodyPath (when the body is wrapped, e.g. 'contact')}), delete?: {path}, pagination: {style:'cursor', param, nextPath, limitParam?} | {style:'offset', param, limitParam} | {style:'page', param} | {style:'link'} | {style:'none'}, updatedSince?: {param}}. Then `connect` it, `test_connector`, and fix the definition until every object reads; then install_table as for any system.\n\nWhen a description can't capture the API (signed requests, several calls per record, odd paging), write it as code instead: `kind: 'code'`, `network` (the hosts it calls, e.g. ['api.acme.com']), `auth` {kind:'apiKey', help?} or {kind:'none'}, `source`: `import { defineConnector, ConnectorError } from '@sharablework/extension-sdk/connector'; export default defineConnector({ objects: [{ name, label, fields: [{ name, label, type, key?: true, title?: true, options?, readOnly?, required? }] }], async list(ctx, { object, cursor, pageSize }) { … return { records: [{ id, values }], cursor? } }, get?, create?(ctx, {object, values}) → {id, values}, update?(ctx, {object, id, values}), delete?(ctx, {object, id}), changedSince?(ctx, {object, since, cursor?}), check?(ctx) → {account?} })`. `ctx.credential.apiKey` is the person's key; `ctx.fetch` reaches only `network`; throw `new ConnectorError('credentials_expired', …)` on a 401. Write `test` too (`testContext({ credential, fetch })` stands in for the API). Sharable filters, sorts and pages what `list` returns. Returns type errors and test results.",
 			servers: ['builder'],
+			destructive: true,
 			openWorld: true,
 			input: {
 				workspace: ws,
@@ -869,6 +870,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Compare a live or synced table with its system now (this also happens daily). New fields there are added; fields deleted there, or whose type changed, are kept but marked unavailable: they read as empty and can’t be set. When that affects an app, the app gets a notice (list_upgrades) naming the data types that use them.',
 			servers: ['builder'],
+			destructive: true,
 			openWorld: true,
 			input: { workspace: ws, table: z.string() },
 			async run(ctx, a) {
@@ -894,6 +896,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Copy what changed in a synced table’s system now, instead of waiting for its schedule. Resumes a paused sync. Then sync_status.',
 			servers: ['builder'],
+			destructive: true,
 			openWorld: true,
 			input: { workspace: ws, table: z.string() },
 			next: 'sync_status',
@@ -983,6 +986,7 @@ export function builderTools(core: Core): ToolDef[] {
 				'Promote a tested app from a sandbox/staging environment to production: verifies production connections exist, publishes an immutable version, and writes an environment.promote audit entry.',
 			servers: ['builder'],
 			destructive: true,
+			openWorld: true,
 			input: {
 				workspace: ws,
 				app: appArg,
@@ -1019,6 +1023,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Create a workspace group (team) or update its display name and members (workspace owners and admins). Group `name` slugs (snake_case, e.g. `emea_sales`) are loaded onto each member’s principal for `{ field: "team", op: "in", value: { context: "currentUserGroups" } }` row filters.',
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				displayName: z.string().min(1).describe('Human label, e.g. "EMEA Sales"'),
@@ -1517,7 +1522,7 @@ export function builderTools(core: Core): ToolDef[] {
 				when: z.record(z.string(), z.unknown()).optional().describe('Optional Filter AST condition on the record'),
 				steps: z.array(WorkflowStep).min(1).describe('Ordered declarative steps to run through the data plane'),
 			},
-			next: 'run_function',
+			next: 'run_checks',
 			async run(ctx, a) {
 				const capabilities = { data: deriveWorkflowCapabilities(a.steps, a.recordType ? [a.recordType] : []) };
 				const written = await definitionWrite(core, ctx, 'function', a.name, {
@@ -1549,7 +1554,7 @@ export function builderTools(core: Core): ToolDef[] {
 					check,
 					say: check.errors.length
 						? 'Fix these errors in the steps and call upsert_action again.'
-						: 'Action saved. Try it with run_function or click the button in the preview.',
+						: 'Action saved. Click the button in the preview or run_checks to verify.',
 				};
 			},
 		}),
@@ -1600,7 +1605,7 @@ export function builderTools(core: Core): ToolDef[] {
 					.describe('Optional Filter AST condition on the triggering record'),
 				steps: z.array(WorkflowStep).min(1).describe('Ordered declarative steps to run through the data plane'),
 			},
-			next: 'run_function',
+			next: 'run_checks',
 			async run(ctx, a) {
 				const triggerRts = [...(a.on?.recordTypes ?? []), ...(a.hookOn?.map((h) => h.recordType) ?? [])];
 				const capabilities = { data: deriveWorkflowCapabilities(a.steps, triggerRts) };
@@ -1646,7 +1651,7 @@ export function builderTools(core: Core): ToolDef[] {
 					check,
 					say: check.errors.length
 						? 'Fix these errors in the steps and call upsert_workflow again.'
-						: 'Workflow saved. Try it with run_function or trigger it by saving a record.',
+						: 'Workflow saved. Test it in the preview or call run_checks to verify.',
 				};
 			},
 		}),
@@ -1654,8 +1659,10 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'upsert_function',
 			title: 'Add or change an automation',
 			description:
-				"Code the app runs on a schedule, when someone runs it, or as an action: a button on a record (and a tool for AI), for what settings, formulas and rules can’t do. `source` is a TypeScript module: `import { defineFunction } from '@sharablework/extension-sdk'; export default defineFunction<AppData>({ async run({ data, log, env, input, record }) { … } })`. An action (`action: {label, recordType?, ai?}`) gets the person's `input` (its `inputs`) and the `record` they chose, runs as them within its capabilities, and its return value is shown to them: return a short sentence or a small object. `capabilities.data` lists each data type it uses and how (read, create, update, delete): it gets nothing else, and no network. Write `test` too (vitest style, with createTestHost from '@sharablework/extension-sdk/testing'). Returns type errors and test results: fix and call again. Reference `automations`.",
+				"Save or update a TypeScript automation on an app draft, type-check it, and run its unit tests without executing it against live records. Supports scheduled (cron), action (record button and optional AI tool with inputs), hookOn (before/after save), http (web endpoint), on (app events), pipelineStep, and manual triggers, plus optional runsLongMinutes for long-running jobs. Capabilities strictly scope access to the declared data types, optional allowlisted HTTPS network hosts, named workspace secrets (configured in Studio, never passed here), and optional AI generation. Write `source` with `defineFunction` from '@sharablework/extension-sdk' and optional vitest `test` with `createTestHost` from '@sharablework/extension-sdk/testing'. Reference `automations`.",
 			servers: ['builder'],
+			destructive: true,
+			openWorld: true,
 			input: {
 				workspace: ws,
 				app: appArg,
@@ -1762,7 +1769,7 @@ export function builderTools(core: Core): ToolDef[] {
 				source: z.string(),
 				test: z.string().optional(),
 			},
-			next: 'run_function',
+			next: 'run_checks',
 			async run(ctx, a) {
 				// Data types by name (`at_risk_deal`); the data client's camelCase key (`atRiskDeal`) means the same.
 				const data = Object.fromEntries(
@@ -1827,7 +1834,7 @@ export function builderTools(core: Core): ToolDef[] {
 						? 'Fix these errors in the code and call upsert_function again.'
 						: check.tests.some((t) => !t.ok)
 							? 'Some tests fail: fix the code or the tests.'
-							: 'It builds. Try it with run_function.',
+							: 'It builds and passes checks. Test it in Studio or call run_checks before publishing.',
 				};
 			},
 		}),
@@ -2095,7 +2102,9 @@ export function builderTools(core: Core): ToolDef[] {
 			title: 'Run an automation now',
 			description:
 				'Run one of the app’s automations now, on the real data, as the app would: the unpublished version by default, or `live: true` for the published one. For an action, give the `recordId` it acts on and its `input`: it runs as you. Returns its result, logs and any error. Writes it makes are real.',
-			servers: ['builder'],
+			// Kept for the in-app Studio assistant only; omitted from external Builder MCP to satisfy OpenAI Guideline 6.2.b
+			// (no generic dynamic action dispatcher — per-app MCP servers expose each action individually).
+			servers: ['studio'],
 			destructive: true,
 			openWorld: true,
 			input: {
@@ -2155,6 +2164,7 @@ export function builderTools(core: Core): ToolDef[] {
 				'colorScheme (auto, light, dark), motion (subtle, standard, lively; lively adds a small celebration when work gets done). ' +
 				'Changing the personality starts over from its defaults. Never write CSS: anything the theme cannot say is a custom block.',
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				app: appArg,
@@ -2501,6 +2511,7 @@ export function builderTools(core: Core): ToolDef[] {
 				'Publish the app’s draft as a new version, when the person asks. Only technical errors stop it; fix them and publish again. Returns the version, shared asset versions, the impact on other apps and the effective audience.',
 			servers: ['builder'],
 			destructive: true,
+			openWorld: true,
 			input: { workspace: ws, app: appArg, note: z.string().optional().describe('What changed, in plain words') },
 			next: 'validate_app',
 			async run(ctx, a) {
@@ -2519,6 +2530,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description: 'Make an earlier version live again, instantly.',
 			servers: ['builder'],
 			destructive: true,
+			openWorld: true,
 			input: { workspace: ws, app: appArg, number: z.number().int().positive() },
 			async run(ctx, a) {
 				return core.versions.rollback(ctx.principal, a.app, a.number);

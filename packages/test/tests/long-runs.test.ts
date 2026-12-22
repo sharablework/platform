@@ -85,7 +85,8 @@ describe('long runs', () => {
 		expect(made.check).toMatchObject({ ok: true });
 		const fn = (await maker.request('GET', `/api/admin/v1/w/${ws}/functions/nightly_count`)).body.definition;
 		expect(fn.longRunning).toEqual({ minutes: 90 });
-		const started = await call('run_function', { app: 'crm', name: 'nightly_count' });
+		const started = (await maker.request('POST', `/api/admin/v1/w/${ws}/apps/crm/functions/nightly_count/run`, {}))
+			.body;
 		expect(started).toMatchObject({ status: 'running', finishedAt: null });
 		// The task finishes on its own; the next look records it.
 		for (let i = 0; i < 50; i++) {

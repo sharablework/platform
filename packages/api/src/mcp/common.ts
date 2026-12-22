@@ -9,7 +9,7 @@ import type { RecordPrincipal } from '@sharablework/core';
 import { isProblemError } from '@sharablework/metadata';
 import type { z } from 'zod';
 
-export type ServerName = 'builder' | 'app';
+export type ServerName = 'builder' | 'app' | 'studio';
 
 export interface ToolContext {
 	principal: RecordPrincipal & { workspaceSlug: string };
