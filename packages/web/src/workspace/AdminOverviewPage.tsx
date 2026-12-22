@@ -9,6 +9,7 @@ import {
 	IconActivity,
 	IconArrowsShuffle,
 	IconBooks,
+	IconCreditCard,
 	IconKey,
 	IconLock,
 	IconMap2,
@@ -87,6 +88,12 @@ const SECTION_GROUPS: { title: string; items: SectionSummary[] }[] = [
 				label: 'Sign-in',
 				description: 'Single sign-on (SSO) and directory provisioning.',
 				icon: IconKey,
+			},
+			{
+				slug: 'billing',
+				label: 'Billing',
+				description: 'Plan tier, 14-day trial, usage limits, invoices, and add-ons.',
+				icon: IconCreditCard,
 			},
 		],
 	},
@@ -204,7 +211,7 @@ export function AdminOverviewPage({
 						<rect
 							x="16"
 							y="16"
-							width="584"
+							width="520"
 							height="92"
 							rx="10"
 							className="sharable-arch-zone sharable-arch-zone-plum"
@@ -216,7 +223,7 @@ export function AdminOverviewPage({
 							<rect
 								x="28"
 								y="44"
-								width="560"
+								width="496"
 								height="52"
 								rx="8"
 								className="sharable-arch-card sharable-arch-card-plum"
@@ -230,14 +237,14 @@ export function AdminOverviewPage({
 							{appCount !== undefined && (
 								<g>
 									<rect
-										x="502"
+										x="438"
 										y="58"
 										width="72"
 										height="22"
 										rx="11"
 										className="sharable-arch-pill sharable-arch-pill-plum"
 									/>
-									<text x="538" y="73" textAnchor="middle" className="sharable-arch-pill-text">
+									<text x="474" y="73" textAnchor="middle" className="sharable-arch-pill-text">
 										{plural(appCount, 'app')}
 									</text>
 								</g>
@@ -247,47 +254,56 @@ export function AdminOverviewPage({
 
 					<g>
 						<rect
-							x="632"
+							x="564"
 							y="16"
-							width="312"
+							width="380"
 							height="92"
 							rx="10"
 							className="sharable-arch-zone sharable-arch-zone-sky"
 						/>
-						<text x="646" y="34" className="sharable-arch-zone-label">
+						<text x="578" y="34" className="sharable-arch-zone-label">
 							WORKSPACE &amp; TEAM
 						</text>
 						<a href={`${root}/members`} onClick={go(`${root}/members`)} className="sharable-arch-node">
-							<rect x="644" y="44" width="90" height="52" rx="8" className="sharable-arch-card" />
-							<text x="656" y="66" className="sharable-arch-title-sm">
+							<rect x="576" y="44" width="83" height="52" rx="8" className="sharable-arch-card" />
+							<text x="586" y="66" className="sharable-arch-title-sm">
 								Members
 							</text>
-							<text x="656" y="82" className="sharable-arch-sub-sm">
+							<text x="586" y="82" className="sharable-arch-sub-sm">
 								Roles
 							</text>
 						</a>
 						<a href={`${root}/sign-in`} onClick={go(`${root}/sign-in`)} className="sharable-arch-node">
-							<rect x="743" y="44" width="90" height="52" rx="8" className="sharable-arch-card" />
-							<text x="755" y="66" className="sharable-arch-title-sm">
+							<rect x="667" y="44" width="83" height="52" rx="8" className="sharable-arch-card" />
+							<text x="677" y="66" className="sharable-arch-title-sm">
 								Sign-in
 							</text>
-							<text x="755" y="82" className="sharable-arch-sub-sm">
+							<text x="677" y="82" className="sharable-arch-sub-sm">
 								SSO &amp; SCIM
 							</text>
 						</a>
 						<a href={`${root}/appearance`} onClick={go(`${root}/appearance`)} className="sharable-arch-node">
-							<rect x="842" y="44" width="90" height="52" rx="8" className="sharable-arch-card" />
-							<text x="854" y="66" className="sharable-arch-title-sm">
+							<rect x="758" y="44" width="83" height="52" rx="8" className="sharable-arch-card" />
+							<text x="768" y="66" className="sharable-arch-title-sm">
 								Appearance
 							</text>
-							<text x="854" y="82" className="sharable-arch-sub-sm">
+							<text x="768" y="82" className="sharable-arch-sub-sm">
 								Theme
+							</text>
+						</a>
+						<a href={`${root}/billing`} onClick={go(`${root}/billing`)} className="sharable-arch-node">
+							<rect x="849" y="44" width="83" height="52" rx="8" className="sharable-arch-card" />
+							<text x="859" y="66" className="sharable-arch-title-sm">
+								Billing
+							</text>
+							<text x="859" y="82" className="sharable-arch-sub-sm">
+								Plan &amp; trial
 							</text>
 						</a>
 					</g>
 
 					{/* Connector: Workspace & Team → Workspace */}
-					<line x1="632" y1="62" x2="603" y2="62" className="sharable-arch-wire" markerEnd="url(#arch-arrow)" />
+					<line x1="564" y1="62" x2="539" y2="62" className="sharable-arch-wire" markerEnd="url(#arch-arrow)" />
 
 					{/* ─── MIDDLE BAND: DATA & BUILDING BLOCKS (ONE DATA PLANE) ─── */}
 					<g>
@@ -450,7 +466,7 @@ export function AdminOverviewPage({
 						powers apps
 					</text>
 					<path
-						d="M 856 174 L 856 126 L 568 126 L 568 112"
+						d="M 856 174 L 856 126 L 496 126 L 496 112"
 						fill="none"
 						className="sharable-arch-wire sharable-arch-wire-dashed"
 						markerEnd="url(#arch-arrow)"

@@ -868,6 +868,37 @@ export interface RecordApprovalsTable {
 	decision_note: string | null;
 }
 
+export interface WorkspaceBillingTable {
+	workspace_id: string;
+	stripe_customer_id: string | null;
+	stripe_subscription_id: string | null;
+	plan: ColumnType<
+		'free' | 'pro' | 'business' | 'enterprise',
+		'free' | 'pro' | 'business' | 'enterprise' | undefined,
+		'free' | 'pro' | 'business' | 'enterprise'
+	>;
+	billing_interval: 'monthly' | 'annual' | null;
+	status: ColumnType<string, string | undefined, string>;
+	trial_ends_at: NullableTimestamp;
+	trial_used_at: NullableTimestamp;
+	current_period_end: NullableTimestamp;
+	cancel_at_period_end: ColumnType<boolean, boolean | undefined, boolean>;
+	extra_builders: ColumnType<number, number | undefined, number>;
+	addons: ColumnType<
+		Record<string, unknown>,
+		string | Record<string, unknown> | undefined,
+		string | Record<string, unknown>
+	>;
+	created_at: Timestamp;
+	updated_at: Timestamp;
+}
+
+export interface StripeWebhookEventsTable {
+	event_id: string;
+	type: string;
+	received_at: Timestamp;
+}
+
 export interface Database {
 	workspaces: WorkspacesTable;
 	members: MembersTable;
@@ -929,6 +960,8 @@ export interface Database {
 	record_trails_held: RecordTrailsHeldTable;
 	audit_log: AuditLogTable;
 	usage_events: UsageEventsTable;
+	workspace_billing: WorkspaceBillingTable;
+	stripe_webhook_events: StripeWebhookEventsTable;
 	sharable_migrations: MigrationsTable;
 	user: UserTable;
 }

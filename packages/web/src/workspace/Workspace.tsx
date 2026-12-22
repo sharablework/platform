@@ -33,6 +33,7 @@ import {
 	IconArrowLeft,
 	IconArrowsShuffle,
 	IconBooks,
+	IconCreditCard,
 	IconKey,
 	IconLayoutDashboard,
 	IconLock,
@@ -65,6 +66,7 @@ import { WORDS } from '../words.ts';
 import { AdminOverviewPage } from './AdminOverviewPage.tsx';
 
 const AppearancePage = lazy(() => import('./AppearancePage.tsx').then((m) => ({ default: m.AppearancePage })));
+const BillingPage = lazy(() => import('./BillingPage.tsx').then((m) => ({ default: m.BillingPage })));
 const AdminRequestPage = lazy(() =>
 	import('../studio/AdminRequestPage.tsx').then((m) => ({ default: m.AdminRequestPage })),
 );
@@ -121,6 +123,7 @@ const NAV_GROUPS: { title: string; items: NavItemDef[] }[] = [
 			{ slug: 'appearance', label: 'Appearance', icon: IconPalette },
 			{ slug: 'members', label: 'Members', icon: IconUsers },
 			{ slug: 'sign-in', label: 'Sign-in', icon: IconKey },
+			{ slug: 'billing', label: 'Billing', icon: IconCreditCard },
 		],
 	},
 	{
@@ -303,6 +306,7 @@ export function Workspace() {
 									<Route path="privacy" element={<PrivacyPage ws={ws} />} />
 									<Route path="health" element={<TelemetryHealthPage ws={ws} />} />
 									<Route path="appearance" element={<AppearancePage ws={ws} />} />
+									<Route path="billing" element={<BillingPage ws={ws} />} />
 									<Route path="sign-in" element={<SsoPage ws={ws} />} />
 									<Route path="members" element={<MembersPage ws={ws} />} />
 									<Route path="data-map" element={<DataMapPage ws={ws} />} />

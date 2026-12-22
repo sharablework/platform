@@ -14,6 +14,7 @@
 		"db:down": "docker compose down",
 		"migrate": "tsx --env-file-if-exists=.env packages/api/src/migrate-cli.ts",
 		"seed": "tsx --env-file-if-exists=.env packages/api/src/seed-cli.ts",
+		"stripe:bootstrap": "tsx --env-file-if-exists=.env packages/api/src/stripe-bootstrap-cli.ts",
 		"schemas": "tsx packages/metadata/src/scripts/export-json-schemas.ts",
 		"typecheck": "tsc --noEmit -p tsconfig.json",
 		"lint": "biome check packages",

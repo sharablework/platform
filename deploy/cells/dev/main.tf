@@ -111,13 +111,15 @@ module "api" {
     connection_group_id = module.web.sites_connection_group_id
     cname_target        = module.web.sites_cname_target
   } : null
-  ecr_repository_arn   = module.registry.repository_arn
-  salesforce_client_id = var.salesforce_client_id
-  salesforce_login_url = var.salesforce_login_url
-  google_client_id     = var.google_client_id
-  airtable_client_id   = var.airtable_client_id
-  github_app_id        = var.github_app_id
-  github_app_slug      = var.github_app_slug
+  ecr_repository_arn    = module.registry.repository_arn
+  salesforce_client_id  = var.salesforce_client_id
+  salesforce_login_url  = var.salesforce_login_url
+  google_client_id      = var.google_client_id
+  airtable_client_id    = var.airtable_client_id
+  github_app_id         = var.github_app_id
+  github_app_slug       = var.github_app_slug
+  enable_stripe_billing = var.enable_stripe_billing
+  stripe_price_ids      = var.stripe_price_ids
 }
 
 resource "random_password" "smoke_test_token" {

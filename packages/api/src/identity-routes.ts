@@ -10,6 +10,7 @@ import { type Core, IdentityService, ScimError, validatePublicHttpsUrl } from '@
 import { ProblemError } from '@sharablework/metadata';
 import { type Context, Hono } from 'hono';
 import type { Auth } from './auth.ts';
+import { assertFeatureAllowed } from './billing/entitlements.ts';
 import { type Env, jsonBody } from './context.ts';
 
 interface Urls {
@@ -51,7 +52,13 @@ function urlsFor(urls: Urls, providerId: string | null) {
 	};
 }
 
-export function identityAdminRoutes(admin: Hono<Env>, core: Core, auth: Auth, urls: Urls): void {
+export function identityAdminRoutes(
+	admin: Hono<Env>,
+	core: Core,
+	auth: Auth,
+	urls: Urls,
+	billingEnabled = false,
+): void {
 	const view = async (c: Context<Env>) => {
 		const p = c.get('principal');
 		const sso = await core.identity.sso(p);
@@ -66,6 +73,7 @@ export function identityAdminRoutes(admin: Hono<Env>, core: Core, auth: Auth, ur
 		const p = c.get('principal');
 		// Admins only, before anything reaches Better Auth.
 		await core.identity.scimTokens(p);
+		await assertFeatureAllowed(core.db, p.workspaceId, 'ssoScim', billingEnabled);
 		const b = await jsonBody(c);
 		const kind = b.kind === 'saml' ? 'saml' : 'oidc';
 		const domain = String(b.domain ?? '');
@@ -165,8 +173,10 @@ export function identityAdminRoutes(admin: Hono<Env>, core: Core, auth: Auth, ur
 		return c.body(null, 204);
 	});
 	admin.post('/scim-tokens', async (c) => {
+		const p = c.get('principal');
+		await assertFeatureAllowed(core.db, p.workspaceId, 'ssoScim', billingEnabled);
 		const b = await jsonBody(c);
-		return c.json(await core.identity.createScimToken(c.get('principal'), String(b.label ?? '')), 201);
+		return c.json(await core.identity.createScimToken(p, String(b.label ?? '')), 201);
 	});
 	admin.delete('/scim-tokens/:id', async (c) => {
 		await core.identity.revokeScimToken(c.get('principal'), c.req.param('id'));
