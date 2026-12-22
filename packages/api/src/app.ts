@@ -117,7 +117,12 @@ export function createApp(
 	core: Core,
 	auth: Auth,
 	urls = authUrls(),
-	opts: { rateLimits?: RateLimits | false; slack?: AppSlackMount; billing?: BillingConfig } = {},
+	opts: {
+		rateLimits?: RateLimits | false;
+		slack?: AppSlackMount;
+		billing?: BillingConfig;
+		openaiAppsChallenge?: string;
+	} = {},
 ): Hono<Env> {
 	const app = new Hono<Env>();
 	const billing = new BillingService(core, urls.web, opts.billing ?? billingConfigFromEnv(process.env));
@@ -290,12 +295,31 @@ export function createApp(
 	// OAuth discovery for MCP clients (RFC 9728, RFC 8414, OIDC), at the root where clients look for it.
 	const asMetadata = oauthProviderAuthServerMetadata(auth as never);
 	const oidcMetadata = oauthProviderOpenIdConfigMetadata(auth as never);
+	const prmHandler = async (c: Context<Env>) => {
+		const res = await auth.handler(c.req.raw);
+		if (res.status !== 404) return res;
+		// RFC 9728 subpath probes (e.g. `/.well-known/oauth-protected-resource/mcp/builder` or `/mcp/w/:ws/apps/:app`)
+		// share the canonical MCP protected resource metadata.
+		const url = new URL(c.req.url);
+		if (url.pathname.startsWith('/.well-known/oauth-protected-resource/mcp/')) {
+			url.pathname = '/.well-known/oauth-protected-resource/mcp';
+			return auth.handler(new Request(url, { method: c.req.method, headers: c.req.raw.headers }));
+		}
+		return res;
+	};
 	app.get('/.well-known/oauth-protected-resource', (c) => auth.handler(c.req.raw));
-	app.get('/.well-known/oauth-protected-resource/*', (c) => auth.handler(c.req.raw));
+	app.get('/.well-known/oauth-protected-resource/*', prmHandler);
 	app.get('/.well-known/oauth-authorization-server', (c) => asMetadata(c.req.raw));
 	app.get('/.well-known/oauth-authorization-server/*', (c) => asMetadata(c.req.raw));
+	app.get('/.well-known/openid-configuration', (c) => oidcMetadata(c.req.raw));
 	app.get('/.well-known/openid-configuration/*', (c) => oidcMetadata(c.req.raw));
 	app.get('/api/auth/.well-known/openid-configuration', (c) => oidcMetadata(c.req.raw));
+	// Domain verification challenge for OpenAI ChatGPT & Codex plugin directory submissions.
+	app.get('/.well-known/openai-apps-challenge', (c) => {
+		const token = (opts.openaiAppsChallenge ?? process.env.OPENAI_APPS_CHALLENGE ?? '').trim();
+		if (!token) throw new ProblemError('notFound', 'OpenAI apps domain verification challenge is not configured.');
+		return c.text(token, 200, { 'cache-control': 'no-store' });
+	});
 	app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw));
 
 	const user = requireUser(auth);

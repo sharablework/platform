@@ -119,7 +119,7 @@ describe('custom connectors', () => {
 			]),
 		);
 		const link = await call('connect', { connector: 'helpdesk' });
-		expect(link.connectUrl).toMatch(/\/workspace\/connections\?from=claude&key=helpdesk$/);
+		expect(link.connectUrl).toMatch(/\/workspace\/connections\?from=mcp&key=helpdesk$/);
 		expect(link.say).toMatch(/Don't paste it here/);
 		const wrong = await maker.request('POST', admin('/connections/start'), { connector: 'helpdesk', apiKey: 'nope' });
 		expect(wrong.status).toBe(422);

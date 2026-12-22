@@ -13,6 +13,8 @@ export type ServerName = 'builder' | 'app';
 
 export interface ToolContext {
 	principal: RecordPrincipal & { workspaceSlug: string };
+	/** Immutable Better Auth user id of the authenticated person (for multi-account profile identification). */
+	userId?: string;
 	/** The MCP host, for provenance (change log, versions). */
 	host?: string;
 	/** Where the change comes from (§8.3): the Builder MCP by default, or the Studio assistant. */
@@ -38,8 +40,12 @@ export interface ToolDef<S extends z.ZodRawShape = z.ZodRawShape> {
 	description: string;
 	servers: ServerName[];
 	input: S;
+	/** Optional structured output schema (e.g. for OpenAI's multi-account profile tool). */
+	output?: z.ZodRawShape;
 	readOnly?: boolean;
 	destructive?: boolean;
+	/** True when the tool interacts with external systems, third-party APIs, or arbitrary email recipients. */
+	openWorld?: boolean;
 	/** The tool to suggest when this one fails. */
 	next?: string;
 	/** Tool `_meta`: the widget that shows its result, or that only widgets may call it (§10.3). */
@@ -87,6 +93,8 @@ export function fail(err: unknown, next?: string): CallToolResult {
 	};
 }
 
+const OAUTH_SECURITY_SCHEMES = [{ type: 'oauth2', scopes: ['sharable'] }];
+
 export function register(server: McpServer, tools: ToolDef[], name: ServerName, ctx: ToolContext): void {
 	for (const t of tools) {
 		if (!t.servers.includes(name)) continue;
@@ -96,12 +104,16 @@ export function register(server: McpServer, tools: ToolDef[], name: ServerName, 
 				title: t.title,
 				description: t.description,
 				inputSchema: t.input,
+				...(t.output ? { outputSchema: t.output } : {}),
 				annotations: {
 					readOnlyHint: Boolean(t.readOnly),
 					destructiveHint: Boolean(t.destructive),
-					openWorldHint: false,
+					openWorldHint: Boolean(t.openWorld),
 				},
-				...(t.meta ? { _meta: t.meta } : {}),
+				_meta: {
+					securitySchemes: OAUTH_SECURITY_SCHEMES,
+					...(t.meta ?? {}),
+				},
 			},
 			async (args: unknown) => {
 				try {

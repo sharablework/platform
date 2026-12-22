@@ -13,7 +13,7 @@ People keep their data where it is. There are two ways to use it:
    `options` / `site` when the person named a sandbox or custom domain such as `acme.my.salesforce.com`).
    - In **Studio chat**, a Connect button/card appears automatically (including Advanced options for Sandbox or My
      Domain): tell the person to click the Connect button below to sign in, and stop to wait until they return.
-   - In **external MCP hosts** (e.g. Claude), give the person its `connectUrl` in one line, then call `get_connection`
+   - In **external MCP hosts**, give the person its `connectUrl` in one line, then call `get_connection`
      when they say they're done until it is `connected`.
    Sign-in opens the system's own page, so you never handle passwords or tokens. In a workspace of one, that first
    connection serves everyone who uses the app.

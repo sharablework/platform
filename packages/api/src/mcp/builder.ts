@@ -154,6 +154,45 @@ async function inEnvironment<P extends Principal>(core: Core, p: P, environment:
 
 export function builderTools(core: Core): ToolDef[] {
 	return [
+		// Authenticated profile (OpenAI multi-account discovery) ------------------------------------
+		defineTool({
+			name: 'get_profile',
+			title: 'Get authenticated profile',
+			description:
+				"Return the profile represented by this request's authenticated credentials. The opaque id is unique within Sharable and remains unchanged across token refresh, reconnection, and display-metadata changes.",
+			servers: ['builder'],
+			input: {},
+			output: {
+				id: z
+					.string()
+					.min(1)
+					.regex(/\S/)
+					.describe(
+						'Opaque profile identifier, unique within Sharable and unchanged across token refresh, reconnection, and display-metadata changes.',
+					),
+				name: z.string().optional().describe('Display name for the authenticated profile.'),
+				email: z.string().optional().describe('Email address for display; not used as the profile identity.'),
+				nickname: z.string().optional().describe('A label that helps users distinguish connected profiles.'),
+			},
+			readOnly: true,
+			meta: { 'openai/profile': true },
+			async run(ctx) {
+				const uid = ctx.userId?.trim();
+				if (!uid) throw new ProblemError('unauthorized', 'Authenticated profile identity is unavailable.');
+				const user = await core.workspaces.userById(uid);
+				if (!user) throw new ProblemError('unauthorized', 'Authenticated profile was not found.');
+				const name = user.name?.trim() || undefined;
+				const email = user.email?.trim() || undefined;
+				const label = name ?? email;
+				return {
+					id: uid,
+					...(name ? { name } : {}),
+					...(email ? { email } : {}),
+					...(label ? { nickname: `${label} (${ctx.principal.workspaceSlug})` } : {}),
+				};
+			},
+		}),
+
 		// Read state -------------------------------------------------------------------------------
 		defineTool({
 			name: 'get_workspace',
@@ -312,6 +351,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Start connecting a system such as Salesforce (list_connections → canConnect). In Studio chat this renders a Connect card/button — tell the person to click it and stop to wait. In external MCP hosts, give the returned connectUrl for them to open and sign in, then call get_connection once they return.',
 			servers: ['builder'],
+			openWorld: true,
 			input: {
 				workspace: ws,
 				connector: z.string().describe('e.g. salesforce'),
@@ -351,7 +391,7 @@ export function builderTools(core: Core): ToolDef[] {
 				const fromStudio = ctx.host === 'sharable-studio' && Boolean(ctx.conversation);
 				const returnTo = fromStudio
 					? `/w/${p.workspaceSlug}/build/${encodeURIComponent(ctx.conversation as string)}`
-					: `/w/${p.workspaceSlug}/workspace/connections?from=claude${
+					: `/w/${p.workspaceSlug}/workspace/connections?from=mcp${
 							p.environment === 'production' ? '' : `&env=${encodeURIComponent(p.environment)}`
 						}`;
 				// An API key is typed by the person in Workspace, never in the conversation.
@@ -362,7 +402,7 @@ export function builderTools(core: Core): ToolDef[] {
 						auth: 'apiKey' as const,
 						...(connector.help ? { help: connector.help } : {}),
 						connectUrl: `${ctx.webUrl}/w/${p.workspaceSlug}/workspace/connections?${
-							fromStudio ? `returnTo=${encodeURIComponent(returnTo)}` : 'from=claude'
+							fromStudio ? `returnTo=${encodeURIComponent(returnTo)}` : 'from=mcp'
 						}&key=${encodeURIComponent(connector.name)}${
 							p.environment === 'production' ? '' : `&env=${encodeURIComponent(p.environment)}`
 						}`,
@@ -403,6 +443,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				"Connect a system Sharable has NO built-in connector for (check list_connections → canConnect first), when it has a plain REST API: describe it, no code. NEVER use this for a system Sharable already connects to (such as Salesforce, Google Sheets, Airtable, Snowflake, or Supabase) or to work around an install_table error. Read the API documentation or OpenAPI document first. `baseUrl` (https); `auth`: {kind:'apiKey', in:'header'|'query', name, prefix?, help?} (the person pastes the key in Studio), {kind:'oauth2', authorizeUrl, tokenUrl, clientId, clientSecret: SECRET_NAME, scopes} (the client secret must be added as a workspace secret before connecting; never invent placeholder OAuth credentials), or {kind:'none'}. `objects`: each {name (lower_snake_case, e.g. 'opportunity'), label, idField, titleField, fields: [{name (the JSON key), label, type, path? (dot path when nested), options?, readOnly?, required?}], list: {path, itemsPath (where the array is, e.g. 'data')}, get?/create?/update? ({path with {id}, itemsPath, method, bodyPath (when the body is wrapped, e.g. 'contact')}), delete?: {path}, pagination: {style:'cursor', param, nextPath, limitParam?} | {style:'offset', param, limitParam} | {style:'page', param} | {style:'link'} | {style:'none'}, updatedSince?: {param}}. Then `connect` it, `test_connector`, and fix the definition until every object reads; then install_table as for any system.\n\nWhen a description can't capture the API (signed requests, several calls per record, odd paging), write it as code instead: `kind: 'code'`, `network` (the hosts it calls, e.g. ['api.acme.com']), `auth` {kind:'apiKey', help?} or {kind:'none'}, `source`: `import { defineConnector, ConnectorError } from '@sharablework/extension-sdk/connector'; export default defineConnector({ objects: [{ name, label, fields: [{ name, label, type, key?: true, title?: true, options?, readOnly?, required? }] }], async list(ctx, { object, cursor, pageSize }) { … return { records: [{ id, values }], cursor? } }, get?, create?(ctx, {object, values}) → {id, values}, update?(ctx, {object, id, values}), delete?(ctx, {object, id}), changedSince?(ctx, {object, since, cursor?}), check?(ctx) → {account?} })`. `ctx.credential.apiKey` is the person's key; `ctx.fetch` reaches only `network`; throw `new ConnectorError('credentials_expired', …)` on a 401. Write `test` too (`testContext({ credential, fetch })` stands in for the API). Sharable filters, sorts and pages what `list` returns. Returns type errors and test results.",
 			servers: ['builder'],
+			openWorld: true,
 			input: {
 				workspace: ws,
 				name: z.string().describe('snake_case, e.g. acme_crm'),
@@ -497,6 +538,7 @@ export function builderTools(core: Core): ToolDef[] {
 			servers: ['builder'],
 			input: { workspace: ws, connector: z.string().describe('e.g. acme-crm') },
 			readOnly: true,
+			openWorld: true,
 			async run(ctx, a) {
 				const p = ctx.principal;
 				const mine = (await core.connections.list(p)).find(
@@ -644,6 +686,7 @@ export function builderTools(core: Core): ToolDef[] {
 			servers: ['builder'],
 			input: { workspace: ws, connection: z.string().describe('Connection id or name'), object: z.string().optional() },
 			readOnly: true,
+			openWorld: true,
 			next: 'list_connections',
 			async run(ctx, a) {
 				const all = await core.connections.list(ctx.principal);
@@ -676,6 +719,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Make a table for one object of a connection, with its data type and views. `live` (the default) reads the system every time, through each person’s own access, and copies nothing. `synced` copies the records into Sharable and keeps them up to date on a schedule (every 15 minutes unless changed): fast lists, search and dashboards, any filter, and access set by the app’s roles. Installing an object again switches it between the two. Install the objects it links to as well, so links show names.',
 			servers: ['builder'],
+			openWorld: true,
 			input: {
 				workspace: ws,
 				connection: z.string().describe('Connection id or name'),
@@ -791,6 +835,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Switch a data type to another table, typically from sample data to real data ("use my Salesforce accounts instead"), keeping its views, summaries and pages. Without apply: the plan — each field matched to one in the new table, and what has no match. Show the person the matches in plain words ("Company name → Account Name") and ask; adjust with mapping ({oldField: newField, or null to leave it out}). With apply: true it moves the data type and every view and summary on it. A shared data type changing tables is a breaking change for apps that use it: they get notices when it is published.',
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				recordType: z.string(),
@@ -824,6 +869,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Compare a live or synced table with its system now (this also happens daily). New fields there are added; fields deleted there, or whose type changed, are kept but marked unavailable: they read as empty and can’t be set. When that affects an app, the app gets a notice (list_upgrades) naming the data types that use them.',
 			servers: ['builder'],
+			openWorld: true,
 			input: { workspace: ws, table: z.string() },
 			async run(ctx, a) {
 				const r = await core.catalog.refresh(ctx.principal, a.table, opts(ctx));
@@ -848,6 +894,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Copy what changed in a synced table’s system now, instead of waiting for its schedule. Resumes a paused sync. Then sync_status.',
 			servers: ['builder'],
+			openWorld: true,
 			input: { workspace: ws, table: z.string() },
 			next: 'sync_status',
 			async run(ctx, a) {
@@ -897,6 +944,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Copy the most recent records of each table into the sandbox (owners and admins), with personal and sensitive values replaced by made-up ones of the same kind. Links between samples still work. Copied tables that have their own sandbox connection sync from it instead. Filling again refreshes the samples.',
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				perTable: z.number().int().min(1).max(500).optional().describe('Records per table; 50 unless set.'),
@@ -934,6 +982,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Promote a tested app from a sandbox/staging environment to production: verifies production connections exist, publishes an immutable version, and writes an environment.promote audit entry.',
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				app: appArg,
@@ -1049,6 +1098,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Add fields to a table or change existing ones (matched by name). Renaming: send `rename: {from: "old", to: "new"}`. Removing: list names in `remove`. Formulas and rules that use a renamed field are rewritten. Changing a field’s type converts its values (text "12" to 12, a date-time to a date, and so on); the answer’s `conversions` says how many converted and examples of those that didn’t — tell the person. When the obvious conversion is wrong, send `migration: {forward: "<CEL over value>"}` (e.g. "value == \'y\'" for yes/no text to a checkbox); `backward` keeps the old field in step for apps not yet updated.',
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				table: z.string(),
@@ -1395,6 +1445,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				"Write files of the app's package (as export_package gives them): code in `functions/<name>.ts` with its test in `functions/<name>.test.ts` and its settings in `functions/<name>.yaml`; components in `components/<name>.ts` (render functions) or `.tsx` (UI components) beside their `.yaml`; definitions as YAML in their folders. Only the files given change; the rest stay. Use it to change code across several files at once, then call run_checks. For one automation or component, upsert_function and upsert_component are simpler.",
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				app: appArg,
@@ -1784,7 +1835,7 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'upsert_component',
 			title: 'Add or change a render function',
 			description:
-				"A render function shows a field its own way: a badge, chips, a link or a progress bar computed from the value and the record, e.g. time left before a deadline as a coloured badge. `source` is a TypeScript module: `import { defineRenderer } from '@sharablework/extension-sdk/ui'; export default defineRenderer({ appliesTo: ['datetime'], render: ({ value, record, now }) => ({ segments: [{ text, presentation: 'badge', tone: 'warning' }] }) })`. presentation: text, badge, chip, link (https or an app path in href), avatar, progress (value 0–100); tone: neutral, positive, warning, negative, info. It runs in each person's browser with no network and must be quick and pure. Write `test` too (`import { render } from '@sharablework/extension-sdk/ui'`, then `render(fn, { value, record, now })`). `use` puts it on fields: [{recordType, field}]. Returns type errors and test results.\n\nWith `kind: 'ui'` it is a UI component instead: React and Mantine (TSX) in a sandboxed frame with no network, for a page block or a section of a record's detail view, when views and blocks can't do it. `source`: `import { defineComponent } from '@sharablework/extension-sdk/ui'; import { Card, Text } from '@mantine/core'; export default defineComponent({ render: ({ bridge, record, props }) => <Card>…</Card> })`. It reaches data only through `bridge.data.list/get/create/update/delete(recordType, …)` and `bridge.functions.call(action, {recordId, input})`, within `capabilities` (`data`: {recordType: ops}, `actions`: names), as the person viewing it; `bridge.navigate`, `bridge.notify`. `slots`: where it may go: block (on a page), page (a whole page), section (on a record's detail view), field (a field's editor in forms: it gets `value` and `field`, and calls `bridge.setValue(v)`), mcpWidget (a card in Claude and other chat apps: the app's MCP server gets a `show_<name>` tool, and the bridge calls go through the app's tools as the person). `placeOn`: [{page}] adds it to a page, [{page, whole: true}] makes it the whole page, [{detailView}] adds it to a record's detail view. `use` [{recordType, field}] makes it those fields' editor.",
+				"A render function shows a field its own way: a badge, chips, a link or a progress bar computed from the value and the record, e.g. time left before a deadline as a coloured badge. `source` is a TypeScript module: `import { defineRenderer } from '@sharablework/extension-sdk/ui'; export default defineRenderer({ appliesTo: ['datetime'], render: ({ value, record, now }) => ({ segments: [{ text, presentation: 'badge', tone: 'warning' }] }) })`. presentation: text, badge, chip, link (https or an app path in href), avatar, progress (value 0–100); tone: neutral, positive, warning, negative, info. It runs in each person's browser with no network and must be quick and pure. Write `test` too (`import { render } from '@sharablework/extension-sdk/ui'`, then `render(fn, { value, record, now })`). `use` puts it on fields: [{recordType, field}]. Returns type errors and test results.\n\nWith `kind: 'ui'` it is a UI component instead: React and Mantine (TSX) in a sandboxed frame with no network, for a page block or a section of a record's detail view, when views and blocks can't do it. `source`: `import { defineComponent } from '@sharablework/extension-sdk/ui'; import { Card, Text } from '@mantine/core'; export default defineComponent({ render: ({ bridge, record, props }) => <Card>…</Card> })`. It reaches data only through `bridge.data.list/get/create/update/delete(recordType, …)` and `bridge.functions.call(action, {recordId, input})`, within `capabilities` (`data`: {recordType: ops}, `actions`: names), as the person viewing it; `bridge.navigate`, `bridge.notify`. `slots`: where it may go: block (on a page), page (a whole page), section (on a record's detail view), field (a field's editor in forms: it gets `value` and `field`, and calls `bridge.setValue(v)`), mcpWidget (a card in chat apps: the app's MCP server gets a `show_<name>` tool, and the bridge calls go through the app's tools as the person). `placeOn`: [{page}] adds it to a page, [{page, whole: true}] makes it the whole page, [{detailView}] adds it to a record's detail view. `use` [{recordType, field}] makes it those fields' editor.",
 			servers: ['builder'],
 			input: {
 				workspace: ws,
@@ -1977,6 +2028,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Share one data type’s records with another workspace (by its address), which can then add it as a live table. They see what the data type shows, with this workspace’s data rules for people outside it and “in other workspaces”. A data type that shows restricted data can only be shared with named `people` there (emails of members). Read-only unless `canChange`. Nobody approves; say who will see what.',
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				recordType: z.string(),
@@ -2031,6 +2083,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Stop sharing a table with another workspace (`list_table_shares` → outgoing). Their live table stops reading at once.',
 			servers: ['builder'],
+			destructive: true,
 			input: { workspace: ws, share: z.string() },
 			async run(ctx, a) {
 				await core.shares.revoke(ctx.principal, a.share);
@@ -2043,6 +2096,8 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Run one of the app’s automations now, on the real data, as the app would: the unpublished version by default, or `live: true` for the published one. For an action, give the `recordId` it acts on and its `input`: it runs as you. Returns its result, logs and any error. Writes it makes are real.',
 			servers: ['builder'],
+			destructive: true,
+			openWorld: true,
 			input: {
 				workspace: ws,
 				app: appArg,
@@ -2304,6 +2359,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Who can open the app besides the people it is shared with: "private" (only the owner, its builders and the people on its access list), "members" (the same: only the people added), "workspace" (every member), "authenticated" (signed-in members, plus everyone at the given email domains), or "public" (anyone with the link, no sign-in). To add named people, inside or outside the workspace, use share_app: that needs no publish. Without roles, guests and visitors can only see, never change. Sensitive data may narrow who actually gets in (evaluate_audience). Takes effect when the app is published.',
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				app: appArg,
@@ -2329,6 +2385,8 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Give named people access to an app at once, with no publish (§11.6): email addresses, or member ids from get_workspace. Each gets an email with a link that signs them in on the app, or on `path` inside it (e.g. "/v/deal_list?sort=amount"); someone new needs no password. `level` is one from list_app_people (default: the app’s default role, or Can view). Before anyone is invited, each person is checked against what the app’s data allows: the result says who was added and why anyone couldn’t be, with suggestions. People outside the workspace only see in an app without roles. Say who you are about to share with, and what they will see, before calling this.',
 			servers: ['builder'],
+			destructive: true,
+			openWorld: true,
 			input: {
 				workspace: ws,
 				app: appArg,
@@ -2373,7 +2431,7 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'evaluate_audience',
 			title: 'Evaluate audience',
 			description:
-				'Who the app will reach once published, per surface (the app, Claude, the data API), with reasons and suggestions. Sensitive data narrows it; publishing is never blocked.',
+				'Who the app will reach once published, per surface (the app, AI assistants via MCP, the data API), with reasons and suggestions. Sensitive data narrows it; publishing is never blocked.',
 			servers: ['builder'],
 			input: { workspace: ws, app: appArg },
 			readOnly: true,
@@ -2397,7 +2455,7 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'explain_app',
 			title: 'How this app works',
 			description:
-				'The app’s transparency report: the data it reads and how sensitive it is, who can open it and why, roles, data rules, what Claude sees, code and other services. The live version by default; `draft` for unpublished changes.',
+				'The app’s transparency report: the data it reads and how sensitive it is, who can open it and why, roles, data rules, what AI assistants see, code and other services. The live version by default; `draft` for unpublished changes.',
 			servers: ['builder'],
 			input: {
 				workspace: ws,
@@ -2442,6 +2500,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Publish the app’s draft as a new version, when the person asks. Only technical errors stop it; fix them and publish again. Returns the version, shared asset versions, the impact on other apps and the effective audience.',
 			servers: ['builder'],
+			destructive: true,
 			input: { workspace: ws, app: appArg, note: z.string().optional().describe('What changed, in plain words') },
 			next: 'validate_app',
 			async run(ctx, a) {
@@ -2459,6 +2518,7 @@ export function builderTools(core: Core): ToolDef[] {
 			title: 'Roll back an app',
 			description: 'Make an earlier version live again, instantly.',
 			servers: ['builder'],
+			destructive: true,
 			input: { workspace: ws, app: appArg, number: z.number().int().positive() },
 			async run(ctx, a) {
 				return core.versions.rollback(ctx.principal, a.app, a.number);
@@ -2586,6 +2646,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Publish a new version of a shared asset on its own. Apps using it update or get notices; nothing is blocked.',
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				asset: z.string(),
@@ -2629,6 +2690,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Set the editors of a shared asset (people who change and publish it with the owner), and optionally hand it to a new owner. Only its owner and workspace admins can. People are named by email and must be builders in the workspace.',
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				asset: z.string(),
@@ -2700,6 +2762,7 @@ export function builderTools(core: Core): ToolDef[] {
 			title: 'Decline a change request',
 			description: 'Decline a suggested change (owners and editors), or withdraw your own, with an optional note.',
 			servers: ['builder'],
+			destructive: true,
 			input: { workspace: ws, request: z.string(), note: z.string().optional() },
 			async run(ctx, a) {
 				return core.collaboration.declineChangeRequest(ctx.principal, a.request, { note: a.note });
@@ -2711,6 +2774,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Retire a shared asset you own: it leaves the Library for new apps, apps already using it keep working, and each gets a notice naming the `replacement` if there is one. This is what deleting a shared asset does.',
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				asset: z.string(),
@@ -2773,9 +2837,10 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'analyze_supabase_migration',
 			title: 'Plan an in-place Supabase migration',
 			description:
-				'Inspect a Supabase connection or signed Sharable Security Scanner handoff token to preview tables, security upgrades, gaps, and the Supabase Lockdown SQL without modifying anything.',
+				'Inspect an existing Supabase connection or signed Sharable Security Scanner handoff token to preview tables, security upgrades, gaps, and the Supabase Lockdown SQL without modifying anything.',
 			servers: ['builder'],
 			readOnly: true,
+			openWorld: true,
 			input: {
 				workspace: ws,
 				connectionId: z.string().optional().describe('Existing Supabase connection id or name'),
@@ -2817,13 +2882,13 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'migrate_supabase_app',
 			title: 'Migrate a Supabase app in place',
 			description:
-				'Connect a Supabase project (or reuse an existing Supabase connection), bind its tables live in place without moving data, create a validated Sharable app with governed roles and MCP, and return the Supabase Lockdown SQL.',
+				"Bind tables from an existing Supabase connection live in place without moving data, create a validated Sharable app with governed roles and MCP, and return the Supabase Lockdown SQL. If Supabase isn't connected yet, call connect({connector: 'supabase'}) first so the person connects securely in Sharable — never ask for or accept a Supabase service role key in chat.",
 			servers: ['builder'],
+			openWorld: true,
+			next: 'connect',
 			input: {
 				workspace: ws,
-				connectionId: z.string().optional().describe('Existing Supabase connection id or name'),
-				supabaseUrl: z.string().optional().describe('Supabase project URL (https://<ref>.supabase.co)'),
-				serviceRoleKey: z.string().optional().describe('Supabase service_role or sb_secret_… key'),
+				connectionId: z.string().describe('Existing Supabase connection id or name from list_connections'),
 				appName: z.string().optional(),
 				slug: z.string().optional(),
 				tables: z.array(z.string()).optional().describe('Specific Supabase tables to bind (defaults to all)'),
@@ -2834,8 +2899,6 @@ export function builderTools(core: Core): ToolDef[] {
 				const handoff = a.handoffToken ? (verifyScannerHandoffToken(a.handoffToken) ?? undefined) : undefined;
 				const result = await executeSupabaseMigration(core, ctx.principal, {
 					connectionId: a.connectionId,
-					supabaseUrl: a.supabaseUrl,
-					serviceRoleKey: a.serviceRoleKey,
 					appName: a.appName,
 					slug: a.slug,
 					tables: a.tables,

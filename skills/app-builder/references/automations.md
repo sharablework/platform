@@ -150,7 +150,7 @@ The same component can go in other places, named in `slots`:
   parameters as `params`). This replaces what was on the page.
 - `field`, with `use: [{recordType, field}]`: the field's editor in forms. It gets `value` and `field`, and calls
   `bridge.setValue(v)`; the form saves it as usual. Use it for a picker no field type offers, not for looks.
-- `mcpWidget`: a card in Claude and other chat apps. The app's MCP server gets a `show_<name>` tool (with
+- `mcpWidget`: a card in chat apps. The app's MCP server gets a `show_<name>` tool (with
   `recordType` and `recordId` to show one record), and the card's bridge calls go through the app's own tools as the
   person. Publish for it to appear there.
 
