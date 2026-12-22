@@ -128,7 +128,7 @@ variable "enable_long_runs" {
 }
 
 variable "enable_stripe_billing" {
-  description = "Enable Stripe platform subscription billing (reads stripe-secret-key and stripe-webhook-secret from Secrets Manager)."
+  description = "Enable Stripe platform subscription billing (reads SSM Parameter Store SecureString /sharable/<cell>/stripe-secret-key and /sharable/<cell>/stripe-webhook-secret)."
   type        = bool
   default     = false
 }
