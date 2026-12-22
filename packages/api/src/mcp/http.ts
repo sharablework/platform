@@ -65,17 +65,30 @@ export function mountMcp(app: Hono<Env>, core: Core, auth: Auth, urls = authUrls
 	const builder = builderTools(core);
 
 	/** Run `fn` as the signed-in person: a session token first, else a verified OAuth access token, else a challenge. */
-	const asUser = async (c: Context, fn: (userId: string) => Promise<Response>): Promise<Response> => {
+	const asUser = async (
+		c: Context,
+		fn: (userId: string) => Promise<Response>,
+		resource = urls.mcpResource,
+		fallbackResources: string[] = [],
+	): Promise<Response> => {
 		const session = await auth.api.getSession({ headers: c.req.raw.headers });
 		if (session?.user) return fn(session.user.id);
-		return requireMcpAuth(
-			auth,
-			async (_req, claims) => {
-				if (!claims.sub) return jsonRpcError(401, 'This token does not name a person.');
-				return fn(claims.sub);
-			},
-			{ resource: urls.mcpResource },
-		)(c.req.raw);
+		const verify = (res: string) =>
+			requireMcpAuth(
+				auth,
+				async (_req, claims) => {
+					if (!claims.sub) return jsonRpcError(401, 'This token does not name a person.');
+					return fn(claims.sub);
+				},
+				{ resource: res },
+			)(c.req.raw);
+		const primary = await verify(resource);
+		if (primary.status !== 401 || !fallbackResources.length || !c.req.header('authorization')) return primary;
+		for (const alt of fallbackResources) {
+			const retry = await verify(alt);
+			if (retry.status !== 401) return retry;
+		}
+		return primary;
 	};
 
 	const withErrors = async (_c: Context, fn: () => Promise<Response>) => {
@@ -88,36 +101,47 @@ export function mountMcp(app: Hono<Env>, core: Core, auth: Auth, urls = authUrls
 		}
 	};
 
-	const builderHandler = async (c: Context) =>
-		withErrors(c, () =>
-			asUser(c, async (userId) => {
-				let ws = c.req.param('ws');
-				if (!ws) {
-					const list = await core.workspaces.listForUser(userId);
-					ws = list[0]?.slug;
-					if (!ws) throw new ProblemError('notFound', 'You have no workspace yet.');
-				}
-				const principal = await core.workspaces.principalFor(userId, ws);
-				const ctx: ToolContext = {
-					principal,
-					userId,
-					host: c.req.header('user-agent')?.slice(0, 80),
-					webUrl,
-					apiUrl: urls.api,
-					issueLinks: (app, paths) => core.links.issue({ ...principal, userId }, app, paths, webUrl),
-				};
-				const server = new McpServer(
-					{ name: 'sharable-builder', version: VERSION },
-					{ instructions: builderInstructions() },
-				);
-				register(server, builder, 'builder', ctx);
-				// show_preview draws the dashboard with the `page` widget (§10.8 step 5).
-				registerWidgets(server);
-				return serve(server, c.req.raw);
-			}),
-		);
-	app.all('/mcp/builder', builderHandler);
-	app.all('/mcp/w/:ws/builder', builderHandler);
+	const builderHandler =
+		(resource: string, fallbackResources: string[] = []) =>
+		async (c: Context) =>
+			withErrors(c, () =>
+				asUser(
+					c,
+					async (userId) => {
+						let ws = c.req.param('ws');
+						if (!ws) {
+							const list = await core.workspaces.listForUser(userId);
+							ws = list[0]?.slug;
+							if (!ws) throw new ProblemError('notFound', 'You have no workspace yet.');
+						}
+						const makeCtx = async (slug: string): Promise<ToolContext> => {
+							const principal = await core.workspaces.principalFor(userId, slug);
+							return {
+								principal,
+								userId,
+								host: c.req.header('user-agent')?.slice(0, 80),
+								webUrl,
+								apiUrl: urls.api,
+								issueLinks: (app, paths) => core.links.issue({ ...principal, userId }, app, paths, webUrl),
+								forWorkspace: makeCtx,
+							};
+						};
+						const ctx = await makeCtx(ws);
+						const server = new McpServer(
+							{ name: 'sharable-builder', version: VERSION },
+							{ instructions: builderInstructions() },
+						);
+						register(server, builder, 'builder', ctx);
+						// show_preview draws the dashboard with the `page` widget (§10.8 step 5).
+						registerWidgets(server);
+						return serve(server, c.req.raw);
+					},
+					resource,
+					fallbackResources,
+				),
+			);
+	app.all('/mcp/builder', builderHandler(urls.mcpBuilderResource, [urls.mcpResource]));
+	app.all('/mcp/w/:ws/builder', builderHandler(urls.mcpResource));
 
 	app.all('/mcp/w/:ws/apps/:app', (c) =>
 		withErrors(c, () =>

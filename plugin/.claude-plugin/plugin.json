@@ -1,7 +1,16 @@
 {
 	"name": "sharable",
-	"version": "0.2.0",
-	"description": "Build, share and publish governed business apps with Sharable, from a conversation.",
-	"author": { "name": "Sharable" },
-	"keywords": ["apps", "no-code", "mcp", "database"]
+	"displayName": "Sharable",
+	"version": "1.0.0",
+	"description": "Build, govern, share, and publish business apps with Sharable directly from a conversation.",
+	"author": {
+		"name": "Sharable",
+		"url": "https://sharable.work"
+	},
+	"homepage": "https://sharable.work",
+	"repository": "https://github.com/sharablework/platform",
+	"privacyPolicyUrl": "https://sharable.work/privacy",
+	"license": "Apache-2.0",
+	"icon": ".claude-plugin/icon.png",
+	"keywords": ["apps", "business-apps", "dashboards", "mcp", "database", "workflows"]
 }
