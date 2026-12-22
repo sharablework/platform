@@ -57,6 +57,9 @@ export class ApiClient {
 		const res = await fetch(`${this.base}${path}`, {
 			method,
 			credentials: 'include',
+			// Send only the origin in Referer so long user-entered query strings (such as `?prompt=…`) never leak into
+			// API request headers or trigger edge WAF rules while preserving same-origin CSRF checks.
+			referrerPolicy: 'origin',
 			headers: {
 				accept: 'application/json',
 				'sharable-channel': 'ui',
