@@ -720,6 +720,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Make a table for one object of a connection, with its data type and views. `live` (the default) reads the system every time, through each person’s own access, and copies nothing. `synced` copies the records into Sharable and keeps them up to date on a schedule (every 15 minutes unless changed): fast lists, search and dashboards, any filter, and access set by the app’s roles. Installing an object again switches it between the two. Install the objects it links to as well, so links show names.',
 			servers: ['builder'],
+			destructive: true,
 			openWorld: true,
 			input: {
 				workspace: ws,
@@ -1844,6 +1845,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				"A render function shows a field its own way: a badge, chips, a link or a progress bar computed from the value and the record, e.g. time left before a deadline as a coloured badge. `source` is a TypeScript module: `import { defineRenderer } from '@sharablework/extension-sdk/ui'; export default defineRenderer({ appliesTo: ['datetime'], render: ({ value, record, now }) => ({ segments: [{ text, presentation: 'badge', tone: 'warning' }] }) })`. presentation: text, badge, chip, link (https or an app path in href), avatar, progress (value 0–100); tone: neutral, positive, warning, negative, info. It runs in each person's browser with no network and must be quick and pure. Write `test` too (`import { render } from '@sharablework/extension-sdk/ui'`, then `render(fn, { value, record, now })`). `use` puts it on fields: [{recordType, field}]. Returns type errors and test results.\n\nWith `kind: 'ui'` it is a UI component instead: React and Mantine (TSX) in a sandboxed frame with no network, for a page block or a section of a record's detail view, when views and blocks can't do it. `source`: `import { defineComponent } from '@sharablework/extension-sdk/ui'; import { Card, Text } from '@mantine/core'; export default defineComponent({ render: ({ bridge, record, props }) => <Card>…</Card> })`. It reaches data only through `bridge.data.list/get/create/update/delete(recordType, …)` and `bridge.functions.call(action, {recordId, input})`, within `capabilities` (`data`: {recordType: ops}, `actions`: names), as the person viewing it; `bridge.navigate`, `bridge.notify`. `slots`: where it may go: block (on a page), page (a whole page), section (on a record's detail view), field (a field's editor in forms: it gets `value` and `field`, and calls `bridge.setValue(v)`), mcpWidget (a card in chat apps: the app's MCP server gets a `show_<name>` tool, and the bridge calls go through the app's tools as the person). `placeOn`: [{page}] adds it to a page, [{page, whole: true}] makes it the whole page, [{detailView}] adds it to a record's detail view. `use` [{recordType, field}] makes it those fields' editor.",
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				app: appArg,
@@ -2484,6 +2486,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Say how sensitive a table’s field is: level public, internal, confidential or restricted, and labels such as pii (personal), phi (health), pci (card), financial, credential. Sharable suggests these itself; this confirms, changes or dismisses a suggestion (dismiss = internal with no labels). Applies at once: apps that show the field are re-evaluated.',
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				table: z.string(),
