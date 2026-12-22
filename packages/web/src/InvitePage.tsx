@@ -7,9 +7,11 @@
  * - An expired or used link offers "Send me a new link", to the same address only.
  */
 import { Alert, Button, Center, Loader, Paper, Stack, Text, TextInput, Title } from '@mantine/core';
+import { notifications } from '@mantine/notifications';
 import { ApiError, api } from '@sharablework/renderer';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { syncAuthHint } from './auth-hint.ts';
 import { SchemeLogo } from './brand/Logo.tsx';
 import { SignIn } from './SignIn.tsx';
 import { useMe } from './session.tsx';
@@ -121,9 +123,18 @@ export function InvitePage() {
 				<Button
 					variant="default"
 					onClick={async () => {
-						await api.post('/api/auth/sign-out', {});
-						await qc.invalidateQueries({ queryKey: ['me'] });
-						accept.reset();
+						try {
+							await api.post('/api/auth/sign-out', {});
+							syncAuthHint(false);
+							await qc.invalidateQueries({ queryKey: ['me'] });
+							accept.reset();
+						} catch (e) {
+							notifications.show({
+								color: 'red',
+								title: "Couldn't sign out",
+								message: e instanceof Error ? e.message : 'Please try again.',
+							});
+						}
 					}}
 				>
 					Sign out and switch account

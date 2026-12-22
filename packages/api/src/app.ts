@@ -53,7 +53,7 @@ import { FAKE_AIRTABLE_PATH, FAKE_GOOGLE_PATH, FAKE_SALESFORCE_PATH } from './co
 import { type Env, jsonBody, requireMember, requireMemberOrVisitor, requireUser } from './context.ts';
 import { functionAiRoute, functionFetchRoute, functionRoutes } from './function-routes.ts';
 import { identityAdminRoutes, scimRoutes } from './identity-routes.ts';
-import { LINK_SESSION_SECONDS, linkCookie } from './link-session.ts';
+import { clearLinkCookie, LINK_SESSION_SECONDS, linkCookie } from './link-session.ts';
 import { mountMcp } from './mcp/http.ts';
 import { adminMigrateRoutes, publicMigrateRoutes } from './migrate-routes.ts';
 import { openApiFor } from './openapi.ts';
@@ -331,6 +331,14 @@ export function createApp(
 		if (!token) throw new ProblemError('notFound', 'OpenAI apps domain verification challenge is not configured.');
 		return c.text(token, 200, { 'cache-control': 'no-store' });
 	});
+	// Clear any one-time link session cookie alongside Better Auth's session cookies on sign-out.
+	app.post('/api/auth/sign-out', async (c) => {
+		const res = await auth.handler(c.req.raw);
+		if (!res.ok) return res;
+		const headers = new Headers(res.headers);
+		headers.append('set-cookie', clearLinkCookie(urls.web));
+		return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+	});
 	app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw));
 
 	const user = requireUser(auth);
@@ -345,7 +353,11 @@ export function createApp(
 		const u = c.get('user');
 		const link = c.get('link');
 		const workspaces = (await core.workspaces.listForUser(u.id)).filter((w) => !link || w.id === link.workspaceId);
-		return c.json({ user: u, workspaces, ...(link ? { link: { app: link.app, workspace: link.workspaceSlug } } : {}) });
+		return c.json(
+			{ user: u, workspaces, ...(link ? { link: { app: link.app, workspace: link.workspaceSlug } } : {}) },
+			200,
+			{ 'cache-control': 'no-store' },
+		);
 	});
 
 	// One-time sign-in links (§10.8): use the token once, start a link session for its app, go to the target.

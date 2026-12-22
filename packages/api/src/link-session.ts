@@ -60,10 +60,17 @@ export function readLinkSession(c: Context): LinkSession | undefined {
 	return decodeLinkSession(m?.[1]);
 }
 
-export function linkCookie(s: LinkSession, publicUrl?: string): string {
+function secureFlag(publicUrl?: string): string {
 	const isHttps = Boolean(publicUrl?.startsWith('https://')) || process.env.NODE_ENV === 'production';
-	const secure = isHttps ? '; Secure' : '';
-	return `${LINK_COOKIE}=${encodeLinkSession(s)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${LINK_SESSION_SECONDS}${secure}`;
+	return isHttps ? '; Secure' : '';
+}
+
+export function linkCookie(s: LinkSession, publicUrl?: string): string {
+	return `${LINK_COOKIE}=${encodeLinkSession(s)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${LINK_SESSION_SECONDS}${secureFlag(publicUrl)}`;
+}
+
+export function clearLinkCookie(publicUrl?: string): string {
+	return `${LINK_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag(publicUrl)}`;
 }
 
 /** The API routes a link session may use: its app's data/preview, and read-only admin/Studio views. */

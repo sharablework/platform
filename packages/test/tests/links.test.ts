@@ -120,6 +120,43 @@ describe('one-time sign-in links', () => {
 		expect(humanRes.headers.get('set-cookie')).toMatch(/^sharable_link=/);
 	});
 
+	it('clears the sharable_link cookie alongside Better Auth cookies on sign-out', async () => {
+		const signIn = await req('/api/auth/sign-in/email', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json', origin: 'http://localhost:5173' },
+			body: JSON.stringify({ email: 'links@example.com', password: 'password-1234' }),
+		});
+		expect(signIn.status).toBe(200);
+		const authCookie = signIn.headers
+			.getSetCookie()
+			.map((c) => c.split(';')[0])
+			.join('; ');
+		const bothCookies = `${authCookie}; ${cookie}`;
+
+		const meBefore = await req('/api/me', { headers: { cookie: bothCookies } });
+		expect(meBefore.status).toBe(200);
+		expect(meBefore.headers.get('cache-control')).toBe('no-store');
+
+		const signOut = await req('/api/auth/sign-out', {
+			method: 'POST',
+			headers: {
+				'content-type': 'application/json',
+				origin: 'http://localhost:5173',
+				cookie: bothCookies,
+			},
+			body: JSON.stringify({}),
+		});
+		expect(signOut.status).toBe(200);
+		const cleared = signOut.headers.getSetCookie();
+		expect(cleared.some((c) => /^better-auth\.session_token=;.*Max-Age=0/.test(c))).toBe(true);
+		expect(cleared.some((c) => /^sharable_link=;.*Max-Age=0/.test(c))).toBe(true);
+
+		// Even presenting the old Better Auth cookie fails because the DB session was revoked.
+		expect((await req('/api/me', { headers: { cookie: authCookie } })).status).toBe(401);
+		// Without the cleared cookies, /api/me is unauthenticated.
+		expect((await req('/api/me')).status).toBe(401);
+	});
+
 	it('gives plain links when the workspace turns tokens off', async () => {
 		await env.server.core.db.systemWrite('test-setting').run((tx) =>
 			tx
