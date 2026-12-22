@@ -68,7 +68,13 @@ export const MCP_SCOPES = ['openid', 'profile', 'email', 'offline_access', 'shar
 export function authUrls(opts: Pick<AuthOptions, 'baseURL' | 'webURL'> = {}) {
 	const api = (opts.baseURL ?? process.env.BETTER_AUTH_URL ?? 'http://localhost:4000').replace(/\/$/, '');
 	const web = (opts.webURL ?? process.env.SHARABLE_WEB_URL ?? 'http://localhost:5173').replace(/\/$/, '');
-	return { api, web, mcpResource: `${api}/mcp`, issuer: `${api}/api/auth` };
+	return {
+		api,
+		web,
+		mcpResource: `${api}/mcp`,
+		mcpBuilderResource: `${api}/mcp/builder`,
+		issuer: `${api}/api/auth`,
+	};
 }
 
 function authConfig(pool: pg.Pool, opts: AuthOptions = {}): BetterAuthOptions {
@@ -127,6 +133,8 @@ function authConfig(pool: pg.Pool, opts: AuthOptions = {}): BetterAuthOptions {
 			}),
 			mcp({
 				resource: urls.mcpResource,
+				resources: [urls.mcpResource, urls.mcpBuilderResource],
+				clientRegistrationDefaultResources: [urls.mcpResource, urls.mcpBuilderResource],
 				loginPage: `${urls.web}/oauth/sign-in`,
 				consentPage: `${urls.web}/oauth/consent`,
 				scopes: MCP_SCOPES,

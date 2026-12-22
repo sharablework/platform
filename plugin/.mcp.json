@@ -1,0 +1,8 @@
+{
+	"mcpServers": {
+		"sharable": {
+			"type": "http",
+			"url": "https://app.sharable.work/mcp/builder"
+		}
+	}
+}

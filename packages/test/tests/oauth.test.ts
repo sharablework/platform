@@ -54,9 +54,14 @@ describe('MCP OAuth', () => {
 
 	it('publishes protected-resource and authorization-server metadata', async () => {
 		const prmUrl = /resource_metadata="([^"]+)"/.exec(challenge)?.[1] ?? '';
+		expect(prmUrl).toBe(`${API}/.well-known/oauth-protected-resource/mcp/builder`);
 		const prm = await (await req(prmUrl)).json();
-		expect(prm.resource).toBe(`${API}/mcp`);
+		expect(prm.resource).toBe(`${API}/mcp/builder`);
 		expect(prm.scopes_supported).toContain('sharable');
+		// Root protected-resource metadata and OIDC discovery remain reachable for fallback probes.
+		const rootPrm = await (await req('/.well-known/oauth-protected-resource')).json();
+		expect(rootPrm.resource).toBe(`${API}/mcp`);
+		expect((await req('/.well-known/openid-configuration')).status).toBe(200);
 		const issuer = new URL(prm.authorization_servers[0]);
 		const asUrl = `${issuer.origin}/.well-known/oauth-authorization-server${issuer.pathname === '/' ? '' : issuer.pathname}`;
 		const r = await req(asUrl);
@@ -68,10 +73,13 @@ describe('MCP OAuth', () => {
 		expect(asMeta.authorization_response_iss_parameter_supported).toBe(true);
 		expect(asMeta.code_challenge_methods_supported).toContain('S256');
 
-		// RFC 9728 subpath probes (e.g. ChatGPT / MCP clients probing `/mcp/builder`) and root OIDC discovery.
+		// RFC 9728 subpath probes (exact match for `/mcp/builder`; `/mcp` fallback for per-app paths) and root OIDC discovery.
 		const subPrm = await req('/.well-known/oauth-protected-resource/mcp/builder');
 		expect(subPrm.status).toBe(200);
-		expect((await subPrm.json()).resource).toBe(`${API}/mcp`);
+		expect((await subPrm.json()).resource).toBe(`${API}/mcp/builder`);
+		const appSubPrm = await req('/.well-known/oauth-protected-resource/mcp/w/acme/apps/crm');
+		expect(appSubPrm.status).toBe(200);
+		expect((await appSubPrm.json()).resource).toBe(`${API}/mcp`);
 		const oidc = await req('/.well-known/openid-configuration');
 		expect(oidc.status).toBe(200);
 		expect((await oidc.json()).userinfo_endpoint).toBeTruthy();
@@ -122,7 +130,7 @@ describe('MCP OAuth', () => {
 			state: 'xyz',
 			code_challenge: codeChallenge,
 			code_challenge_method: 'S256',
-			resource: `${API}/mcp`,
+			resource: `${API}/mcp/builder`,
 		}))
 			authorize.searchParams.set(k, v);
 		const toLogin = await req(authorize.toString());
@@ -166,7 +174,7 @@ describe('MCP OAuth', () => {
 				redirect_uri: REDIRECT,
 				client_id: clientId,
 				code_verifier: verifier,
-				resource: `${API}/mcp`,
+				resource: `${API}/mcp/builder`,
 			}),
 		});
 		expect(token.status).toBe(200);
@@ -233,12 +241,63 @@ describe('MCP OAuth', () => {
 				grant_type: 'refresh_token',
 				refresh_token: tokens.refresh_token ?? '',
 				client_id: clientId,
-				resource: `${API}/mcp`,
+				resource: `${API}/mcp/builder`,
 			}),
 		});
 		expect(r.status).toBe(200);
 		const refreshed = await r.json();
 		expect((await mcpList(refreshed.access_token)).status).toBe(200);
+	});
+
+	it('also accepts legacy tokens bound to the parent /mcp resource on /mcp/builder', async () => {
+		const v2 = b64url(randomBytes(32));
+		const cc2 = b64url(createHash('sha256').update(v2).digest());
+		const authorize = new URL(asMeta.authorization_endpoint);
+		for (const [k, v] of Object.entries({
+			response_type: 'code',
+			client_id: clientId,
+			redirect_uri: REDIRECT,
+			scope: 'openid profile email offline_access sharable',
+			state: 'legacy',
+			code_challenge: cc2,
+			code_challenge_method: 'S256',
+			resource: `${API}/mcp`,
+		}))
+			authorize.searchParams.set(k, v);
+		const toLogin = await req(authorize.toString());
+		const login = new URL(toLogin.headers.get('location') ?? '');
+		const signIn = await req('/api/auth/sign-in/email', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json', origin: 'http://localhost:5173' },
+			body: JSON.stringify({
+				email: 'oauth@example.com',
+				password: 'password-1234',
+				oauth_query: login.searchParams.toString(),
+			}),
+		});
+		const cookie = (signIn.headers.get('set-cookie') ?? '').split(';')[0];
+		const next = new URL((await signIn.json()).url, API);
+		const consent = await req('/api/auth/oauth2/consent', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json', origin: 'http://localhost:5173', cookie },
+			body: JSON.stringify({ accept: true, oauth_query: next.searchParams.toString() }),
+		});
+		const back = new URL((await consent.json()).url);
+		const token = await req(asMeta.token_endpoint, {
+			method: 'POST',
+			headers: { 'content-type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({
+				grant_type: 'authorization_code',
+				code: back.searchParams.get('code') ?? '',
+				redirect_uri: REDIRECT,
+				client_id: clientId,
+				code_verifier: v2,
+				resource: `${API}/mcp`,
+			}),
+		});
+		expect(token.status).toBe(200);
+		const legacyTokens = await token.json();
+		expect((await mcpList(legacyTokens.access_token)).status).toBe(200);
 	});
 });
 

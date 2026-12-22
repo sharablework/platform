@@ -81,6 +81,14 @@ describe('Builder MCP', () => {
 		expect(guide.references).toContain('cel');
 	});
 
+	it('honors the workspace parameter on builder tools and rejects unknown workspaces', async () => {
+		const second = (await maker.request('POST', '/api/workspaces', { name: 'Second Team' })).body;
+		const info = await call(builder, 'get_workspace', { workspace: second.slug });
+		expect(info.workspace).toBe(second.slug);
+		const err = await callError(builder, 'get_workspace', { workspace: 'does-not-exist-ws' });
+		expect(err).toMatch(/workspace|not found|no access/i);
+	});
+
 	it('builds the CRM from an empty workspace', async () => {
 		const start = await call(builder, 'get_workspace');
 		expect(start).toMatchObject({ apps: [], tables: [], library: [] });

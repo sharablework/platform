@@ -16,6 +16,7 @@ export function buildPlugin(url: string, out = join(ROOT, 'dist', 'marketplace')
 	rmSync(out, { recursive: true, force: true });
 	mkdirSync(plugin, { recursive: true });
 	cpSync(join(ROOT, 'plugin'), plugin, { recursive: true });
+	rmSync(join(plugin, 'skills', 'sharable-app-builder'), { recursive: true, force: true });
 	cpSync(join(ROOT, 'skills', 'app-builder'), join(plugin, 'skills', 'sharable-app-builder'), { recursive: true });
 	const mcp = { mcpServers: { sharable: { type: 'http', url: `${url.replace(/\/$/, '')}/mcp/builder` } } };
 	writeFileSync(join(plugin, '.mcp.json'), `${JSON.stringify(mcp, null, '\t')}\n`);

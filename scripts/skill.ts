@@ -1,19 +1,27 @@
 /**
- * The app-builder skill has one source (`skills/app-builder/`) and three distributions (§10.5):
+ * The app-builder skill has one source (`skills/app-builder/`) and four distributions (§10.5):
  *
  * 1. `get_builder_guide` on the Builder MCP: `packages/api/src/generated/builder-guide.ts` (generated here);
- * 2. the folder itself, as a Claude Code / Agent Skills skill;
- * 3. a zip customers load into their own AI client (`dist/sharable-app-builder.zip`, with `--zip`).
+ * 2. the folder itself (`skills/app-builder/`), as a standalone Agent Skills skill;
+ * 3. the committed Claude directory plugin copy (`plugin/skills/sharable-app-builder/`);
+ * 4. a zip customers load into their own AI client (`dist/sharable-app-builder.zip`, with `--zip`).
  *
- * A test fails when the generated module is stale: run `pnpm skill:generate`.
+ * A test fails when the generated module or plugin skill copy is stale: run `pnpm skill:generate`.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const ROOT = join(import.meta.dirname, '..');
-const SKILL = join(ROOT, 'skills', 'app-builder');
+export const SKILL = join(ROOT, 'skills', 'app-builder');
+export const PLUGIN_SKILL = join(ROOT, 'plugin', 'skills', 'sharable-app-builder');
 export const GENERATED = join(ROOT, 'packages', 'api', 'src', 'generated', 'builder-guide.ts');
+
+export function syncPluginSkill(): void {
+	rmSync(PLUGIN_SKILL, { recursive: true, force: true });
+	mkdirSync(join(ROOT, 'plugin', 'skills'), { recursive: true });
+	cpSync(SKILL, PLUGIN_SKILL, { recursive: true });
+}
 
 export function renderGuideModule(): string {
 	const guide = readFileSync(join(SKILL, 'SKILL.md'), 'utf8').replace(/^---\n[\s\S]*?\n---\n+/, '');
@@ -32,6 +40,8 @@ export function renderGuideModule(): string {
 if (process.argv[1] && import.meta.filename === process.argv[1]) {
 	writeFileSync(GENERATED, renderGuideModule());
 	console.log(`Wrote ${GENERATED}`);
+	syncPluginSkill();
+	console.log(`Synced ${PLUGIN_SKILL}`);
 	if (process.argv.includes('--zip')) {
 		const dist = join(ROOT, 'dist');
 		mkdirSync(dist, { recursive: true });

@@ -32,6 +32,8 @@ export interface ToolContext {
 	conversation?: string;
 	/** Issues one-time sign-in links for an app's pages (§10.8). */
 	issueLinks?: (app: string, paths: Record<string, string>) => Promise<Record<string, string>>;
+	/** Switch context to another workspace when a Builder MCP tool passes `workspace`. */
+	forWorkspace?: (slug: string) => Promise<ToolContext>;
 }
 
 export interface ToolDef<S extends z.ZodRawShape = z.ZodRawShape> {
@@ -117,7 +119,18 @@ export function register(server: McpServer, tools: ToolDef[], name: ServerName, 
 			},
 			async (args: unknown) => {
 				try {
-					return ok(await t.run(ctx, args as never));
+					const requestedWs =
+						name === 'builder' &&
+						args &&
+						typeof args === 'object' &&
+						typeof (args as { workspace?: unknown }).workspace === 'string'
+							? (args as { workspace: string }).workspace.trim()
+							: '';
+					const callCtx =
+						requestedWs && requestedWs !== ctx.principal.workspaceSlug && ctx.forWorkspace
+							? await ctx.forWorkspace(requestedWs)
+							: ctx;
+					return ok(await t.run(callCtx, args as never));
 				} catch (e) {
 					return fail(e, t.next);
 				}

@@ -296,11 +296,22 @@ export function createApp(
 	const asMetadata = oauthProviderAuthServerMetadata(auth as never);
 	const oidcMetadata = oauthProviderOpenIdConfigMetadata(auth as never);
 	const prmHandler = async (c: Context<Env>) => {
+		const url = new URL(c.req.url);
+		// Exact-match RFC 9728 metadata for the Builder MCP endpoint (`resource` matches the full URL).
+		if (url.pathname === '/.well-known/oauth-protected-resource/mcp/builder') {
+			const baseUrl = new URL('/.well-known/oauth-protected-resource/mcp', url);
+			const baseRes = await auth.handler(new Request(baseUrl, { method: 'GET', headers: c.req.raw.headers }));
+			if (baseRes.ok) {
+				const meta = (await baseRes.json()) as Record<string, unknown>;
+				return c.json({ ...meta, resource: urls.mcpBuilderResource }, 200, {
+					'cache-control': 'public, max-age=15, stale-while-revalidate=15, stale-if-error=86400',
+				});
+			}
+			return baseRes;
+		}
 		const res = await auth.handler(c.req.raw);
 		if (res.status !== 404) return res;
-		// RFC 9728 subpath probes (e.g. `/.well-known/oauth-protected-resource/mcp/builder` or `/mcp/w/:ws/apps/:app`)
-		// share the canonical MCP protected resource metadata.
-		const url = new URL(c.req.url);
+		// Other MCP subpath probes (e.g. `/mcp/w/:ws/apps/:app`) share the canonical `/mcp` resource metadata.
 		if (url.pathname.startsWith('/.well-known/oauth-protected-resource/mcp/')) {
 			url.pathname = '/.well-known/oauth-protected-resource/mcp';
 			return auth.handler(new Request(url, { method: c.req.method, headers: c.req.raw.headers }));

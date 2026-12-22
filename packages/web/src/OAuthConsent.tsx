@@ -19,6 +19,17 @@ export function OAuthConsent() {
 	const params = new URLSearchParams(window.location.search);
 	const clientId = params.get('client_id') ?? '';
 	const scopes = (params.get('scope') ?? '').split(' ').filter(Boolean);
+	const redirectInfo = (() => {
+		const raw = params.get('redirect_uri');
+		if (!raw) return null;
+		try {
+			const url = new URL(raw);
+			const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+			return { host: url.host, loopback };
+		} catch {
+			return null;
+		}
+	})();
 	const client = useQuery({
 		queryKey: ['oauth-client', clientId],
 		queryFn: () =>
@@ -68,6 +79,17 @@ export function OAuthConsent() {
 						It can only do what you can do yourself, and every change it makes is recorded in History. Apps it builds
 						start private.
 					</Text>
+					{redirectInfo && (
+						<Text size="xs" c="dimmed">
+							After you allow access, you will be returned to <strong>{redirectInfo.host}</strong>.
+						</Text>
+					)}
+					{redirectInfo?.loopback && (
+						<Alert color="yellow" variant="light">
+							This connection returns to a local address on your computer ({redirectInfo.host}). Only allow access if
+							you started this sign-in yourself.
+						</Alert>
+					)}
 					{error && <Alert color="red">{error}</Alert>}
 					<Group justify="flex-end">
 						<Button variant="default" loading={busy === 'deny'} disabled={busy !== null} onClick={() => answer(false)}>
