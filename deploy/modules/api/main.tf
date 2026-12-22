@@ -162,7 +162,7 @@ variable "github_app_slug" {
 }
 
 variable "enable_stripe_billing" {
-  description = "Enable Stripe platform subscription billing. When true, reads stripe-secret-key and stripe-webhook-secret from Secrets Manager."
+  description = "Enable Stripe platform subscription billing. When true, reads SSM Parameter Store (SecureString) /sharable/<cell>/stripe-secret-key and /sharable/<cell>/stripe-webhook-secret."
   type        = bool
   default     = false
 }
@@ -213,14 +213,21 @@ data "aws_secretsmanager_secret" "airtable" {
   name  = "sharable/${trimprefix(var.name, "sharable-")}/airtable-client-secret"
 }
 
-data "aws_secretsmanager_secret" "stripe_secret_key" {
-  count = var.enable_stripe_billing ? 1 : 0
-  name  = "sharable/${trimprefix(var.name, "sharable-")}/stripe-secret-key"
+data "aws_ssm_parameter" "stripe_secret_key" {
+  count           = var.enable_stripe_billing ? 1 : 0
+  name            = "/sharable/${trimprefix(var.name, "sharable-")}/stripe-secret-key"
+  with_decryption = false
 }
 
-data "aws_secretsmanager_secret" "stripe_webhook_secret" {
+data "aws_ssm_parameter" "stripe_webhook_secret" {
+  count           = var.enable_stripe_billing ? 1 : 0
+  name            = "/sharable/${trimprefix(var.name, "sharable-")}/stripe-webhook-secret"
+  with_decryption = false
+}
+
+data "aws_kms_alias" "ssm" {
   count = var.enable_stripe_billing ? 1 : 0
-  name  = "sharable/${trimprefix(var.name, "sharable-")}/stripe-webhook-secret"
+  name  = "alias/aws/ssm"
 }
 
 locals {
@@ -301,7 +308,7 @@ resource "aws_iam_role" "execution" {
 
 data "aws_iam_policy_document" "execution" {
   for_each = {
-    api     = concat([aws_secretsmanager_secret.auth_secret.arn, var.db_app_password_secret_arn], data.aws_secretsmanager_secret.salesforce[*].arn, data.aws_secretsmanager_secret.github[*].arn, data.aws_secretsmanager_secret.google[*].arn, data.aws_secretsmanager_secret.airtable[*].arn, data.aws_secretsmanager_secret.stripe_secret_key[*].arn, data.aws_secretsmanager_secret.stripe_webhook_secret[*].arn)
+    api     = concat([aws_secretsmanager_secret.auth_secret.arn, var.db_app_password_secret_arn], data.aws_secretsmanager_secret.salesforce[*].arn, data.aws_secretsmanager_secret.github[*].arn, data.aws_secretsmanager_secret.google[*].arn, data.aws_secretsmanager_secret.airtable[*].arn)
     migrate = [var.db_master_secret_arn, var.db_app_password_secret_arn]
   }
   statement {
@@ -323,6 +330,23 @@ data "aws_iam_policy_document" "execution" {
   statement {
     actions   = ["kms:Decrypt"]
     resources = [var.kms_key_arn]
+  }
+  dynamic "statement" {
+    for_each = each.key == "api" && var.enable_stripe_billing ? [1] : []
+    content {
+      actions = ["ssm:GetParameters", "ssm:GetParameter"]
+      resources = [
+        data.aws_ssm_parameter.stripe_secret_key[0].arn,
+        data.aws_ssm_parameter.stripe_webhook_secret[0].arn,
+      ]
+    }
+  }
+  dynamic "statement" {
+    for_each = each.key == "api" && var.enable_stripe_billing ? [1] : []
+    content {
+      actions   = ["kms:Decrypt"]
+      resources = [data.aws_kms_alias.ssm[0].target_key_arn]
+    }
   }
 }
 
@@ -687,8 +711,8 @@ locals {
   )
   stripe_environment = [for k, v in var.stripe_price_ids : { name = k, value = v } if v != ""]
   stripe_secrets = concat(
-    [for s in data.aws_secretsmanager_secret.stripe_secret_key : { name = "STRIPE_SECRET_KEY", valueFrom = s.arn }],
-    [for s in data.aws_secretsmanager_secret.stripe_webhook_secret : { name = "STRIPE_WEBHOOK_SECRET", valueFrom = s.arn }],
+    [for s in data.aws_ssm_parameter.stripe_secret_key : { name = "STRIPE_SECRET_KEY", valueFrom = s.arn }],
+    [for s in data.aws_ssm_parameter.stripe_webhook_secret : { name = "STRIPE_WEBHOOK_SECRET", valueFrom = s.arn }],
   )
 }
 
@@ -700,6 +724,7 @@ resource "aws_ecs_task_definition" "api" {
   memory                   = var.memory
   execution_role_arn       = aws_iam_role.execution["api"].arn
   task_role_arn            = aws_iam_role.task.arn
+  skip_destroy             = true
   runtime_platform {
     operating_system_family = "LINUX"
     cpu_architecture        = var.cpu_architecture

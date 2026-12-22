@@ -61,7 +61,7 @@ jobs:
           tofu -chdir="$STACK" show -json plan.tfplan > plan.json
       - name: Refuse destructive changes
         run: |
-          deletes=$(jq -r '.resource_changes[]? | select(.change.actions | index("delete")) | "\(.address) (\(.change.actions | join(" then ")))"' plan.json)
+          deletes=$(jq -r '.resource_changes[]? | select(.type != "aws_ecs_task_definition") | select(.change.actions | index("delete")) | "\(.address) (\(.change.actions | join(" then ")))"' plan.json)
           if [ -n "$deletes" ]; then
             {
               echo "### Destructive change: not applied"
@@ -100,6 +100,7 @@ jobs:
           aws ssm get-parameters-by-path --path /sharable/dev/ --query 'Parameters[].[Name,Value]' --output text |
             while read -r name value; do
               key="${name##*/}"
+              case "$key" in stripe-*) continue ;; esac
               if [ "$key" = "smoke_test_token" ]; then echo "::add-mask::$value"; fi
               echo "$key=$value" >> "$GITHUB_OUTPUT"
             done
