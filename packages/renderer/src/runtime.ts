@@ -28,6 +28,7 @@ export interface AppRuntime {
 	/** Effective UI audience of this app (`public`, `authenticated`, `workspace`, `members`, `private`). */
 	audience?: AudienceKind;
 	canBuild: boolean;
+	canDelete?: boolean;
 	roles: string[];
 	recordTypes: Record<string, ResolvedRecordType>;
 	views: Record<string, ResolvedView>;

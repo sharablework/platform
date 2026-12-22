@@ -153,9 +153,19 @@ export class SitesService {
 	/** Every five minutes: domains still waiting for their CNAME and certificate. */
 	async checkPending(): Promise<void> {
 		if (!this.host.domains) return;
-		const rows = await this.db
-			.systemRead('site-domains-pending')
-			.run((tx) => tx.selectFrom('site_domains').select(['domain', 'ref']).where('state', '=', 'pending').execute());
+		const rows = await this.db.systemRead('site-domains-pending').run((tx) =>
+			tx
+				.selectFrom('site_domains')
+				.innerJoin('definitions', (j) =>
+					j
+						.onRef('definitions.workspace_id', '=', 'site_domains.workspace_id')
+						.onRef('definitions.id', '=', 'site_domains.app_id'),
+				)
+				.select(['site_domains.domain', 'site_domains.ref'])
+				.where('site_domains.state', '=', 'pending')
+				.where('definitions.archived_at', 'is', null)
+				.execute(),
+		);
 		for (const r of rows) await this.check(r.domain, r.ref);
 	}
 

@@ -4,7 +4,7 @@
  * in on stdin; the result comes back on stdout after a marker, so stray output can't forge it.
  */
 import { spawn } from 'node:child_process';
-import { access, mkdir, writeFile } from 'node:fs/promises';
+import { access, mkdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { type FunctionBundle, FunctionNotDeployedError, type FunctionsPort } from '@sharablework/platform';
@@ -89,6 +89,16 @@ export function createLocalFunctions(opts: { dir?: string } = {}): FunctionsPort
 				});
 				child.stdin.end(JSON.stringify(payload));
 			});
+		},
+		async remove(stored) {
+			const ref = resolve(stored);
+			memory.delete(ref);
+			memory.delete(stored);
+			try {
+				await unlink(ref);
+			} catch (e) {
+				if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') throw e;
+			}
 		},
 	};
 }

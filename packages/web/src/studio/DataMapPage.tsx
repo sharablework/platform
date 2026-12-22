@@ -48,6 +48,7 @@ interface Activity {
 
 const ACTION_WORDS: Record<string, string> = {
 	'app.publish': 'Published an app',
+	'app.delete': 'Deleted an app',
 	'data-rules.update': 'Changed the data rules',
 	'function.run': 'Ran an automation',
 	'record.read': 'Read audited data',

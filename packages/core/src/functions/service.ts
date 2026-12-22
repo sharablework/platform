@@ -1221,6 +1221,11 @@ export class FunctionsService {
 			const rows = await tx
 				.selectFrom('app_live')
 				.innerJoin('app_versions', 'app_versions.id', 'app_live.version_id')
+				.innerJoin('definitions', (j) =>
+					j
+						.onRef('definitions.workspace_id', '=', 'app_live.workspace_id')
+						.onRef('definitions.id', '=', 'app_live.app_id'),
+				)
 				.innerJoin('workspaces', 'workspaces.id', 'app_versions.workspace_id')
 				.select([
 					'app_versions.workspace_id as ws',
@@ -1228,6 +1233,7 @@ export class FunctionsService {
 					'app_versions.local as local',
 					'workspaces.time_zone as tz',
 				])
+				.where('definitions.archived_at', 'is', null)
 				.execute();
 			const out: { workspaceId: string; app: string; fn: string }[] = [];
 			for (const r of rows) {
@@ -1269,6 +1275,7 @@ export class FunctionsService {
 				.where('workspace_id', '=', workspaceId)
 				.where('kind', '=', 'app')
 				.where('name', '=', appSlug)
+				.where('archived_at', 'is', null)
 				.executeTakeFirst();
 			if (!app) return null;
 			const live = await this.versions.liveRow(tx, app.id);

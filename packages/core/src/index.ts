@@ -7,6 +7,7 @@ import type { Db } from '@sharablework/database';
 import { type Host, systemClock } from '@sharablework/platform';
 import { AdminRequestsService } from './admin-requests.ts';
 import { ApiKeysService } from './api-keys.ts';
+import { AppDeleteService } from './app-delete.ts';
 import { ApprovalsService } from './approvals.ts';
 import { AppsService } from './apps.ts';
 import { CatalogService } from './catalog.ts';
@@ -49,6 +50,7 @@ import { WorkspacesService } from './workspaces.ts';
 
 export * from './admin-requests.ts';
 export * from './api-keys.ts';
+export * from './app-delete.ts';
 export * from './apps.ts';
 export * from './audit.ts';
 export * from './collaboration.ts';
@@ -120,6 +122,8 @@ export interface Core {
 	definitions: DefinitionsService;
 	records: RecordsService;
 	apps: AppsService;
+	/** Preflight dependency analysis and permanent app deletion. */
+	appDelete: AppDeleteService;
 	versions: VersionsService;
 	/** Forks, change requests and deprecation of shared assets (§8.7). */
 	collaboration: CollaborationService;
@@ -256,6 +260,15 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 		trailsDropped: () => trails.dropped,
 	});
 	connections.onConnectStart = (ws) => telemetry.observeConnectorStart(ws);
+	const appDelete = new AppDeleteService(db, host, {
+		evictVersions: (ids) => versions.evictVersions(ids),
+		onDeleted: (ws) => {
+			hooks.forget(ws);
+			events.forget(ws);
+			pipelines.forget(ws);
+			connections.forget(ws);
+		},
+	});
 	return {
 		db,
 		host,
@@ -275,6 +288,7 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 		definitions,
 		records,
 		apps: new AppsService(db, records, load),
+		appDelete,
 		versions,
 		collaboration: new CollaborationService(db, definitions, versions),
 		packages,

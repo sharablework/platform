@@ -330,8 +330,17 @@ export class SharingService {
 				.returningAll()
 				.executeTakeFirst();
 			if (!row) return undefined;
-			// Removed from the app since: nothing to remind them of.
+			// Removed from the app since (or the app itself was deleted): nothing to remind them of.
+			let app: { body: Record<string, unknown> } | undefined;
 			if (row.app_id) {
+				app = await tx
+					.selectFrom('definitions')
+					.select('body')
+					.where('workspace_id', '=', workspaceId)
+					.where('id', '=', row.app_id)
+					.where('archived_at', 'is', null)
+					.executeTakeFirst();
+				if (!app) return undefined;
 				const on = await tx
 					.selectFrom('app_access')
 					.select('id')
@@ -364,14 +373,6 @@ export class SharingService {
 				.select('name')
 				.where('id', '=', workspaceId)
 				.executeTakeFirstOrThrow();
-			const app = row.app_id
-				? await tx
-						.selectFrom('definitions')
-						.select('body')
-						.where('workspace_id', '=', workspaceId)
-						.where('id', '=', row.app_id)
-						.executeTakeFirst()
-				: undefined;
 			const inviter = await tx
 				.selectFrom('members')
 				.select('display_name')

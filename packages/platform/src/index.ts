@@ -170,6 +170,8 @@ export interface FunctionsPort {
 	deploy(bundle: FunctionBundle): Promise<string>;
 	/** Invoke a deployed ref with a JSON payload; returns the handler's JSON result. */
 	invoke(ref: string, payload: unknown, opts: { timeoutMs: number }): Promise<unknown>;
+	/** Remove a previously deployed function artifact (best-effort cleanup when an app is deleted). */
+	remove?(ref: string, name?: string): Promise<void>;
 }
 
 /** One piece of customer code to build (§9.8): checked with `tsc` and bundled. */

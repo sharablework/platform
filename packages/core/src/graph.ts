@@ -5,7 +5,14 @@
  * Asset references are `kind:name` (e.g. `recordType:deal`, `table:deal`): tables and data types often share a name.
  * A bare name means a data type, as in Phase 1 app definitions.
  */
-import { type AppDef, type DefinitionKind, MEMBER_TARGET, type NavItem, ProblemError } from '@sharablework/metadata';
+import {
+	type AppDef,
+	type DefinitionKind,
+	MEMBER_TARGET,
+	type NavItem,
+	ProblemError,
+	type WorkflowStep,
+} from '@sharablework/metadata';
 import type { Snapshot } from './snapshot.ts';
 
 export type AssetKey = `${DefinitionKind}:${string}`;
@@ -38,6 +45,24 @@ export const KIND_ORDER: DefinitionKind[] = [
 	'app',
 ];
 
+function stepRecordTypes(steps: WorkflowStep[] | undefined, out: Set<AssetKey>): void {
+	for (const s of steps ?? []) {
+		if (
+			s.step === 'updateRecord' ||
+			s.step === 'createRecord' ||
+			s.step === 'deleteRecord' ||
+			s.step === 'findRecords'
+		) {
+			out.add(assetKey('recordType', s.recordType));
+		} else if (s.step === 'forEach') {
+			stepRecordTypes(s.steps, out);
+		} else if (s.step === 'if') {
+			stepRecordTypes(s.do, out);
+			stepRecordTypes(s.otherwise, out);
+		}
+	}
+}
+
 /** Direct dependencies of one definition (authored form). */
 export function dependenciesOf(snap: Snapshot, kind: DefinitionKind, name: string): AssetKey[] {
 	const out = new Set<AssetKey>();
@@ -56,6 +81,7 @@ export function dependenciesOf(snap: Snapshot, kind: DefinitionKind, name: strin
 			if (f.component?.display) out.add(assetKey('component', f.component.display));
 			if (f.component?.edit) out.add(assetKey('component', f.component.edit));
 		}
+		for (const h of rt?.hooks ?? []) out.add(assetKey('function', h.function));
 	} else if (kind === 'view') {
 		const v = snap.view(name);
 		if (v) {
@@ -63,6 +89,7 @@ export function dependenciesOf(snap: Snapshot, kind: DefinitionKind, name: strin
 			if (v.kind === 'list') {
 				if (v.open?.detailView) out.add(assetKey('view', v.open.detailView));
 				if (v.open?.formView) out.add(assetKey('view', v.open.formView));
+				for (const c of v.columns) if (c.renderer) out.add(assetKey('component', c.renderer));
 			} else {
 				for (const s of v.sections) {
 					if (s.kind === 'related') {
@@ -75,7 +102,16 @@ export function dependenciesOf(snap: Snapshot, kind: DefinitionKind, name: strin
 		}
 	} else if (kind === 'query') {
 		const q = snap.query(name);
-		if (q) out.add(assetKey('recordType', q.recordType));
+		if (q) {
+			out.add(assetKey('recordType', q.recordType));
+			const table = snap.tableOfRecordType(q.recordType);
+			for (const j of q.joins ?? []) {
+				const refField = table?.fields.find((f) => f.name === j.via);
+				for (const target of refField?.reference?.targets ?? []) {
+					if (target !== MEMBER_TARGET && target !== table?.name) out.add(assetKey('table', target));
+				}
+			}
+		}
 	} else if (kind === 'page') {
 		// A page needs the summaries and lists its blocks show.
 		for (const row of snap.page(name)?.layout.rows ?? []) {
@@ -90,9 +126,23 @@ export function dependenciesOf(snap: Snapshot, kind: DefinitionKind, name: strin
 			}
 		}
 	} else if (kind === 'function') {
-		// A function needs the data it declares.
-		for (const target of Object.keys(snap.functions.get(name)?.capabilities.data ?? {}))
-			out.add(snap.recordType(target) ? assetKey('recordType', target) : assetKey('table', target));
+		const fn = snap.functions.get(name);
+		if (fn) {
+			// A function needs the data it declares, triggers on, or accesses in declarative steps.
+			for (const target of Object.keys(fn.capabilities.data ?? {}))
+				out.add(snap.recordType(target) ? assetKey('recordType', target) : assetKey('table', target));
+			if (fn.trigger.kind === 'action' && fn.trigger.recordType) out.add(assetKey('recordType', fn.trigger.recordType));
+			if (fn.trigger.kind === 'event')
+				for (const rt of fn.trigger.recordTypes ?? []) out.add(assetKey('recordType', rt));
+			stepRecordTypes(fn.steps, out);
+		}
+	} else if (kind === 'pipeline') {
+		const pl = snap.pipelines.get(name);
+		if (pl) {
+			for (const s of pl.sources) out.add(assetKey('table', s.table));
+			if (pl.output) out.add(assetKey('table', pl.output));
+			for (const st of pl.steps) if (st.step === 'function') out.add(assetKey('function', st.function));
+		}
 	}
 	return [...out].filter((k) => k !== assetKey(kind, name));
 }
@@ -134,6 +184,7 @@ export function appGraph(snap: Snapshot, app: AppDef): AppGraph {
 		...app.uses.map((u) => parseAssetRef(u.asset).key),
 		...navTargets(app.navigation, []),
 		...app.roles.flatMap((r) => r.permissions.map((p) => assetKey('recordType', p.recordType))),
+		...(app.templates ?? []).map((t) => assetKey('recordType', t.recordType)),
 	];
 	const seen = new Set<AssetKey>();
 	const visit = (key: AssetKey) => {

@@ -411,11 +411,19 @@ export class GitSyncService {
 	}
 
 	private async poll(): Promise<void> {
-		const links = await this.db
-			.systemRead('github-poll')
-			.run((tx) =>
-				tx.selectFrom('github_links').select(['workspace_id', 'app_id']).where('mode', '=', 'push').execute(),
-			);
+		const links = await this.db.systemRead('github-poll').run((tx) =>
+			tx
+				.selectFrom('github_links')
+				.innerJoin('definitions', (j) =>
+					j
+						.onRef('definitions.workspace_id', '=', 'github_links.workspace_id')
+						.onRef('definitions.id', '=', 'github_links.app_id'),
+				)
+				.select(['github_links.workspace_id', 'github_links.app_id'])
+				.where('github_links.mode', '=', 'push')
+				.where('definitions.archived_at', 'is', null)
+				.execute(),
+		);
 		for (const l of links)
 			await this.jobs.dispatch(
 				GITHUB_IMPORT_JOB,

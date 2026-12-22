@@ -45,11 +45,12 @@ import {
 	IconRestore,
 	IconRocket,
 	IconSparkles,
+	IconTrash,
 	IconUsers,
 } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useMe } from '../session.tsx';
 import {
 	type AudienceChoice,
@@ -70,6 +71,7 @@ import { SiteDomainsView } from '../studio/SiteDomainsView.tsx';
 import { TemplatesEditor } from '../studio/TemplatesEditor.tsx';
 import { WebhooksView } from '../studio/WebhooksView.tsx';
 import { AppLookPanel } from './AppPanels.tsx';
+import { DeleteAppModal } from './DeleteAppModal.tsx';
 import { NewPageButton } from './PagePanels.tsx';
 import { PromoteModal } from './PromoteModal.tsx';
 import { RolesPanel } from './RolesPanel.tsx';
@@ -171,10 +173,12 @@ export function AppManageControls({
 	onRefresh?: () => void;
 }) {
 	const qc = useQueryClient();
+	const navigate = useNavigate();
 	const [search, setSearch] = useSearchParams();
 	const [publishOpened, publishModal] = useDisclosure();
 	const [promoteOpened, promoteModal] = useDisclosure();
 	const [collaborateOpened, collaborateModal] = useDisclosure();
+	const [deletingApp, setDeletingApp] = useState<{ slug: string; name: string } | null>(null);
 	const [drawerTab, setDrawerTab] = useState<AppManageTab | null>(null);
 
 	const base = `/api/admin/v1/w/${ws}/apps/${app}`;
@@ -439,7 +443,7 @@ export function AppManageControls({
 
 						<Tabs.Panel value="general">
 							<DrawerRuntimeScope ws={ws} app={app}>
-								{() => (
+								{(rt) => (
 									<Stack gap="xl">
 										<AppLookPanel ws={ws} app={app} />
 										<Divider />
@@ -455,6 +459,31 @@ export function AppManageControls({
 												onNavigate={onNavigatePage}
 											/>
 										</Stack>
+										{(rt.canDelete ?? rt.canBuild) && (
+											<>
+												<Divider />
+												<Paper withBorder p="md" radius="md" style={{ borderColor: 'var(--mantine-color-red-4)' }}>
+													<Stack gap="xs" align="flex-start">
+														<Title order={5} c="red">
+															Danger zone
+														</Title>
+														<Text size="sm" c="dimmed">
+															Permanently delete this app and its exclusive tables, data, versions, access grants, API
+															keys, webhooks and build chats. Shared tables and tables used by other apps are kept.
+														</Text>
+														<Button
+															variant="outline"
+															color="red"
+															size="xs"
+															leftSection={<IconTrash size={14} />}
+															onClick={() => setDeletingApp({ slug: rt.app.slug, name: rt.app.name })}
+														>
+															Delete app…
+														</Button>
+													</Stack>
+												</Paper>
+											</>
+										)}
 									</Stack>
 								)}
 							</DrawerRuntimeScope>
@@ -479,6 +508,16 @@ export function AppManageControls({
 					</Tabs>
 				)}
 			</Drawer>
+
+			<DeleteAppModal
+				ws={ws}
+				app={deletingApp}
+				onClose={() => setDeletingApp(null)}
+				onDeleted={() => {
+					setDrawerTab(null);
+					navigate(`/w/${ws}`);
+				}}
+			/>
 		</>
 	);
 }
