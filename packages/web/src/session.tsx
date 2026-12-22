@@ -1,5 +1,6 @@
 /** The signed-in user and their workspaces, from /api/me. */
 
+import { notifications } from '@mantine/notifications';
 import { ApiError, api } from '@sharablework/renderer';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { syncAuthHint } from './auth-hint.ts';
@@ -41,10 +42,18 @@ export function useMe() {
 export function useSignOut() {
 	const qc = useQueryClient();
 	return async () => {
-		await api.post('/api/auth/sign-out', {});
-		syncAuthHint(false);
-		qc.clear();
-		window.location.assign('/');
+		try {
+			await api.post('/api/auth/sign-out', {});
+			syncAuthHint(false);
+			qc.clear();
+			window.location.assign('/');
+		} catch (e) {
+			notifications.show({
+				color: 'red',
+				title: "Couldn't sign out",
+				message: e instanceof Error ? e.message : 'Please try again.',
+			});
+		}
 	};
 }
 

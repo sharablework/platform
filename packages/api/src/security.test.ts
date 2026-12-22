@@ -3,7 +3,7 @@
  */
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
-import { linkAllows } from './link-session.ts';
+import { clearLinkCookie, linkAllows } from './link-session.ts';
 import { onError } from './problem.ts';
 import { rateLimit } from './rate-limit.ts';
 
@@ -24,6 +24,13 @@ describe('linkAllows() admin privilege restriction', () => {
 		expect(linkAllows(session, 'POST', '/api/admin/v1/w/acme/apps/crm/people')).toBe(false);
 		expect(linkAllows(session, 'POST', '/api/admin/v1/w/acme/apps/crm/package')).toBe(false);
 		expect(linkAllows(session, 'DELETE', '/api/admin/v1/w/acme/apps/crm')).toBe(false);
+	});
+
+	it('builds clearLinkCookie() matching linkCookie attributes', () => {
+		expect(clearLinkCookie('http://localhost:5173')).toBe('sharable_link=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+		expect(clearLinkCookie('https://app.sharable.work')).toBe(
+			'sharable_link=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure',
+		);
 	});
 });
 
