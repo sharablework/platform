@@ -4,6 +4,17 @@
 	"license": "Apache-2.0",
 	"type": "module",
 	"description": "CEL expressions and Liquid templates, one implementation for browser and server (spec §5.5)",
+	"homepage": "https://sharable.work/platform",
+	"keywords": [
+		"sharable",
+		"cel",
+		"liquid",
+		"expressions",
+		"formulas",
+		"templates",
+		"validation",
+		"typescript"
+	],
 	"repository": {
 		"type": "git",
 		"url": "https://github.com/sharablework/platform.git",

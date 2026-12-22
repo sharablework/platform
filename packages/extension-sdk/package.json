@@ -4,6 +4,16 @@
 	"license": "Apache-2.0",
 	"type": "module",
 	"description": "Write Sharable functions (spec §9.3): defineFunction, the typed data client, logs and the test host",
+	"homepage": "https://sharable.work/docs/api#extension-sdk",
+	"keywords": [
+		"sharable",
+		"extension-sdk",
+		"functions",
+		"low-code",
+		"ai-app-builder",
+		"typescript",
+		"sdk"
+	],
 	"repository": {
 		"type": "git",
 		"url": "https://github.com/sharablework/platform.git",

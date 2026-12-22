@@ -1,17 +1,67 @@
-# Sharable
+<div align="center">
+  <a href="https://sharable.work">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/sharablework/.github/main/assets/sharable-lockup-dark.svg"/>
+      <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/sharablework/.github/main/assets/sharable-lockup-light.svg"/>
+      <img alt="Sharable" src="https://raw.githubusercontent.com/sharablework/.github/main/assets/sharable-lockup-light.svg" width="280"/>
+    </picture>
+  </a>
 
-An AI app builder for lightweight, governed apps on enterprise data. The product spec is in
-[docs/SPEC.md](docs/SPEC.md). All ten phases of the spec (0–9) are built and released to the dev cell:
+  <h3>Build it. Share it.</h3>
+  <p>
+    An AI-native business app platform built on reusable, governed building blocks - ready for your team, Slack, mobile, and AI agents via MCP. No piles of mystery code. No surprise token bills.
+  </p>
 
-- [docs/STATUS.md](docs/STATUS.md): what is built, what is switched off, known gaps and recommended next steps;
-- [docs/TESTING.md](docs/TESTING.md): how to try each part by hand;
-- [docs/AWS_DEPLOYMENT.md](docs/AWS_DEPLOYMENT.md): complete guide to deploying and operating Sharable on AWS;
-- [docs/PUBLISHING_AND_CONNECTORS.md](docs/PUBLISHING_AND_CONNECTORS.md): automated `@sharablework/*` npm publishing and extracting `connectors/*`;
-- [docs/PUBLIC_LAUNCH.md](docs/PUBLIC_LAUNCH.md): checklist for moving to the public GitHub organization with a clean git history;
-- [TELEMETRY.md](TELEMETRY.md): privacy-preserving platform telemetry contract, modes, and kill switch ([ADR 0002](docs/decisions/0002-platform-telemetry.md));
-- [deploy/README.md](deploy/README.md): OpenTofu infrastructure modules and operational reference.
+  <p>
+    <a href="https://sharable.work"><img alt="Website" src="https://img.shields.io/badge/sharable.work-a8329b?style=for-the-badge&logoColor=white"/></a>
+    <a href="https://app.sharable.work/sign-up"><img alt="Start Free" src="https://img.shields.io/badge/Start_Building_Free-5d2182?style=for-the-badge&logoColor=white"/></a>
+    <a href="https://sharable.work/docs"><img alt="Docs" src="https://img.shields.io/badge/Docs_%26_API-2ccdf5?style=for-the-badge&logoColor=280f32"/></a>
+    <a href="./LICENSE"><img alt="License: FSL-1.1-ALv2 + Apache-2.0" src="https://img.shields.io/badge/FSL--1.1--ALv2_%2B_Apache--2.0-22d98a?style=for-the-badge&logoColor=280f32"/></a>
+    <a href="https://github.com/sharablework/platform/discussions"><img alt="Discussions" src="https://img.shields.io/badge/Discussions-ffc45e?style=for-the-badge&logoColor=280f32"/></a>
+  </p>
+</div>
 
-## Run it
+---
+
+## Why Sharable?
+
+AI code generators make it fast to build a prototype, then hand your company 40,000 lines of fragile code nobody wants to secure, explain, or maintain.
+
+Sharable takes a different path:
+
+- **Reusable, self-documenting building blocks** - apps are assembled from maintained primitives backed by open-standard YAML (`sharable.yaml`), so they improve automatically as the platform ships updates.
+- **Ready everywhere your team works** - web, native mobile, and **Slack out of the box** (Work Objects unfurls, App Home, interactive approvals, Slackbot MCP bridge).
+- **Build from your AI. Run with your AI.** - orchestrate builds from **Claude, ChatGPT, Codex, or Gemini** (or the visual Design mode), and give every app its own **MCP server** with human-in-the-loop write proposals.
+- **Guardrails without bottlenecks** - PostgreSQL Row-Level Security, policy-based sharing (mask PII externally without blocking the app), SSO/SCIM 2.0, 3D Spatial Inspect, and an inspectable core you can self-host.
+- **Transparent, fixed service pricing** - zero token math.
+
+## How Sharable compares
+
+| Tool | Great when you want... | Pick Sharable when you want... | Full comparison |
+| :--- | :--- | :--- | :--- |
+| **Lovable** | A React + Supabase codebase you own and keep prompting | Maintained building blocks, platform-enforced roles, Slack/mobile sharing & fixed pricing | [vs. Lovable](https://sharable.work/compare/lovable) |
+| **Base44** | An all-in-one hosted builder on its own backend | Apps on your live business data (Salesforce, Sheets, Airtable, Snowflake, Supabase) shared in Slack, mobile & MCP | [vs. Base44](https://sharable.work/compare/base44) |
+| **v0** | Frontend UI and Next.js codebases deployed to Vercel | Governed operational apps non-developers can run safely without owning a frontend repo | [vs. v0](https://sharable.work/compare/v0) |
+| **Retool** | Engineer-owned internal tools with custom React & TypeScript | Reusable building blocks a business team can operate itself without per-builder + per-user + AI-credit sprawl | [vs. Retool](https://sharable.work/compare/retool) |
+| **Replit** | A general-purpose cloud IDE for custom software builds | Governed business apps with deterministic YAML, policy-based sharing & predictable costs | [vs. Replit](https://sharable.work/compare/replit) |
+
+> Already running Lovable, Bolt, v0, Replit, or Supabase apps? Audit them for missing RLS, exposed PostgREST routes, and leaked keys with our free Apache-2.0 [**`sharablework/scanner`**](https://github.com/sharablework/scanner) CLI & GitHub Action.
+
+---
+
+## Architecture & Docs
+
+The full product spec is in [docs/SPEC.md](docs/SPEC.md). All ten phases of the spec (0-9) are built and released to the dev cell:
+
+- [docs/STATUS.md](docs/STATUS.md): what is built, what is switched off, known gaps and recommended next steps
+- [docs/TESTING.md](docs/TESTING.md): how to try each part by hand
+- [docs/AWS_DEPLOYMENT.md](docs/AWS_DEPLOYMENT.md): complete guide to deploying and operating Sharable on AWS
+- [docs/PUBLISHING_AND_CONNECTORS.md](docs/PUBLISHING_AND_CONNECTORS.md): automated `@sharablework/*` npm publishing and extracting `connectors/*`
+- [docs/PUBLIC_LAUNCH.md](docs/PUBLIC_LAUNCH.md): checklist for moving to the public GitHub organization with a clean git history
+- [TELEMETRY.md](TELEMETRY.md): privacy-preserving platform telemetry contract, modes, and kill switch ([ADR 0002](docs/decisions/0002-platform-telemetry.md))
+- [deploy/README.md](deploy/README.md): OpenTofu infrastructure modules and operational reference
+
+## Quick start (Run locally)
 
 Requires Node 24+, pnpm 12 and Docker. *(While `@sharablework/connector-*` packages are hosted on GitHub Packages, authenticate once with a token that has `read:packages`: `pnpm config set --location global "//npm.pkg.github.com/:_authToken" "$(gh auth token)"`.)*
 
@@ -32,12 +82,12 @@ Outside systems have fakes for local use, switched on before `pnpm dev`: `SHARAB
 `SHARABLE_FAKE_GOOGLE_SHEETS=1`, `SHARABLE_FAKE_AIRTABLE=1`, `SHARABLE_FAKE_SNOWFLAKE=1` (account `acme-demo`, token
 `fake-snowflake-pat`) and `SHARABLE_FAKE_GITHUB=1`. They sign in at once.
 
-### Build with Claude
+### Build with Claude (MCP Plugin)
 
 Install the plugin (Builder MCP + app-builder skill + `/sharable:new`, `/sharable:upgrade`, `/sharable:explain`):
 
 ```sh
-pnpm plugin:build                   # writes dist/marketplace (add --url https://… for a deployed server)
+pnpm plugin:build                   # writes dist/marketplace (add --url https://... for a deployed server)
 claude plugin marketplace add ./dist/marketplace
 claude plugin install sharable@sharable
 ```
@@ -61,12 +111,12 @@ contents to `preview_import` and `import_file`). The assistant needs a model: be
 `SHARABLE_MODEL=deepseek.v3.2` to use Amazon Bedrock with your AWS credentials and region, or set `ANTHROPIC_API_KEY`
 to use the Anthropic API.
 
-### Work with files
+### Work with files (CLI)
 
 ```sh
 pnpm cli pull crm --dir crm         # the app package: sharable.yaml, tables/, record-types/, views/, shared/, lock
 pnpm cli push --dir crm             # send edits to the unpublished changes (recorded as CLI changes)
-pnpm cli publish crm --note "…"
+pnpm cli publish crm --note "..."
 ```
 
 ### Check it
@@ -96,7 +146,7 @@ Merging to `main` deploys the dev cell on AWS: OpenTofu applies the infrastructu
 | --- | --- |
 | `expressions` | CEL (validations, formulas, visibility) and Liquid templates, with a shared conformance suite (`@sharablework/expressions`, Apache-2.0) |
 | `metadata` | Definition schemas, `resolve()`, `schemaFor()`, change classification, data rules, display formatting, scaffolding (`@sharablework/metadata`, Apache-2.0) |
-| `database` | Kysely schema and migrations (0001–0037); one partitioned `records` table; daily-partitioned record trails; row-level security for a non-superuser app role |
+| `database` | Kysely schema and migrations (0001-0037); one partitioned `records` table; daily-partitioned record trails; row-level security for a non-superuser app role |
 | `platform` | Host ports: jobs, blobs, secrets, events, mail, models, connectors, functions, builds, domains, long runs |
 | `platform-local` | The local and test hosts: Postgres job queue, files, in-memory email outbox, child-process functions, local domains and long runs |
 | `platform-cloud` | The AWS host: Bedrock, S3, KMS, SES (when configured), Lambda, CodeBuild, CloudFront tenants, Fargate long runs (`SHARABLE_HOST=cloud`) |
@@ -109,7 +159,7 @@ Merging to `main` deploys the dev cell on AWS: OpenTofu applies the infrastructu
 | `renderer` | Headless client: data hooks, form state (same schema and CEL rules as the server) |
 | `ui` | The Sharable UI kit (`@sharablework/ui`): Radix and Tailwind components, motion presets, the theme engine |
 | `runtime` | The App Runtime: every app rendered from its definitions with the kit, to the experience standard (§7.9) |
-| `machine` | 3D Spatial Inspect world: CSS 3D 3–4 floor architecture, live transaction replay, and HUD (its own bundle) |
+| `machine` | 3D Spatial Inspect world: CSS 3D 3-4 floor architecture, live transaction replay, and HUD (its own bundle) |
 | `web` | Workspace home, Build with AI, Design mode, Admin area & Overview (Mantine), sign-in, shared-app entry (runtime only), component sandbox, and Playwright checks (`e2e/`, `e2e-real/`) |
 | `cli` | `sharable login`, `apps`, `pull`, `push`, `publish`, `token`, `mcp` (`@sharablework/cli`, Apache-2.0) |
 | `test` | API, MCP, security, and CLI tests against real Postgres, plus an architecture test |
@@ -118,7 +168,7 @@ Merging to `main` deploys the dev cell on AWS: OpenTofu applies the infrastructu
 ### APIs
 
 - `GET /api/me`: the signed-in person and their workspaces.
-- `GET /api/link?t=…`: redeems a one-time conversation sign-in token into a 12-hour app-scoped link session.
+- `GET /api/link?t=...`: redeems a one-time conversation sign-in token into a 12-hour app-scoped link session.
 - `/api/admin/v1/w/:ws/{tables,record-types,views,queries,pages,functions,pipelines,components,connectors,apps}/:name`:
   GET, PUT (send only what changes; `If-Match` for optimistic concurrency), DELETE, `/history`. Also `/members`,
   `/member-invites`, `/environments`, `/_runtime`, `/machines`, `/apps/:app/{machine,trails,activity}`, `/trails/:id`,
@@ -126,16 +176,16 @@ Merging to `main` deploys the dev cell on AWS: OpenTofu applies the infrastructu
 - `/api/w/:ws/apps/:app/v1/:dataType`: list (`filter` JSON, `sort=-amount,title`, `q`, `limit`, `cursor`), create,
   get, PATCH (`If-Match`), DELETE (soft), `/:id/restore`, `/:id/history`. Plus `openapi.json`, `_runtime`, `_share`,
   `_proposals/:id`, `_forms/:page/:form`, and `GET /api/w/:ws/shared-with-me`.
-- Versions and sharing: `POST …/apps/:app/publish`, `/validate`, `GET /versions`, `POST /rollback`,
+- Versions and sharing: `POST .../apps/:app/publish`, `/validate`, `GET /versions`, `POST /rollback`,
   `GET|POST /package` (files), `POST /uses`, `/apps/:app/people`, `/apps/:app/record-grants/:id`,
-  `/apps/:app/access-requests`; `GET /assets`, `/assets/:asset` (`recordType:deal`), `POST …/share`,
-  `GET …/preview` (impact), `POST …/publish`; `GET /upgrades`, `/upgrades/:id/plan`, `POST …/apply`, `…/dismiss`.
+  `/apps/:app/access-requests`; `GET /assets`, `/assets/:asset` (`recordType:deal`), `POST .../share`,
+  `GET .../preview` (impact), `POST .../publish`; `GET /upgrades`, `/upgrades/:id/plan`, `POST .../apply`, `.../dismiss`.
 - Invitations, access requests and notifications: `POST /api/invites/{info,accept,resend}`,
   `GET|POST /api/access-requests/:ws/:app`, `GET /api/notifications/:ws`, `POST /api/notifications/:ws/read`
   (and `GET /api/dev/outbox` locally).
-- `/api/w/:ws/apps/:app/preview/v1/…`: the same Data API over the app's unpublished changes, for its builders.
+- `/api/w/:ws/apps/:app/preview/v1/...`: the same Data API over the app's unpublished changes, for its builders.
 - Also on an app's Data API: `GET _queries/:query`, `POST _actions/:name`, `fn/:name` (web endpoints), `_exports`; data
-  API keys (`Authorization: Bearer swk_…`) and `Sharable-Contract: <major>` for the previous contract.
+  API keys (`Authorization: Bearer swk_...`) and `Sharable-Contract: <major>` for the previous contract.
 - `/api/scim/v2/Users` (SCIM 2.0, with a workspace's SCIM token) and `/api/sites/resolve` (site domains).
 - More of the Admin API: connections and catalog, table shares, organisations, webhooks, API keys, domains, privacy, data
   rules, secrets, SSO and SCIM tokens, GitHub.
@@ -143,7 +193,8 @@ Merging to `main` deploys the dev cell on AWS: OpenTofu applies the infrastructu
 Authenticate with the session cookie (web) or `Authorization: Bearer <token>` (the `set-auth-token` header of
 `POST /api/auth/sign-in/email`).
 
-## Decisions made while building
+<details>
+<summary><strong>Decisions made while building (architecture & design notes)</strong></summary>
 
 - **Permissions key.** An app role's permission entry names its data type with `recordType` (the spec says `role`;
   the enclosing role already has that name).
@@ -200,7 +251,7 @@ Authenticate with the session cookie (web) or `Authorization: Bearer <token>` (t
   `mcp.toolStyle: 'perRecordType'` adds `list_deal`, `create_deal` and so on beside the generic tools.
 - **Design mode.** Builders customise an app on its preview, with a panel beside it (as in Airtable Interfaces, Softr
   and Glide). Each change saves to the draft and the preview refreshes; publishing makes it live. Conditions are
-  rows ([field] [is / is not / …] [value]) everywhere; where a definition needs CEL, the rows write it and only CEL
+  rows (`[field] [is / is not / ...] [value]`) everywhere; where a definition needs CEL, the rows write it and only CEL
   they wrote is read back as rows. Calculated fields come from templates (arithmetic, days between dates, a value by
   conditions, joined text) or from a description that AI turns into a checked formula. Adding or changing a stored
   calculation recalculates the table's existing records. A top-level `null` in a definition update, or a field
@@ -209,6 +260,8 @@ Authenticate with the session cookie (web) or `Authorization: Bearer <token>` (t
   conversation's writes become Proposals for an hour, with the reason shown. The transport is stateless, so the
   endpoint issues the MCP session id itself on `initialize` and reads it back; a client that doesn't send it back is
   guarded per person and app instead (stricter). Imported text columns are labelled `untrusted`.
+
+</details>
 
 ## Known gaps
 
@@ -219,9 +272,15 @@ sign-in aren't built yet; single sign-on isn't enforced; some parts have only me
 CloudFront, Fargate, CodeBuild); and the infrastructure is one dev cell, without staging, prod or the separate AWS
 accounts of §15.
 
+## Contributing & Community
+
+- **Questions & ideas:** [GitHub Discussions](https://github.com/sharablework/platform/discussions)
+- **Want a great first contribution?** Build an Apache-2.0 connector in [`sharablework/connectors`](https://github.com/sharablework/connectors/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) or add a security rule in [`sharablework/scanner`](https://github.com/sharablework/scanner/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
+- **Guidelines:** See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), and [`SECURITY.md`](SECURITY.md).
+
 ## License
 
-- **Core platform** (`packages/api`, `core`, `database`, `machine`, `migrator`, `platform*`, `renderer`, `runtime`, `slack`, `test`, `ui`, `web`, `deploy/`, `scripts/`): **Functional Source License, Version 1.1, ALv2 Future License (`FSL-1.1-ALv2`)** — see [`LICENSE`](LICENSE). You may inspect, modify, and self-host Sharable for internal business use; competing commercial use is prohibited, and each release converts to Apache 2.0 after two years.
-- **SDKs, schemas, expressions, CLI, plugin & skills** (`packages/extension-sdk`, `packages/connector-sdk`, `packages/metadata`, `packages/expressions`, `packages/cli`, `plugin/`, `skills/`): **Apache License 2.0** — see each directory's `LICENSE` (official connectors live in [sharablework/connectors](https://github.com/sharablework/connectors), also Apache-2.0).
+- **Core platform** (`packages/api`, `core`, `database`, `machine`, `migrator`, `platform*`, `renderer`, `runtime`, `slack`, `test`, `ui`, `web`, `deploy/`, `scripts/`): **Functional Source License, Version 1.1, ALv2 Future License (`FSL-1.1-ALv2`)** - see [`LICENSE`](LICENSE). You may inspect, modify, and self-host Sharable for internal business use; competing commercial use is prohibited, and each release converts to Apache 2.0 after two years.
+- **SDKs, schemas, expressions, CLI, plugin & skills** (`packages/extension-sdk`, `packages/connector-sdk`, `packages/metadata`, `packages/expressions`, `packages/cli`, `plugin/`, `skills/`): **Apache License 2.0** - see each directory's `LICENSE` (official connectors live in [sharablework/connectors](https://github.com/sharablework/connectors), also Apache-2.0).
 - **Trademarks & brand assets:** Governed by [`TRADEMARKS.md`](TRADEMARKS.md).
 - **Contributions:** Pull requests require agreeing to the Sharable Contributor License Agreement ([`CLA.md`](CLA.md); see [`CONTRIBUTING.md`](CONTRIBUTING.md)).
