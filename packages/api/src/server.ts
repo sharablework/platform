@@ -90,8 +90,11 @@ export function createServer(opts: ServerOptions = {}) {
 		.catch((e) => console.error('Could not start reminders for unused invitations', e));
 	const auth = createAuth(pool, {
 		...opts.auth,
-		onUserCreated: async (user) => {
-			await core.workspaces.createWorkspace(user, { name: `${user.name || user.email.split('@')[0]}'s workspace` });
+		onUserCreated: async (user, attribution) => {
+			await core.workspaces.createWorkspace(user, {
+				name: `${user.name || user.email.split('@')[0]}'s workspace`,
+				...(attribution ? { attribution } : {}),
+			});
 			// Workspaces whose identity provider provisioned them (SCIM) take them in now.
 			await core.identity.userCreated(user);
 		},

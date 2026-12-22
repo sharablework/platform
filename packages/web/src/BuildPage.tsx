@@ -53,6 +53,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
+import { trackAppCreated } from './analytics.ts';
 import { type Conversation, ResizeHandle, useBuildPaneWidth } from './build-layout.tsx';
 import { ConnectOptionsFieldList, OAuthConnectControls } from './ConnectorConnectControls.tsx';
 import {
@@ -371,6 +372,8 @@ export function BuildPage() {
 				});
 			let breakBeforeText = false;
 			let mutated = false;
+			const hadAppBeforeTurn = Boolean(app);
+			let trackedNewApp = false;
 			const onEvent = (e: AssistantEvent) => {
 				if (e.type === 'conversation') {
 					conversationRef.current = e.id;
@@ -401,8 +404,13 @@ export function BuildPage() {
 						refreshPreview();
 						void qc.invalidateQueries({ queryKey: [`draft:${ws}`] });
 					}
-				} else if (e.type === 'app') setApp(e.app);
-				else if (e.type === 'plan')
+				} else if (e.type === 'app') {
+					if (!hadAppBeforeTurn && !trackedNewApp && !appNameBySlug.has(e.app)) {
+						trackedNewApp = true;
+						trackAppCreated({ workspace: ws, appSlug: e.app, source: 'assistant' });
+					}
+					setApp(e.app);
+				} else if (e.type === 'plan')
 					update((a) => {
 						a.plan = e.steps;
 					});
@@ -439,7 +447,7 @@ export function BuildPage() {
 				qc.invalidateQueries({ queryKey: ['assistant-conversations', ws] });
 			}
 		},
-		[busy, ws, conversation, app, navigate, qc, attachments, refreshPreview],
+		[busy, ws, conversation, app, appNameBySlug, navigate, qc, attachments, refreshPreview],
 	);
 
 	// Deep-link support: `?inspect=1` and/or `?trail=<id>` turns on 3D Inspect once the preview frame is ready.

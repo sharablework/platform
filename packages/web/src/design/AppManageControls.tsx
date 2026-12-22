@@ -51,6 +51,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
+import { trackAppPublished } from '../analytics.ts';
 import { useMe } from '../session.tsx';
 import {
 	type AudienceChoice,
@@ -791,16 +792,21 @@ function PublishModal({
 		},
 		onSuccess: (r) => {
 			setErrors([]);
+			const finalAudience = audienceChanged ? nextAudience : currentAudience;
+			trackAppPublished({
+				workspace: ws,
+				appSlug: app,
+				versionNumber: r.version.number,
+				isFirstPublish: !hasLive,
+				audienceKind: finalAudience?.kind,
+				source: 'publish',
+			});
 			setResult({
 				number: r.version.number,
 				impact: r.impact,
 				ui: r.audiences?.ui,
 				...(r.contract ? { contract: r.contract } : {}),
-				audienceSummary: describeAudience(
-					audienceChanged ? nextAudience : currentAudience,
-					wsName,
-					peopleCount + r.invitedCount,
-				),
+				audienceSummary: describeAudience(finalAudience, wsName, peopleCount + r.invitedCount),
 				invitedCount: r.invitedCount,
 			});
 			onPublished();

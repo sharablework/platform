@@ -42,6 +42,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
+import { trackCheckoutStarted, trackTrialStarted } from '../analytics.ts';
 import { clearPendingPlan, readPendingPlan, readQueryPlan } from '../pending-plan.ts';
 
 type BillingPlan = 'free' | 'pro' | 'business' | 'enterprise';
@@ -187,7 +188,16 @@ export function BillingPage({ ws }: { ws: string }) {
 		if (!billing.data) return;
 		setExtraBuildersDraft(billing.data.extraBuilders);
 		setEmailPacksDraft(billing.data.addons.email_25k);
-	}, [billing.data]);
+		if (billing.data.billingEnabled && billing.data.trial.active) {
+			trackTrialStarted({
+				workspace: ws,
+				plan: billing.data.plan,
+				billingCycle: billing.data.billingInterval,
+				trialEndsAt: billing.data.trial.endsAt,
+				trialKey: billing.data.trial.usedAt ?? billing.data.trial.endsAt ?? undefined,
+			});
+		}
+	}, [billing.data, ws]);
 
 	const checkout = useMutation({
 		mutationFn: (vars: { plan: 'pro' | 'business'; billingInterval: BillingInterval }) =>
@@ -195,7 +205,15 @@ export function BillingPage({ ws }: { ws: string }) {
 				`/api/w/${ws}/billing/checkout`,
 				vars,
 			),
-		onSuccess: (res) => {
+		onSuccess: (res, vars) => {
+			if (res.kind === 'checkout') {
+				trackCheckoutStarted({
+					workspace: ws,
+					plan: vars.plan,
+					billingCycle: vars.billingInterval,
+					trialApplied: res.trialApplied,
+				});
+			}
 			if (res.url) window.location.assign(res.url);
 		},
 		onError: (e) => notifications.show({ color: 'red', title: 'Could not start checkout', message: errText(e) }),

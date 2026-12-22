@@ -1,5 +1,6 @@
 /** Kysely table types. Hand-written; kept in step with the migrations in ./migrations. */
 import type { ColumnType, Generated, JSONColumnType } from 'kysely';
+import type { MarketingAttribution } from './attribution.ts';
 
 /** A timestamp column with a database default (optional on insert). */
 type Timestamp = ColumnType<Date, Date | string | undefined, Date | string>;
@@ -12,6 +13,11 @@ export interface WorkspacesTable {
 	name: string;
 	time_zone: Generated<string>;
 	settings: Json<Record<string, unknown>>;
+	attribution: ColumnType<
+		MarketingAttribution | null,
+		string | MarketingAttribution | null | undefined,
+		string | MarketingAttribution | null
+	>;
 	created_at: Timestamp;
 	created_by: string;
 }

@@ -15,8 +15,14 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import { App } from './App.tsx';
+import { initAnalytics } from './analytics.ts';
+import { captureAttribution } from './attribution.ts';
 import { studioTheme } from './brand/mantine.ts';
 import iconUrl from './brand/sharable-icon.svg?url';
+
+// Capture `sharable_attr` cookie and fallback UTM params before any router redirect, then boot PostHog (Studio only).
+captureAttribution();
+initAnalytics();
 
 const theme = createTheme(studioTheme);
 

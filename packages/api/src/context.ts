@@ -9,6 +9,7 @@ export interface SessionUser {
 	id: string;
 	name: string;
 	email: string;
+	createdAt?: string;
 }
 
 export type Env = {
@@ -28,7 +29,19 @@ export function requireUser(auth: Auth): MiddlewareHandler<Env> {
 	return async (c, next) => {
 		const session = await auth.api.getSession({ headers: c.req.raw.headers });
 		if (session?.user) {
-			c.set('user', { id: session.user.id, name: session.user.name, email: session.user.email });
+			const rawCreatedAt = (session.user as { createdAt?: Date | string }).createdAt;
+			const createdAt =
+				rawCreatedAt instanceof Date
+					? rawCreatedAt.toISOString()
+					: typeof rawCreatedAt === 'string'
+						? rawCreatedAt
+						: undefined;
+			c.set('user', {
+				id: session.user.id,
+				name: session.user.name,
+				email: session.user.email,
+				...(createdAt ? { createdAt } : {}),
+			});
 			await next();
 			return;
 		}

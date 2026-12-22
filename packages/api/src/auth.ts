@@ -11,6 +11,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { mcp } from '@better-auth/mcp';
 import { sso } from '@better-auth/sso';
 import { signInCodeMail, signInLinkMail } from '@sharablework/core';
+import type { MarketingAttribution } from '@sharablework/database';
 import type { MailPort } from '@sharablework/platform';
 import { type BetterAuthOptions, betterAuth } from 'better-auth';
 import { getMigrations } from 'better-auth/db/migration';
@@ -25,7 +26,10 @@ export interface AuthOptions {
 	webURL?: string;
 	trustedOrigins?: string[];
 	/** Called once per new user, after the user row is written. */
-	onUserCreated?: (user: { id: string; name: string; email: string }) => Promise<void>;
+	onUserCreated?: (
+		user: { id: string; name: string; email: string },
+		attribution?: MarketingAttribution,
+	) => Promise<void>;
 	/** Someone signed in through a workspace's identity provider (SSO): make them a member there. */
 	onSsoSignIn?: (user: { id: string; name: string; email: string }, providerId: string) => Promise<void>;
 	/** Where sign-in links and codes are emailed (§11.6.4). Without it, they can't be sent. */
@@ -46,6 +50,23 @@ export async function captureSignInLink(make: () => Promise<unknown>): Promise<s
 	const box: { url?: string } = {};
 	await capture.run(box, make);
 	return box.url;
+}
+
+/**
+ * Carries the parsed `sharable_attr` cookie from an incoming `/api/auth/*` HTTP request into Better Auth's
+ * `databaseHooks.user.create.after` callback so attribution is persisted atomically on new user sign-up.
+ */
+const requestAttribution = new AsyncLocalStorage<MarketingAttribution | undefined>();
+
+export function withRequestAttribution<T>(
+	attribution: MarketingAttribution | undefined,
+	fn: () => Promise<T>,
+): Promise<T> {
+	return requestAttribution.run(attribution, fn);
+}
+
+export function currentRequestAttribution(): MarketingAttribution | undefined {
+	return requestAttribution.getStore();
 }
 
 /**
@@ -150,7 +171,10 @@ function authConfig(pool: pg.Pool, opts: AuthOptions = {}): BetterAuthOptions {
 			user: {
 				create: {
 					after: async (user) => {
-						await opts.onUserCreated?.({ id: user.id, name: user.name, email: user.email });
+						await opts.onUserCreated?.(
+							{ id: user.id, name: user.name, email: user.email },
+							currentRequestAttribution(),
+						);
 					},
 				},
 			},

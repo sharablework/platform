@@ -6,9 +6,10 @@ minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
   - "@sharablework/*"
 
-# Install scripts: esbuild needs its binary; the testcontainers transitive natives are optional and stay off.
+# Install scripts: esbuild needs its binary; the testcontainers transitive natives and core-js banner stay off.
 allowBuilds:
   esbuild: true
+  core-js: false
   cpu-features: false
   protobufjs: false
   ssh2: false

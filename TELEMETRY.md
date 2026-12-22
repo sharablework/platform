@@ -174,3 +174,18 @@ pnpm vitest run packages/metadata/src/telemetry.test.ts packages/test/tests/tele
 ```
 
 For full architectural rationale and the phased rollout plan, see [docs/decisions/0002-platform-telemetry.md](docs/decisions/0002-platform-telemetry.md).
+
+---
+
+## Hosted Web Funnel & Cross-Subdomain Attribution (`app.sharable.work`)
+
+Separately from the backend structural telemetry above, the hosted Studio web app (`packages/web`, Studio bundle only — never loaded by published customer apps in `app-entry.tsx`) connects `sharable.work` marketing acquisition to in-app activation and billing in PostHog US Cloud (Project `836522`, `https://us.i.posthog.com`):
+
+- **Self-hosted & local dev default:** Disabled automatically in dev/test and on any host other than `app.sharable.work` unless `VITE_POSTHOG_KEY` is explicitly configured.
+- **Kill switch / opt-out:** Set `VITE_POSTHOG_DISABLED=1` at build time, enable browser Do Not Track (`navigator.doNotTrack === '1'`), or set `localStorage.setItem('sharable.analytics.opt_out', '1')`.
+- **Privacy:** Uses `person_profiles: 'identified_only'`, `mask_all_text: true`, `mask_all_element_attributes: true`, `session_recording: { maskAllInputs: true }`, and `disable_session_recording: true`.
+- **Cross-subdomain stitching:** Shares `cross_subdomain_cookie: true` and `persistence: 'localStorage+cookie'` with `sharable.work`, captures the `.sharable.work` `sharable_attr` cookie plus fallback query params (`utm_*`, `ref`, `sh_ch`) before redirects, calls `posthog.identify(user.id)` once `/api/me` resolves, and persists first-touch attribution in `workspaces.attribution` (nullable `jsonb`) for SQL joins against `workspace_billing` and `usage_events`.
+- **Deployment env vars (`packages/web` Vite build):**
+  - `VITE_POSTHOG_KEY` — PostHog project token (defaults to Project `836522` only on `app.sharable.work` production builds; unset keeps non-prod/self-hosted builds disabled)
+  - `VITE_POSTHOG_HOST` — PostHog ingest host (defaults to `https://us.i.posthog.com`)
+  - `VITE_POSTHOG_DISABLED` — set to `1` to disable PostHog everywhere, including `app.sharable.work`
