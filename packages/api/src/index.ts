@@ -1,5 +1,6 @@
 export * from './app.ts';
 export * from './auth.ts';
+export * from './billing/index.ts';
 export * from './link-session.ts';
 export * from './openapi.ts';
 export * from './problem.ts';

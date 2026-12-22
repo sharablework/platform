@@ -161,6 +161,18 @@ variable "github_app_slug" {
   default     = ""
 }
 
+variable "enable_stripe_billing" {
+  description = "Enable Stripe platform subscription billing. When true, reads stripe-secret-key and stripe-webhook-secret from Secrets Manager."
+  type        = bool
+  default     = false
+}
+
+variable "stripe_price_ids" {
+  description = "Optional map of STRIPE_PRICE_* env var names to Stripe Price IDs (e.g. STRIPE_PRICE_PRO_ANNUAL => price_...)."
+  type        = map(string)
+  default     = {}
+}
+
 variable "log_retention_days" {
   type    = number
   default = 30
@@ -199,6 +211,16 @@ data "aws_secretsmanager_secret" "google" {
 data "aws_secretsmanager_secret" "airtable" {
   count = var.airtable_client_id == "" ? 0 : 1
   name  = "sharable/${trimprefix(var.name, "sharable-")}/airtable-client-secret"
+}
+
+data "aws_secretsmanager_secret" "stripe_secret_key" {
+  count = var.enable_stripe_billing ? 1 : 0
+  name  = "sharable/${trimprefix(var.name, "sharable-")}/stripe-secret-key"
+}
+
+data "aws_secretsmanager_secret" "stripe_webhook_secret" {
+  count = var.enable_stripe_billing ? 1 : 0
+  name  = "sharable/${trimprefix(var.name, "sharable-")}/stripe-webhook-secret"
 }
 
 locals {
@@ -279,7 +301,7 @@ resource "aws_iam_role" "execution" {
 
 data "aws_iam_policy_document" "execution" {
   for_each = {
-    api     = concat([aws_secretsmanager_secret.auth_secret.arn, var.db_app_password_secret_arn], data.aws_secretsmanager_secret.salesforce[*].arn, data.aws_secretsmanager_secret.github[*].arn, data.aws_secretsmanager_secret.google[*].arn, data.aws_secretsmanager_secret.airtable[*].arn)
+    api     = concat([aws_secretsmanager_secret.auth_secret.arn, var.db_app_password_secret_arn], data.aws_secretsmanager_secret.salesforce[*].arn, data.aws_secretsmanager_secret.github[*].arn, data.aws_secretsmanager_secret.google[*].arn, data.aws_secretsmanager_secret.airtable[*].arn, data.aws_secretsmanager_secret.stripe_secret_key[*].arn, data.aws_secretsmanager_secret.stripe_webhook_secret[*].arn)
     migrate = [var.db_master_secret_arn, var.db_app_password_secret_arn]
   }
   statement {
@@ -663,6 +685,11 @@ locals {
     [for s in data.aws_secretsmanager_secret.google : { name = "GOOGLE_CLIENT_SECRET", valueFrom = s.arn }],
     [for s in data.aws_secretsmanager_secret.airtable : { name = "AIRTABLE_CLIENT_SECRET", valueFrom = s.arn }],
   )
+  stripe_environment = [for k, v in var.stripe_price_ids : { name = k, value = v } if v != ""]
+  stripe_secrets = concat(
+    [for s in data.aws_secretsmanager_secret.stripe_secret_key : { name = "STRIPE_SECRET_KEY", valueFrom = s.arn }],
+    [for s in data.aws_secretsmanager_secret.stripe_webhook_secret : { name = "STRIPE_WEBHOOK_SECRET", valueFrom = s.arn }],
+  )
 }
 
 resource "aws_ecs_task_definition" "api" {
@@ -683,11 +710,11 @@ resource "aws_ecs_task_definition" "api" {
       image        = var.image
       essential    = true
       portMappings = [{ containerPort = local.port, protocol = "tcp" }]
-      environment  = concat(local.environment, local.model_environment, local.functions_environment, local.builds_environment, local.sites_environment, local.long_runs_environment, local.salesforce_environment, local.github_environment, local.sheets_environment)
+      environment  = concat(local.environment, local.model_environment, local.functions_environment, local.builds_environment, local.sites_environment, local.long_runs_environment, local.salesforce_environment, local.github_environment, local.sheets_environment, local.stripe_environment)
       secrets = concat([
         { name = "BETTER_AUTH_SECRET", valueFrom = aws_secretsmanager_secret.auth_secret.arn },
         { name = "SHARABLE_APP_DB_PASSWORD", valueFrom = var.db_app_password_secret_arn },
-      ], local.salesforce_secrets, local.github_secrets, local.sheets_secrets)
+      ], local.salesforce_secrets, local.github_secrets, local.sheets_secrets, local.stripe_secrets)
       stopTimeout = 30
       logConfiguration = {
         logDriver = "awslogs"

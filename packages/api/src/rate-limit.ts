@@ -26,8 +26,8 @@ export type RateLimitObserver = (obs: {
 
 export const DEFAULT_RATE_LIMITS: RateLimits = { perMinute: 600, anonymousPerMinute: 60 };
 
-/** Routes that aren't counted: health checks, function callbacks, and Slack signature-verified webhooks. */
-const EXEMPT = /^\/api\/(health$|fn\/|slack\/(events|interactions|options|mcp)$)/;
+/** Routes that aren't counted: health checks, function callbacks, Stripe webhooks, and Slack signature-verified webhooks. */
+const EXEMPT = /^\/api\/(health$|fn\/|webhooks\/stripe$|slack\/(events|interactions|options|mcp)$)/;
 
 const MAX_BUCKETS = 50_000;
 

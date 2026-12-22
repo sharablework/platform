@@ -126,3 +126,15 @@ variable "enable_long_runs" {
   type        = bool
   default     = false
 }
+
+variable "enable_stripe_billing" {
+  description = "Enable Stripe platform subscription billing (reads stripe-secret-key and stripe-webhook-secret from Secrets Manager)."
+  type        = bool
+  default     = false
+}
+
+variable "stripe_price_ids" {
+  description = "Optional map of STRIPE_PRICE_* env vars to Stripe Price IDs produced by `pnpm stripe:bootstrap`."
+  type        = map(string)
+  default     = {}
+}

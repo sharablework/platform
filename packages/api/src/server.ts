@@ -20,6 +20,7 @@ import {
 import { MemorySlackStore, PostgresSlackStore } from '@sharablework/slack';
 import { type AppSlackMount, createApp } from './app.ts';
 import { type AuthOptions, authUrls, createAuth } from './auth.ts';
+import { type BillingConfig, billingConfigFromEnv } from './billing/index.ts';
 import { connectorsFromEnv, mergeConnectorsPorts } from './connectors.ts';
 
 export interface ServerOptions {
@@ -42,6 +43,8 @@ export interface ServerOptions {
 	slack?: AppSlackMount;
 	/** Optional extra or replacement connectors merged into the host's connector registry. */
 	connectors?: ConnectorsPort;
+	/** Optional Stripe platform billing config (defaults to STRIPE_* env vars; disabled when STRIPE_SECRET_KEY is unset). */
+	billing?: BillingConfig;
 }
 
 export function createServer(opts: ServerOptions = {}) {
@@ -96,6 +99,7 @@ export function createServer(opts: ServerOptions = {}) {
 		...(host.mail ? { mail: host.mail } : {}),
 	});
 	const slack = opts.slack ?? slackFromEnv(process.env, pool);
+	const billing = opts.billing ?? billingConfigFromEnv(process.env);
 	const app = createApp(core, auth, authUrls(opts.auth), {
 		rateLimits: opts.rateLimits ?? {
 			perMinute: Number(process.env.SHARABLE_RATE_LIMIT_PER_MINUTE) || DEFAULT_RATE_LIMITS.perMinute,
@@ -103,6 +107,7 @@ export function createServer(opts: ServerOptions = {}) {
 				Number(process.env.SHARABLE_ANONYMOUS_RATE_LIMIT_PER_MINUTE) || DEFAULT_RATE_LIMITS.anonymousPerMinute,
 		},
 		...(slack ? { slack } : {}),
+		billing,
 	});
 	return {
 		app,

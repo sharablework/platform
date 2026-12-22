@@ -21,6 +21,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { SchemeLogoMark } from './brand/Logo.tsx';
+import { describePendingPlan, type PendingPlanIntent, readPendingPlan } from './pending-plan.ts';
 import { readPendingPrompt } from './pending-prompt.ts';
 
 /** The signed OAuth query on the sign-in page of an MCP client's authorization flow (§10.7), if any. */
@@ -33,7 +34,8 @@ function oauthQuery(): string | undefined {
  * The page around the form: the mark (home) and the form on the canvas; beside them on wide screens, the glow with the
  * idea we're keeping.
  */
-function AuthLayout({ idea, children }: { idea?: string; children: ReactNode }) {
+function AuthLayout({ idea, plan, children }: { idea?: string; plan?: PendingPlanIntent; children: ReactNode }) {
+	const planNote = plan ? describePendingPlan(plan) : undefined;
 	return (
 		<Box mih="100vh" style={{ display: 'flex' }}>
 			<Box
@@ -52,6 +54,19 @@ function AuthLayout({ idea, children }: { idea?: string; children: ReactNode }) 
 							</Text>
 							<Text size="sm" fw={500} lineClamp={3}>
 								{idea}
+							</Text>
+						</Paper>
+					)}
+					{!idea && planNote && (
+						<Paper hiddenFrom="md" withBorder radius="lg" p="sm" mb="lg">
+							<Text size="xs" fw={600} c="dimmed" tt="uppercase">
+								Selected plan
+							</Text>
+							<Text size="sm" fw={600}>
+								{planNote.title}
+							</Text>
+							<Text size="xs" c="dimmed">
+								{planNote.subtitle}
 							</Text>
 						</Paper>
 					)}
@@ -86,6 +101,18 @@ function AuthLayout({ idea, children }: { idea?: string; children: ReactNode }) 
 									</Anchor>
 								</Text>
 							</Stack>
+						) : planNote ? (
+							<Stack gap={6}>
+								<Text size="xs" fw={600} c="dimmed" tt="uppercase">
+									Selected plan
+								</Text>
+								<Text size="lg" fw={600} lh={1.35}>
+									{planNote.title}
+								</Text>
+								<Text size="sm" c="dimmed">
+									{planNote.subtitle}
+								</Text>
+							</Stack>
 						) : (
 							<Text size="lg" fw={500} lh={1.35}>
 								Describe the app your team needs. Sharable builds it on your data, ready to share.
@@ -111,8 +138,9 @@ export function SignIn({
 	invite?: { email: string; intro: string; sso: boolean };
 	mode?: 'in' | 'up';
 }) {
-	// The idea typed on the landing page, kept until the assistant starts on it.
+	// The idea typed on the landing page, or a plan picked on sharable.work/pricing.
 	const idea = oauth || invite ? undefined : readPendingPrompt();
+	const plan = oauth || invite ? undefined : readPendingPlan();
 	const navigate = useNavigate();
 	const { pathname } = useLocation();
 	const qc = useQueryClient();
@@ -233,7 +261,7 @@ export function SignIn({
 
 	if (byEmail === 'link')
 		return (
-			<AuthLayout idea={idea}>
+			<AuthLayout idea={idea} plan={plan}>
 				<Stack>
 					<Title order={1} fz={34} fw={700} style={{ letterSpacing: '-0.02em' }}>
 						Check your email
@@ -249,7 +277,7 @@ export function SignIn({
 		);
 	if (byEmail === 'code')
 		return (
-			<AuthLayout idea={idea}>
+			<AuthLayout idea={idea} plan={plan}>
 				<form onSubmit={signInWithCode}>
 					<Stack>
 						<Title order={1} fz={34} fw={700} style={{ letterSpacing: '-0.02em' }}>
@@ -293,7 +321,7 @@ export function SignIn({
 			? 'Sign in to connect Sharable to your AI assistant.'
 			: undefined;
 	return (
-		<AuthLayout idea={idea}>
+		<AuthLayout idea={idea} plan={plan}>
 			<form onSubmit={submit}>
 				<Stack gap="md">
 					<div>

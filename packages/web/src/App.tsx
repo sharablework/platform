@@ -13,6 +13,7 @@ import { OAuthCompletePage } from './OAuthCompletePage.tsx';
 import { OAuthConsent } from './OAuthConsent.tsx';
 import { OutboxPage } from './OutboxPage.tsx';
 import { readPendingHandoff, readQueryHandoff, savePendingHandoff } from './pending-handoff.ts';
+import { buildBillingTargetUrl, readPendingPlan, readQueryPlan, savePendingPlan } from './pending-plan.ts';
 import { readPendingPrompt, readQueryPrompt, savePendingPrompt, stripQueryPrompt } from './pending-prompt.ts';
 import { AppRuntimePage } from './runtime/AppRuntimePage.tsx';
 import { ConfirmProposalPage } from './runtime/ConfirmProposal.tsx';
@@ -49,6 +50,12 @@ export function App() {
 	if (pathname === '/migrate' || pathname === '/sign-in' || pathname === '/sign-up') {
 		const qHandoff = readQueryHandoff(location.search);
 		if (qHandoff) savePendingHandoff(qHandoff);
+	}
+	// Pricing handoff (`sharable.work/pricing` → `app.sharable.work/sign-up?plan=pro&billing=annual` or `/billing`):
+	// persist across sign-in/up so the owner lands directly on Workspace Billing ready to launch Checkout.
+	if (pathname === '/billing' || pathname === '/sign-in' || pathname === '/sign-up' || pathname === '/') {
+		const qPlan = readQueryPlan(location.search);
+		if (qPlan) savePendingPlan(qPlan);
 	}
 	// Prompt handoff from the marketing site (sharable.work → app.sharable.work/sign-up?prompt=…): persist immediately
 	// so SignIn, Landing, or a signed-in redirect sees it on first render, then strip `prompt` from the URL.
@@ -113,24 +120,32 @@ export function App() {
 			<Routes>
 				<Route path="/" element={<Landing />} />
 				<Route path="/sign-up" element={<SignIn mode="up" />} />
+				<Route path="/billing" element={<Navigate to={`/sign-in${location.search}`} replace />} />
 				<Route path="*" element={<SignIn />} />
 			</Routes>
 		);
 	const first = me.data.workspaces[0]?.slug;
-	// The web start (§10.9): a scanner handoff or prompt typed before signing in goes straight to its destination.
+	// The web start (§10.9): a scanner handoff, pricing plan intent, or prompt typed before signing in goes straight to its destination.
 	const pendingHandoff = readPendingHandoff();
+	const pendingPlan = readPendingPlan();
 	const pending = readPendingPrompt();
 	const home = first
 		? pendingHandoff
 			? `/w/${first}/migrate?handoff=${encodeURIComponent(pendingHandoff)}`
-			: pending
-				? `/w/${first}/build?prompt=${encodeURIComponent(pending)}`
-				: `/w/${first}`
+			: pendingPlan
+				? buildBillingTargetUrl(first, pendingPlan)
+				: pending
+					? `/w/${first}/build?prompt=${encodeURIComponent(pending)}`
+					: `/w/${first}`
 		: undefined;
 	// The build page clears it once it has started on it (rendering here may run twice).
 	return (
 		<Routes>
 			<Route path="/" element={home ? <Navigate to={home} replace /> : <SignIn />} />
+			<Route
+				path="/billing"
+				element={first ? <Navigate to={`/w/${first}/workspace/billing${location.search}`} replace /> : <SignIn />}
+			/>
 			<Route
 				path="/migrate"
 				element={first ? <Navigate to={`/w/${first}/migrate${location.search}`} replace /> : <SignIn />}

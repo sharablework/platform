@@ -216,6 +216,28 @@ every two minutes (and on **Check GitHub now**) and merges new commits into the 
 changed on both sides wait in the Files tab for a choice. This polls with the App's own token, so the App needs no
 webhook and no new permission.
 
+## Enabling Stripe platform billing
+
+Platform subscriptions (Pro, Business, and recurring add-ons) are off by default so local dev and self-hosted instances
+stay unmetered. To turn Stripe billing on for a cloud cell:
+
+1. Bootstrap the Stripe Products and Prices (Test or Live mode) using deterministic `lookup_key`s:
+   ```sh
+   STRIPE_SECRET_KEY=sk_live_... pnpm stripe:bootstrap
+   ```
+2. In Stripe Dashboard → Developers → Webhooks, add an endpoint at `<public URL>/api/webhooks/stripe` subscribing to
+   `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`,
+   `customer.subscription.deleted`, and `invoice.payment_failed`. Copy the signing secret (`whsec_...`).
+3. Put the two secrets in Secrets Manager (never in git or `.tfvars`):
+   ```sh
+   aws secretsmanager create-secret --region us-east-2 \
+     --name sharable/dev/stripe-secret-key --secret-string '<sk_...>'
+   aws secretsmanager create-secret --region us-east-2 \
+     --name sharable/dev/stripe-webhook-secret --secret-string '<whsec_...>'
+   ```
+4. Set `enable_stripe_billing = true` and `stripe_price_ids = { ... }` (using the `STRIPE_PRICE_*` map printed by
+   `pnpm stripe:bootstrap`) in `dev.tfvars`, plan and apply by hand, commit `dev.tfvars`, and re-run `Deploy dev`.
+
 ## Adding a domain
 
 The product's domains are `sharable.work` and `shareable.work`. Create or delegate a Route 53 hosted zone, then set

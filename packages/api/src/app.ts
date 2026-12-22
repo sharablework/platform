@@ -37,6 +37,18 @@ import { streamSSE } from 'hono/streaming';
 import { suggestFormula } from './ai-formula.ts';
 import { Assistant, type AssistantEvent } from './assistant.ts';
 import { type Auth, authUrls, captureSignInLink } from './auth.ts';
+import {
+	assertCanAddMember,
+	assertCanConnect,
+	assertCanCreateApp,
+	assertCanSetMemberRole,
+	assertFeatureAllowed,
+	type BillingConfig,
+	BillingService,
+	billingConfigFromEnv,
+	mountStripeWebhookRoute,
+	mountWorkspaceBillingRoutes,
+} from './billing/index.ts';
 import { FAKE_AIRTABLE_PATH, FAKE_GOOGLE_PATH, FAKE_SALESFORCE_PATH } from './connectors.ts';
 import { type Env, jsonBody, requireMember, requireMemberOrVisitor, requireUser } from './context.ts';
 import { functionAiRoute, functionFetchRoute, functionRoutes } from './function-routes.ts';
@@ -105,9 +117,10 @@ export function createApp(
 	core: Core,
 	auth: Auth,
 	urls = authUrls(),
-	opts: { rateLimits?: RateLimits | false; slack?: AppSlackMount } = {},
+	opts: { rateLimits?: RateLimits | false; slack?: AppSlackMount; billing?: BillingConfig } = {},
 ): Hono<Env> {
 	const app = new Hono<Env>();
+	const billing = new BillingService(core, urls.web, opts.billing ?? billingConfigFromEnv(process.env));
 	app.onError(onError);
 	app.notFound((c) => onError(new ProblemError('notFound', `Nothing at ${c.req.method} ${c.req.path}.`), c));
 	const trustedOrigins = new Set([new URL(urls.web).origin, new URL(urls.api).origin]);
@@ -122,6 +135,7 @@ export function createApp(
 			!path.startsWith('/api/auth/') &&
 			!path.startsWith('/api/scim/') &&
 			!path.startsWith('/api/fn/') &&
+			!path.startsWith('/api/webhooks/') &&
 			!c.req.header('authorization') &&
 			c.req.header('cookie')
 		) {
@@ -177,6 +191,8 @@ export function createApp(
 	});
 	// SCIM 2.0 for identity providers, with a workspace's SCIM token (§11.1).
 	app.route('/api/scim/v2', scimRoutes(core, urls));
+	// Stripe platform billing webhooks (raw body signature verification before JSON parsing).
+	mountStripeWebhookRoute(app, billing);
 
 	// Connections (§4.4): the vendor sends the person back here after they sign in. The state names the workspace
 	// and person; it is single-use and expires in minutes.
@@ -486,15 +502,19 @@ export function createApp(
 		const email = String(body.email ?? '');
 		const role = String(body.role ?? 'member') as WorkspaceRole;
 		if (!WORKSPACE_ROLES.includes(role)) throw new ProblemError('validation', `Unknown role '${role}'.`);
+		const p = c.get('principal');
+		await assertCanAddMember(core.db, p.workspaceId, role, billing.enabled);
 		// Someone new gets an invitation by email and joins when they use it (§11.6.4).
-		const r = await core.sharing.inviteMember(c.get('principal'), email, role, urls.web, sharer(c));
+		const r = await core.sharing.inviteMember(p, email, role, urls.web, sharer(c));
 		return c.json(r.added ?? { invited: r.invited }, 201);
 	});
 	admin.patch('/members/:id', async (c) => {
 		const body = await jsonBody(c);
 		const role = String(body.role ?? '') as WorkspaceRole;
 		if (!WORKSPACE_ROLES.includes(role)) throw new ProblemError('validation', `Unknown role '${role}'.`);
-		return c.json(await core.workspaces.setRole(c.get('principal'), c.req.param('id'), role));
+		const p = c.get('principal');
+		await assertCanSetMemberRole(core.db, p.workspaceId, c.req.param('id'), role, billing.enabled);
+		return c.json(await core.workspaces.setRole(p, c.req.param('id'), role));
 	});
 	admin.delete('/members/:id', async (c) => {
 		await core.workspaces.removeMember(c.get('principal'), c.req.param('id'));
@@ -597,25 +617,31 @@ export function createApp(
 	});
 	// Data rules (§12.3): what happens to sensitive data where, and how far apps that show it reach.
 	admin.get('/data-rules', async (c) => c.json(await core.workspaces.dataRules(c.get('principal'))));
-	admin.put('/data-rules', async (c) =>
-		c.json(await core.workspaces.setDataRules(c.get('principal'), await jsonBody(c))),
-	);
+	admin.put('/data-rules', async (c) => {
+		const p = c.get('principal');
+		await assertFeatureAllowed(core.db, p.workspaceId, 'dataRulesAndSandboxes', billing.enabled);
+		return c.json(await core.workspaces.setDataRules(p, await jsonBody(c)));
+	});
 	// GitHub sync (§8.6): connect the App, then link apps to repository folders.
 	admin.get('/github', async (c) => c.json(await core.github.status(c.get('principal'))));
 	admin.post('/github/install', async (c) => {
+		const p = c.get('principal');
+		await assertFeatureAllowed(core.db, p.workspaceId, 'githubSync', billing.enabled);
 		const body = await jsonBody(c).catch(() => ({}) as Record<string, unknown>);
 		const returnTo = typeof body.returnTo === 'string' && body.returnTo.startsWith('/') ? body.returnTo : '/';
-		return c.json({ url: await core.github.installUrl(c.get('principal'), returnTo) });
+		return c.json({ url: await core.github.installUrl(p, returnTo) });
 	});
 	admin.get('/github/repos', async (c) => c.json({ items: await core.github.repositories(c.get('principal')) }));
 	admin.get('/apps/:app/github', async (c) =>
 		c.json({ link: await core.github.link(c.get('principal'), c.req.param('app')) }),
 	);
 	admin.put('/apps/:app/github', async (c) => {
+		const p = c.get('principal');
+		await assertFeatureAllowed(core.db, p.workspaceId, 'githubSync', billing.enabled);
 		const b = await jsonBody(c);
 		if (typeof b.repo !== 'string') throw new ProblemError('badRequest', "Send the 'repo' (owner/name).");
 		return c.json({
-			link: await core.github.setLink(c.get('principal'), c.req.param('app'), {
+			link: await core.github.setLink(p, c.req.param('app'), {
 				repo: b.repo,
 				...(typeof b.branch === 'string' && b.branch ? { branch: b.branch } : {}),
 				...(typeof b.folder === 'string' ? { folder: b.folder } : {}),
@@ -793,6 +819,8 @@ export function createApp(
 	);
 	admin.post('/connections/start', async (c) => {
 		const body = await jsonBody(c);
+		const p = c.get('principal');
+		await assertCanConnect(core.db, p.workspaceId, String(body.connector ?? ''), billing.enabled);
 		const options =
 			body.options && typeof body.options === 'object' && !Array.isArray(body.options)
 				? (body.options as Record<string, unknown>)
@@ -853,11 +881,10 @@ export function createApp(
 	// Environments (§8.5): production and sandboxes, and masked samples for a sandbox.
 	admin.get('/environments', async (c) => c.json({ items: await core.environments.list(c.get('principal')) }));
 	admin.post('/environments', async (c) => {
+		const p = c.get('principal');
+		await assertFeatureAllowed(core.db, p.workspaceId, 'dataRulesAndSandboxes', billing.enabled);
 		const body = await jsonBody(c);
-		return c.json(
-			await core.environments.create(c.get('principal'), typeof body.name === 'string' ? body.name : undefined),
-			201,
-		);
+		return c.json(await core.environments.create(p, typeof body.name === 'string' ? body.name : undefined), 201);
 	});
 	admin.delete('/environments/:name', async (c) => {
 		await core.environments.remove(c.get('principal'), c.req.param('name'));
@@ -1001,9 +1028,11 @@ export function createApp(
 		c.json({ items: await core.events.list(c.get('principal'), c.req.param('app')), events: EVENT_TYPES }),
 	);
 	admin.post('/apps/:app/webhooks', async (c) => {
+		const p = c.get('principal');
+		await assertFeatureAllowed(core.db, p.workspaceId, 'webhooks', billing.enabled);
 		const body = await jsonBody(c);
 		return c.json(
-			await core.events.create(c.get('principal'), c.req.param('app'), {
+			await core.events.create(p, c.req.param('app'), {
 				url: String(body.url ?? ''),
 				events: Array.isArray(body.events) ? body.events.map(String) : [],
 				...(Array.isArray(body.recordTypes) ? { recordTypes: body.recordTypes.map(String) } : {}),
@@ -1076,8 +1105,10 @@ export function createApp(
 		c.json({ items: await core.sites.list(c.get('principal'), c.req.param('app')) }),
 	);
 	admin.post('/apps/:app/domains', async (c) => {
+		const p = c.get('principal');
+		await assertFeatureAllowed(core.db, p.workspaceId, 'customDomains', billing.enabled);
 		const body = await jsonBody(c);
-		return c.json(await core.sites.add(c.get('principal'), c.req.param('app'), String(body.domain ?? '')), 201);
+		return c.json(await core.sites.add(p, c.req.param('app'), String(body.domain ?? '')), 201);
 	});
 	admin.delete('/apps/:app/domains/:domain', async (c) => {
 		await core.sites.remove(c.get('principal'), c.req.param('app'), c.req.param('domain'));
@@ -1091,8 +1122,10 @@ export function createApp(
 		}),
 	);
 	admin.post('/organisations', async (c) => {
+		const p = c.get('principal');
+		await assertFeatureAllowed(core.db, p.workspaceId, 'sharedOrgLibrary', billing.enabled);
 		const body = await jsonBody(c);
-		return c.json(await core.organisations.create(c.get('principal'), String(body.name ?? '')), 201);
+		return c.json(await core.organisations.create(p, String(body.name ?? '')), 201);
 	});
 	admin.post('/organisations/:id/workspaces', async (c) => {
 		const body = await jsonBody(c);
@@ -1101,10 +1134,12 @@ export function createApp(
 		);
 	});
 	admin.post('/organisations/publish', async (c) => {
+		const p = c.get('principal');
+		await assertFeatureAllowed(core.db, p.workspaceId, 'sharedOrgLibrary', billing.enabled);
 		const body = await jsonBody(c);
 		return c.json(
 			await core.organisations.publish(
-				c.get('principal'),
+				p,
 				String(body.asset ?? ''),
 				typeof body.organisation === 'string' ? body.organisation : undefined,
 			),
@@ -1122,7 +1157,7 @@ export function createApp(
 		);
 	});
 	// Single sign-on and SCIM tokens (§11.1), admins.
-	identityAdminRoutes(admin, core, auth, urls);
+	identityAdminRoutes(admin, core, auth, urls, billing.enabled);
 	// Table shares (§13.4): this workspace's shares to others, the ones others made to it, and using one here.
 	admin.get('/shares', async (c) => {
 		const p = c.get('principal');
@@ -1240,17 +1275,17 @@ export function createApp(
 	});
 	admin.put('/:kind/:name', async (c) => {
 		const ifMatch = c.req.header('if-match')?.replace(/"/g, '');
-		const result = await core.definitions.put(
-			c.get('principal'),
-			kindOf(c.req.param('kind')),
-			c.req.param('name'),
-			await jsonBody(c),
-			{
-				origin: origin(c),
-				expectedRevision: ifMatch ? Number(ifMatch) : undefined,
-				summary: c.req.header('sharable-summary'),
-			},
-		);
+		const p = c.get('principal');
+		const kind = kindOf(c.req.param('kind'));
+		const name = c.req.param('name');
+		if (kind === 'app') {
+			await assertCanCreateApp(core.db, p.workspaceId, name, billing.enabled);
+		}
+		const result = await core.definitions.put(p, kind, name, await jsonBody(c), {
+			origin: origin(c),
+			expectedRevision: ifMatch ? Number(ifMatch) : undefined,
+			summary: c.req.header('sharable-summary'),
+		});
 		return c.json(result, result.created ? 201 : 200, { etag: `"${result.revision}"` });
 	});
 	admin.delete('/:kind/:name', async (c) => {
@@ -1293,6 +1328,8 @@ export function createApp(
 		}
 	});
 	ws.get('/apps', async (c) => c.json({ items: await core.apps.list(c.get('principal')) }));
+	// Platform subscription billing (owner/admin read, owner manage).
+	mountWorkspaceBillingRoutes(ws, billing);
 	// Sharing from inside an app (§11.6.3): what this person may give, then the same pipeline as the Studio's.
 	ws.get('/shared-with-me', async (c) => c.json({ items: await core.sharing.sharedWithMe(c.get('principal')) }));
 

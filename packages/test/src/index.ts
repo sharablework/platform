@@ -6,6 +6,7 @@ import { serve } from '@hono/node-server';
 import {
 	type AppSlackMount,
 	authUrls,
+	type BillingConfig,
 	createServer,
 	migrateAuth,
 	type RateLimits,
@@ -37,6 +38,8 @@ export async function startTestEnv(
 		trustedOrigins?: string[];
 		/** Optional pluggable Slack extension mounted at `/api/slack`. */
 		slack?: AppSlackMount;
+		/** Optional Stripe platform billing config (disabled by default so existing tests stay unmetered). */
+		billing?: BillingConfig;
 	} = {},
 ): Promise<TestEnv> {
 	const container = await new PostgreSqlContainer('postgres:17-alpine')
@@ -68,6 +71,7 @@ export async function startTestEnv(
 		functionsApiUrl: () => url,
 		...(opts.github ? { github: opts.github } : {}),
 		...(opts.slack ? { slack: opts.slack } : {}),
+		...(opts.billing ? { billing: opts.billing } : {}),
 		rateLimits: opts.rateLimits ?? false,
 	});
 	let http: ReturnType<typeof serve> | undefined;
