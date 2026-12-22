@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512" fill="none">
+  <title>Sharable</title>
+  <defs>
+    <linearGradient id="petal-coral" x1="5.5" y1="5.5" x2="30.2" y2="30.2" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FF5C8A"/>
+      <stop offset="1" stop-color="#A8329B"/>
+    </linearGradient>
+    <linearGradient id="petal-marigold" x1="33.8" y1="5.5" x2="58.5" y2="30.2" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFC85E"/>
+      <stop offset="1" stop-color="#FF6E7A"/>
+    </linearGradient>
+    <linearGradient id="petal-sky" x1="5.5" y1="33.8" x2="30.2" y2="58.5" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2CCDF5"/>
+      <stop offset="1" stop-color="#7B4FE8"/>
+    </linearGradient>
+    <linearGradient id="petal-mint" x1="33.8" y1="33.8" x2="58.5" y2="58.5" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#22D98A"/>
+      <stop offset="1" stop-color="#2CCDF5"/>
+    </linearGradient>
+  </defs>
+  <path id="icon-coral" fill="url(#petal-coral)" d="M 17.85 30.2 A 12.35 12.35 0 1 1 30.2 17.85 V 27.4 A 2.8 2.8 0 0 1 27.4 30.2 Z"/>
+  <path id="icon-marigold" fill="url(#petal-marigold)" d="M 33.8 17.85 A 12.35 12.35 0 1 1 46.15 30.2 H 36.6 A 2.8 2.8 0 0 1 33.8 27.4 Z"/>
+  <path id="icon-sky" fill="url(#petal-sky)" d="M 30.2 46.15 A 12.35 12.35 0 1 1 17.85 33.8 H 27.4 A 2.8 2.8 0 0 1 30.2 36.6 Z"/>
+  <path id="icon-mint" fill="url(#petal-mint)" d="M 46.15 33.8 A 12.35 12.35 0 1 1 33.8 46.15 V 36.6 A 2.8 2.8 0 0 1 36.6 33.8 Z"/>
+</svg>

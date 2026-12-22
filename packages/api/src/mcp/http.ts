@@ -100,6 +100,7 @@ export function mountMcp(app: Hono<Env>, core: Core, auth: Auth, urls = authUrls
 				const principal = await core.workspaces.principalFor(userId, ws);
 				const ctx: ToolContext = {
 					principal,
+					userId,
 					host: c.req.header('user-agent')?.slice(0, 80),
 					webUrl,
 					apiUrl: urls.api,
@@ -141,6 +142,7 @@ export function mountMcp(app: Hono<Env>, core: Core, auth: Auth, urls = authUrls
 				const session = initializing ? crypto.randomUUID() : sent && /^[\w-]{8,64}$/.test(sent) ? sent : undefined;
 				const ctx: ToolContext = {
 					principal,
+					userId,
 					host: c.req.header('user-agent')?.slice(0, 80),
 					webUrl,
 					...(session ? { conversation: session } : {}),

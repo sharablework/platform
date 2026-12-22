@@ -65,6 +65,32 @@ describe('MCP OAuth', () => {
 		expect(asMeta.registration_endpoint).toBeTruthy();
 		expect(asMeta.authorization_endpoint).toBeTruthy();
 		expect(asMeta.token_endpoint).toBeTruthy();
+		expect(asMeta.authorization_response_iss_parameter_supported).toBe(true);
+		expect(asMeta.code_challenge_methods_supported).toContain('S256');
+
+		// RFC 9728 subpath probes (e.g. ChatGPT / MCP clients probing `/mcp/builder`) and root OIDC discovery.
+		const subPrm = await req('/.well-known/oauth-protected-resource/mcp/builder');
+		expect(subPrm.status).toBe(200);
+		expect((await subPrm.json()).resource).toBe(`${API}/mcp`);
+		const oidc = await req('/.well-known/openid-configuration');
+		expect(oidc.status).toBe(200);
+		expect((await oidc.json()).userinfo_endpoint).toBeTruthy();
+	});
+
+	it('serves the OpenAI domain verification challenge only when configured', async () => {
+		const prev = process.env.OPENAI_APPS_CHALLENGE;
+		try {
+			delete process.env.OPENAI_APPS_CHALLENGE;
+			expect((await req('/.well-known/openai-apps-challenge')).status).toBe(404);
+			process.env.OPENAI_APPS_CHALLENGE = 'test-openai-challenge-token-123';
+			const ok = await req('/.well-known/openai-apps-challenge');
+			expect(ok.status).toBe(200);
+			expect(ok.headers.get('content-type')).toContain('text/plain');
+			expect(await ok.text()).toBe('test-openai-challenge-token-123');
+		} finally {
+			if (prev === undefined) delete process.env.OPENAI_APPS_CHALLENGE;
+			else process.env.OPENAI_APPS_CHALLENGE = prev;
+		}
 	});
 
 	it('registers a client dynamically', async () => {
@@ -129,6 +155,7 @@ describe('MCP OAuth', () => {
 		const back = new URL((await consent.json()).url);
 		expect(`${back.origin}${back.pathname}`).toBe(REDIRECT);
 		expect(back.searchParams.get('state')).toBe('xyz');
+		expect(back.searchParams.get('iss')).toBe(asMeta.issuer);
 
 		const token = await req(asMeta.token_endpoint, {
 			method: 'POST',
@@ -153,6 +180,32 @@ describe('MCP OAuth', () => {
 		expect(r.status).toBe(200);
 		const body = await r.json();
 		expect(body.result.tools.map((t: { name: string }) => t.name)).toContain('get_workspace');
+		const profileTool = body.result.tools.find((t: { name: string }) => t.name === 'get_profile');
+		expect(profileTool?._meta?.['openai/profile']).toBe(true);
+		expect(profileTool?._meta?.securitySchemes).toEqual([{ type: 'oauth2', scopes: ['sharable'] }]);
+		const profileCall = await req('/mcp/builder', {
+			method: 'POST',
+			headers: {
+				'content-type': 'application/json',
+				accept: 'application/json, text/event-stream',
+				authorization: `Bearer ${tokens.access_token}`,
+			},
+			body: JSON.stringify({
+				jsonrpc: '2.0',
+				id: 10,
+				method: 'tools/call',
+				params: { name: 'get_profile', arguments: {} },
+			}),
+		});
+		const profileBody = (await profileCall.json()).result;
+		expect(profileBody.isError).toBeFalsy();
+		expect(profileBody.structuredContent).toMatchObject({
+			email: 'oauth@example.com',
+			name: 'Oona Auth',
+		});
+		expect(typeof profileBody.structuredContent.id).toBe('string');
+		expect(profileBody.structuredContent.id.trim().length).toBeGreaterThan(0);
+
 		const call = await req('/mcp/builder', {
 			method: 'POST',
 			headers: {

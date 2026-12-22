@@ -37,7 +37,7 @@ export function widgetToolMeta(
 
 /** Tool `_meta` for a tool only widgets call: hosts keep it from the model (§10.4). */
 export function widgetOnlyToolMeta(): Record<string, unknown> {
-	return { ui: { visibility: ['app'] }, 'openai/widgetAccessible': true };
+	return { ui: { visibility: ['app'] }, 'openai/widgetAccessible': true, 'openai/visibility': 'private' };
 }
 
 function resourceMeta(): Record<string, unknown> {
@@ -56,6 +56,10 @@ const app = (() => {
 	let nextId = 1;
 	let host = window.openai ? "chatgpt" : "unknown";
 	document.documentElement.dataset.host = host;
+	function applyTheme(t) {
+		if (t === "dark" || t === "light") document.documentElement.dataset.theme = t;
+	}
+	if (window.openai && window.openai.theme) applyTheme(window.openai.theme);
 	const post = (m) => window.parent.postMessage(m, "*");
 	function request(method, params) {
 		const id = nextId++;
@@ -90,8 +94,10 @@ const app = (() => {
 			if (w === lastW && h === lastH) return;
 			lastW = w; lastH = h;
 			notify("ui/notifications/size-changed", { width: w, height: h });
+			if (window.openai && typeof window.openai.notifyIntrinsicHeight === "function") window.openai.notifyIntrinsicHeight(h);
 		});
 	}
+	on("ui/notifications/host-context-changed", (ctx) => { if (ctx && ctx.theme) applyTheme(ctx.theme); });
 	const ready = (async () => {
 		const result = await Promise.race([
 			request("ui/initialize", { appInfo: { name: "sharable-mcp-app", version: "1.0.0" }, appCapabilities: { availableDisplayModes: ["inline"] }, protocolVersion: ${JSON.stringify(PROTOCOL_VERSION)} }),
@@ -103,6 +109,7 @@ const app = (() => {
 			return null;
 		}
 		if (result && result.hostInfo && result.hostInfo.name) { host = String(result.hostInfo.name).toLowerCase(); document.documentElement.dataset.host = host; }
+		if (result && result.hostContext && result.hostContext.theme) applyTheme(result.hostContext.theme);
 		notify("ui/notifications/initialized", {});
 		reportSize();
 		return result;
@@ -112,22 +119,40 @@ const app = (() => {
 		ready,
 		on,
 		hasHost: () => host !== "none",
-		async callTool(name, args) { await ready; return request("tools/call", { name, arguments: args }); },
-		async openLink(url) { await ready; try { return await request("ui/open-link", { url }); } catch { window.open(url, "_blank"); } },
+		async callTool(name, args) {
+			await ready;
+			if (window.openai && typeof window.openai.callTool === "function" && host === "chatgpt") return window.openai.callTool(name, args);
+			return request("tools/call", { name, arguments: args });
+		},
+		async openLink(url) {
+			await ready;
+			if (window.openai && typeof window.openai.openExternal === "function") {
+				try { return await window.openai.openExternal({ href: url }); } catch {}
+			}
+			try { return await request("ui/open-link", { url }); } catch { window.open(url, "_blank"); }
+		},
 	};
 })();
+
+function unwrapMeta(m) {
+	if (!m || typeof m !== "object") return null;
+	if (m.mcp_tool_result && m.mcp_tool_result._meta) return m.mcp_tool_result._meta;
+	if (m.call_tool_result && m.call_tool_result._meta) return m.call_tool_result._meta;
+	return m;
+}
 
 /** Calls render(structuredContent, meta) with each tool result, from any host. */
 function onResult(render) {
 	app.on("ui/notifications/tool-result", (r) => {
 		if (!r) return;
 		if (r.isError) return render(null, null, (r.content || []).map((c) => c.text || "").join(" "));
-		render(r.structuredContent || null, r._meta || null);
+		render(r.structuredContent || null, unwrapMeta(r._meta || null));
 	});
-	if (window.openai && window.openai.toolOutput) render(window.openai.toolOutput, window.openai.toolResponseMetadata || null);
+	if (window.openai && window.openai.toolOutput) render(window.openai.toolOutput, unwrapMeta(window.openai.toolResponseMetadata || null));
 	window.addEventListener("openai:set_globals", (e) => {
 		const g = e && e.detail && e.detail.globals;
-		if (g && Object.prototype.hasOwnProperty.call(g, "toolOutput")) render(g.toolOutput, g.toolResponseMetadata || null);
+		if (g && g.theme) document.documentElement.dataset.theme = g.theme;
+		if (g && Object.prototype.hasOwnProperty.call(g, "toolOutput")) render(g.toolOutput, unwrapMeta(g.toolResponseMetadata || (window.openai && window.openai.toolResponseMetadata) || null));
 	});
 }
 function el(tag, attrs, ...kids) {
@@ -151,8 +176,9 @@ function link(href, text) {
 `;
 
 const style = `
-:root { color-scheme: light dark; --fg: #1f2328; --muted: #6e7781; --line: #d0d7de; --accent: #4c6ef5; --bg: transparent; }
-@media (prefers-color-scheme: dark) { :root { --fg: #e6edf3; --muted: #8b949e; --line: #30363d; } }
+:root { color-scheme: light dark; --fg: #1f2328; --muted: #6e7781; --line: #d0d7de; --accent: #a8329b; --bg: transparent; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --fg: #e6edf3; --muted: #8b949e; --line: #30363d; --accent: #d98ef5; } }
+:root[data-theme="dark"] { --fg: #e6edf3; --muted: #8b949e; --line: #30363d; --accent: #d98ef5; }
 * { box-sizing: border-box; }
 body { margin: 0; padding: 12px 14px; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); }
 h1 { font-size: 15px; margin: 0 0 2px; }

@@ -26,6 +26,7 @@
 		"skill:zip": "tsx scripts/skill.ts --zip",
 		"cli": "node packages/cli/src/bin.ts",
 		"plugin:build": "tsx scripts/plugin.ts",
+		"plugin:openai": "tsx scripts/plugin-openai.ts",
 		"build:packages": "tsx scripts/build-packages.ts",
 		"publish:packages": "tsx scripts/publish-packages.ts",
 		"bundle:api": "tsx scripts/bundle-api.ts",

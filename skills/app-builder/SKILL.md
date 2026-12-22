@@ -52,7 +52,7 @@ marked Lost needs a reason"), the calculated columns, what each list shows, and 
 5. **Behaviour.** `upsert_record_type` for rules: `validations` (`{rule, message, fields}`, the rule is CEL and must
    be true to save; write the message as the person would say it), `lifecycle` (`{field, initial?, terminal?, transitions: [{from, to, roles?, requireFields?, when?, approval?: {roles?, approverField?, onReject?}}]}` for governed state transitions and human-in-the-loop record approvals such as expense/PTO/discount sign-off), `visibleWhen` / `requiredWhen` per field, defaults
    (`{kind: "context", ref: "currentUser"}`), and `ai.expose: true` with guidance on data types the person will use
-   from Claude.
+   from AI assistants.
 6. **Calculated columns, lookups and rollups.** Same-row math uses `formula` (null-safe CEL:
    `amount * (1.0 - (discount == null ? 0.0 : discount) / 100.0)`; `today()` formulas are shown but can't be filtered).
    Across linked tables, prefer `lookup` (`{reference, field}` on a single link) and `rollup` (`{table, via, fn, field?, filter?}` for count/sum/avg/min/max over child rows; reference `field-types`) over writing an automation or pipeline.
@@ -140,7 +140,7 @@ When `get_app` or `list_upgrades` shows notices for the app:
 - **The look comes from the theme, never from code.** Scrolling, editing in place, animation, loading and empty states
   are built into every app. Choose with `set_theme`; never write CSS or a custom block just to change how the app
   looks. "Polish this app" means `review_design`, then fix what it finds.
-- For data the person will change from Claude, set `ai.confirmWrites` on writes they should check first (for example
+- For data the person will change from AI assistants, set `ai.confirmWrites` on writes they should check first (for example
   deletions): the app's AI tools then show them each such change to confirm before it is saved.
 
 - When someone asks why a save was refused or what happened to a record, `list_record_trails` and `get_record_trail`

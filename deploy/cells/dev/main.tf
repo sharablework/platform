@@ -120,6 +120,7 @@ module "api" {
   github_app_slug       = var.github_app_slug
   enable_stripe_billing = var.enable_stripe_billing
   stripe_price_ids      = var.stripe_price_ids
+  openai_apps_challenge = var.openai_apps_challenge
 }
 
 resource "random_password" "smoke_test_token" {

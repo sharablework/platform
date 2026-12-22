@@ -138,3 +138,9 @@ variable "stripe_price_ids" {
   type        = map(string)
   default     = {}
 }
+
+variable "openai_apps_challenge" {
+  description = "Optional OpenAI plugin directory domain verification token served at GET /.well-known/openai-apps-challenge."
+  type        = string
+  default     = ""
+}

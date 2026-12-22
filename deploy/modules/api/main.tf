@@ -173,6 +173,12 @@ variable "stripe_price_ids" {
   default     = {}
 }
 
+variable "openai_apps_challenge" {
+  description = "Optional OpenAI plugin directory domain verification token served at GET /.well-known/openai-apps-challenge."
+  type        = string
+  default     = ""
+}
+
 variable "log_retention_days" {
   type    = number
   default = 30
@@ -710,6 +716,7 @@ locals {
     [for s in data.aws_secretsmanager_secret.airtable : { name = "AIRTABLE_CLIENT_SECRET", valueFrom = s.arn }],
   )
   stripe_environment = [for k, v in var.stripe_price_ids : { name = k, value = v } if v != ""]
+  openai_environment = var.openai_apps_challenge == "" ? [] : [{ name = "OPENAI_APPS_CHALLENGE", value = var.openai_apps_challenge }]
   stripe_secrets = concat(
     [for s in data.aws_ssm_parameter.stripe_secret_key : { name = "STRIPE_SECRET_KEY", valueFrom = s.arn }],
     [for s in data.aws_ssm_parameter.stripe_webhook_secret : { name = "STRIPE_WEBHOOK_SECRET", valueFrom = s.arn }],
@@ -735,7 +742,7 @@ resource "aws_ecs_task_definition" "api" {
       image        = var.image
       essential    = true
       portMappings = [{ containerPort = local.port, protocol = "tcp" }]
-      environment  = concat(local.environment, local.model_environment, local.functions_environment, local.builds_environment, local.sites_environment, local.long_runs_environment, local.salesforce_environment, local.github_environment, local.sheets_environment, local.stripe_environment)
+      environment  = concat(local.environment, local.model_environment, local.functions_environment, local.builds_environment, local.sites_environment, local.long_runs_environment, local.salesforce_environment, local.github_environment, local.sheets_environment, local.stripe_environment, local.openai_environment)
       secrets = concat([
         { name = "BETTER_AUTH_SECRET", valueFrom = aws_secretsmanager_secret.auth_secret.arn },
         { name = "SHARABLE_APP_DB_PASSWORD", valueFrom = var.db_app_password_secret_arn },

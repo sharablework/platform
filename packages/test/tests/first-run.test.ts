@@ -62,7 +62,7 @@ describe('first run from Claude', () => {
 		// The person signs in; Salesforce sends them back to Sharable, which says to go back to Claude.
 		const state = url.searchParams.get('state') as string;
 		const back = await env.server.app.request(`/api/connections/callback?state=${state}&code=good-code`);
-		expect(back.headers.get('location')).toMatch(/\/workspace\/connections\?from=claude&connected=con_/);
+		expect(back.headers.get('location')).toMatch(/\/workspace\/connections\?from=mcp&connected=con_/);
 		expect(await call('get_connection', { connector: 'salesforce' })).toMatchObject({
 			status: 'connected',
 			name: 'salesforce',

@@ -476,6 +476,8 @@ export function appTools(
 			description:
 				'Send people a link to this app, to one record (`recordType` and `id`), or to a list (`view`, from describe_app → views), with an optional note (§11.6.3). Email addresses, or names of people in the workspace. You give at most what the person you are helping has: someone without access is added only as the app allows, and someone who can’t see a shared record gets that record. The result says who got it and why anyone didn’t. Say who you are about to share with, and what, before calling this.',
 			servers: ['app'],
+			destructive: true,
+			openWorld: true,
 			input: {
 				people: z.array(z.string()).min(1).max(20).describe('Email addresses, or names of people in the workspace'),
 				recordType: RecordType.optional(),
@@ -492,7 +494,7 @@ export function appTools(
 				if (untrusted)
 					throw new ProblemError(
 						'forbidden',
-						`This conversation read text written outside the workspace (${untrusted.join(', ')}), so Claude can't share for a while. Share it from the app: ${appLinks(ctx, appSlug).app}`,
+						`This conversation read text written outside the workspace (${untrusted.join(', ')}), so your AI assistant can't share for a while. Share it from the app: ${appLinks(ctx, appSlug).app}`,
 					);
 				if (a.id && !a.recordType) throw new ProblemError('validation', 'Say which data type the record is.');
 				if (a.view && !runtime.views[a.view]) throw new ProblemError('notFound', `This app has no list '${a.view}'.`);

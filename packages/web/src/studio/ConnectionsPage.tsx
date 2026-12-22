@@ -543,9 +543,11 @@ export function ConnectionsPage({ ws, only }: { ws: string; only?: string }) {
 				<Alert color="teal" withCloseButton onClose={keepEnv}>
 					{search.get('from') === 'claude'
 						? 'Connected. Go back to Claude to carry on: it can see the connection now.'
-						: inSandbox
-							? 'Connected. Previews read and copy from this connection now.'
-							: 'Connected. Now add the tables you need.'}
+						: search.get('from') === 'mcp'
+							? 'Connected. Go back to your AI assistant to carry on: it can see the connection now.'
+							: inSandbox
+								? 'Connected. Previews read and copy from this connection now.'
+								: 'Connected. Now add the tables you need.'}
 				</Alert>
 			)}
 			{items.length > 0 && (

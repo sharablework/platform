@@ -23,14 +23,14 @@ already published are re-evaluated straight away.
 
 ## 2. Data rules (the default pack)
 
-- Restricted columns are never sent to Claude or other AI (they are left out of MCP results).
+- Restricted columns are never sent to AI assistants (they are left out of MCP results).
 - Personal columns are partly hidden from guests (`j•••@acme.com`) and can't be filtered on by them.
 - Restricted columns are hashed when read by automations that declare network egress.
 - Reads of financial and restricted columns are recorded in the audit log.
 
 ## 3. Who can open the app
 
-Each publish works out the widest audience the data allows, per surface (the app, the app in Claude, the data API):
+Each publish works out the widest audience the data allows, per surface (the app, AI assistants via MCP, the data API):
 
 - restricted data → specific people at most;
 - personal, health or card data → signed-in people at most;
@@ -70,5 +70,5 @@ For a contact, sign-up or booking form that people outside fill in, without seei
    when it collects personal data, while the rest of the app keeps its own audience.
 3. Publish. The page's link is the app's link with `/pg/<page>`; visitors see only that page.
 
-What visitors send counts as untrusted: Claude asks the person to confirm before acting on it. Submissions are rate
+What visitors send counts as untrusted: AI assistants ask the person to confirm before acting on it. Submissions are rate
 limited.

@@ -54,10 +54,11 @@ describe('MCP tool registry', () => {
 		for (const t of widgetOnly) expect(Object.keys(t.input)).toContain('token');
 	});
 
-	it('marks read-only and destructive tools', () => {
+	it('marks read-only, destructive, and open-world tools accurately', () => {
 		const ro = builder.filter((t) => t.readOnly).map((t) => t.name);
 		expect(ro).toEqual(
 			expect.arrayContaining([
+				'get_profile',
 				'get_workspace',
 				'get_app',
 				'validate_app',
@@ -67,8 +68,63 @@ describe('MCP tool registry', () => {
 			]),
 		);
 		expect(ro).not.toContain('publish');
+		const destructive = builder.filter((t) => t.destructive).map((t) => t.name);
+		expect(destructive).toEqual(
+			expect.arrayContaining([
+				'delete_group',
+				'clear_sample_rows',
+				'stop_sharing_table',
+				'deprecate_asset',
+				'rollback',
+				'publish',
+				'publish_asset',
+				'share_app',
+				'set_audience',
+				'write_files',
+				'upsert_fields',
+				'rebind_record_type',
+				'run_function',
+				'decline_change_request',
+			]),
+		);
+		const openWorld = builder.filter((t) => t.openWorld).map((t) => t.name);
+		expect(openWorld).toEqual(
+			expect.arrayContaining([
+				'connect',
+				'upsert_connector',
+				'test_connector',
+				'browse_catalog',
+				'install_table',
+				'check_table',
+				'run_stream',
+				'run_function',
+				'share_app',
+				'analyze_supabase_migration',
+				'migrate_supabase_app',
+			]),
+		);
+		expect(app.find((t) => t.name === 'share')).toMatchObject({ destructive: true, openWorld: true });
 		const names = builder.map((t) => t.name);
 		expect(names).not.toContain('list_templates');
 		expect(names).not.toContain('use_template');
+	});
+
+	it('meets OpenAI plugin requirements (profile tool, no credential inputs, provider-neutral descriptions)', () => {
+		const profile = builder.find((t) => t.name === 'get_profile');
+		expect(profile).toBeDefined();
+		expect(profile?.readOnly).toBe(true);
+		expect(profile?.destructive).toBeFalsy();
+		expect(profile?.openWorld).toBeFalsy();
+		expect(profile?.meta).toMatchObject({ 'openai/profile': true });
+		expect(Object.keys(profile?.input ?? {})).toEqual([]);
+		expect(Object.keys(profile?.output ?? {})).toEqual(expect.arrayContaining(['id', 'name', 'email', 'nickname']));
+
+		const forbiddenInputs = new Set(['serviceRoleKey', 'apiKey', 'password', 'clientSecret', 'secretKey']);
+		for (const t of [...builder, ...app]) {
+			for (const key of Object.keys(t.input)) {
+				expect(forbiddenInputs.has(key), `${t.name}.${key}`).toBe(false);
+			}
+			expect(t.description, t.name).not.toMatch(/\bClaude\b/i);
+		}
 	});
 });
