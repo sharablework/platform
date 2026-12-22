@@ -162,6 +162,12 @@ describe('Studio assistant', () => {
 		});
 	});
 
+	it('reports availability via GET /assistant', async () => {
+		const r = await maker.request('GET', `/api/admin/v1/w/${ws}/assistant`);
+		expect(r.status).toBe(200);
+		expect(r.body).toEqual({ available: true });
+	});
+
 	it('is for builders only', async () => {
 		const member = await signUp(env, 'member@example.com');
 		await maker.request('POST', `/api/admin/v1/w/${ws}/members`, { email: 'member@example.com', role: 'member' });

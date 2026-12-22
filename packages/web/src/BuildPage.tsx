@@ -53,6 +53,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
+import { resolveAssistantStatus, shouldRetryAssistantStatus } from './assistant-status.ts';
 import { type Conversation, ResizeHandle, useBuildPaneWidth } from './build-layout.tsx';
 import { ConnectOptionsFieldList, OAuthConnectControls } from './ConnectorConnectControls.tsx';
 import {
@@ -152,6 +153,7 @@ export function BuildPage() {
 	const status = useQuery({
 		queryKey: ['assistant', ws],
 		queryFn: () => api.get<{ available: boolean }>(`/api/admin/v1/w/${ws}/assistant`),
+		retry: shouldRetryAssistantStatus,
 	});
 	const [conversation, setConversation] = useState<string | undefined>(routeConversation);
 	const conversationRef = useRef<string | undefined>(undefined);
@@ -554,7 +556,8 @@ export function BuildPage() {
 			</Center>
 		);
 
-	const available = Boolean(status.data?.available);
+	const assistantStatus = resolveAssistantStatus(status);
+	const available = assistantStatus.kind === 'available';
 	const startNewChat = () => {
 		if (!app) return;
 		conversationRef.current = undefined;
@@ -717,7 +720,25 @@ export function BuildPage() {
 							<Tabs.Panel value="active" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
 								<ScrollArea style={{ flex: 1, minHeight: 0 }} viewportRef={viewport} px="md" pb="md">
 									<Stack gap="md" pt="xs">
-										{!available && (
+										{assistantStatus.kind === 'error' && (
+											<Alert color="red" title="Couldn't reach the assistant">
+												<Stack gap="xs">
+													<Text size="sm">{assistantStatus.message}</Text>
+													<Group>
+														<Button
+															size="xs"
+															variant="light"
+															color="red"
+															loading={status.isFetching}
+															onClick={() => void status.refetch()}
+														>
+															Try again
+														</Button>
+													</Group>
+												</Stack>
+											</Alert>
+										)}
+										{assistantStatus.kind === 'unavailable' && (
 											<Alert color="yellow" title="The assistant isn't connected yet">
 												This Sharable server has no AI model connected. Ask whoever runs it to connect one, or build
 												with Claude through the Sharable plugin.
