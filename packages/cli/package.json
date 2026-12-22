@@ -4,6 +4,17 @@
 	"license": "Apache-2.0",
 	"type": "module",
 	"description": "The sharable command: sign in, pull and push app packages, publish",
+	"homepage": "https://sharable.work/docs/api#cli-ref",
+	"keywords": [
+		"sharable",
+		"cli",
+		"ai-app-builder",
+		"mcp",
+		"low-code",
+		"yaml",
+		"internal-tools",
+		"business-apps"
+	],
 	"repository": {
 		"type": "git",
 		"url": "https://github.com/sharablework/platform.git",

@@ -4,6 +4,17 @@
 	"license": "Apache-2.0",
 	"type": "module",
 	"description": "Zod schemas for every definition, validators, schemaFor, resolve, formatValue. Browser-safe.",
+	"homepage": "https://sharable.work/docs/api#yaml-spec",
+	"keywords": [
+		"sharable",
+		"metadata",
+		"yaml",
+		"zod",
+		"schemas",
+		"low-code",
+		"ai-app-builder",
+		"typescript"
+	],
 	"repository": {
 		"type": "git",
 		"url": "https://github.com/sharablework/platform.git",
