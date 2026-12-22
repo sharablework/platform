@@ -125,6 +125,12 @@ describe('MCP tool registry', () => {
 			]),
 		);
 		expect(app.find((t) => t.name === 'share')).toMatchObject({ destructive: true, openWorld: true });
+		// Every upsert_* and set_* builder tool can overwrite existing state and must declare destructive: true.
+		for (const t of builder) {
+			if (/^(upsert_|set_)/.test(t.name)) {
+				expect(t.destructive, t.name).toBe(true);
+			}
+		}
 		const names = builder.map((t) => t.name);
 		expect(names).not.toContain('list_templates');
 		expect(names).not.toContain('use_template');
