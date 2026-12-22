@@ -75,9 +75,17 @@ function saveOptions<T>(
 				const current = qc.getQueryData(key) as Envelope<T> | undefined;
 				if (current) qc.setQueryData(key, { ...current, definition: { ...current.definition, ...patch } });
 			},
-			mutationFn: (patch: Partial<T>) => {
+			mutationFn: async (patch: Partial<T>) => {
 				const rev = (qc.getQueryData(key) as Envelope<T> | undefined)?.revision;
-				return api.put<Envelope<T>>(url, patch, rev ? { headers: { 'if-match': `"${rev}"` } } : undefined);
+				try {
+					return await api.put<Envelope<T>>(url, patch, rev ? { headers: { 'if-match': `"${rev}"` } } : undefined);
+				} catch (e) {
+					if (!(e instanceof ApiError && e.status === 409)) throw e;
+					// Another writer (e.g. the build assistant) updated this definition while editing: rebase this patch once.
+					const latest = await api.get<Envelope<T>>(url);
+					qc.setQueryData(key, { ...latest, definition: { ...latest.definition, ...patch } });
+					return api.put<Envelope<T>>(url, patch, { headers: { 'if-match': `"${latest.revision}"` } });
+				}
 			},
 			onSuccess: async (r: Envelope<T>) => {
 				qc.setQueryData(key, { definition: r.definition, revision: r.revision });

@@ -550,10 +550,21 @@ function NavList({
 }) {
 	const { runtime } = useRuntimeEnv();
 	const { pathname } = useLocation();
+	const seen = new Map<string, number>();
 	return (
 		<ul className="flex flex-col gap-0.5">
 			{items.map((item, i) => {
-				const key = `${item.kind}-${i}`;
+				const base =
+					item.kind === 'view'
+						? `view:${item.view}`
+						: item.kind === 'page'
+							? `page:${item.page}`
+							: item.kind === 'group'
+								? `group:${item.label}`
+								: `link:${item.url}`;
+				const n = seen.get(base) ?? 0;
+				seen.set(base, n + 1);
+				const key = n === 0 ? base : `${base}:${n}`;
 				if (item.kind === 'group')
 					return (
 						<li key={key} className="mt-3 first:mt-0">

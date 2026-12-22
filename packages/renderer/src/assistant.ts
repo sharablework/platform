@@ -19,6 +19,7 @@ export type AssistantEvent =
 			name: string;
 			title: string;
 			detail?: string;
+			readOnly?: boolean;
 			status: 'running' | 'done' | 'error';
 			message?: string;
 	  }
