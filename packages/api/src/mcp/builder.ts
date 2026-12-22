@@ -2209,43 +2209,6 @@ export function builderTools(core: Core): ToolDef[] {
 
 		// Apps --------------------------------------------------------------------------------------
 		defineTool({
-			name: 'list_templates',
-			title: 'List templates',
-			description:
-				'Ready-made apps to start from: simple CRM, bookings, inventory, project tracker, client portal, survey, sales dashboard. Use one when the request is close to a template; then adapt it.',
-			servers: ['builder'],
-			input: { workspace: ws },
-			readOnly: true,
-			async run() {
-				return { templates: core.templates.list() };
-			},
-		}),
-		defineTool({
-			name: 'use_template',
-			title: 'Start from a template',
-			description:
-				'Copy a template into the workspace as a new app (tables, lists, forms, summaries, pages, sample rows), starting as "Only me". Then adapt it to what the person asked: rename, add or remove columns, change the dashboard.',
-			servers: ['builder'],
-			input: {
-				workspace: ws,
-				template: z.string().describe('From list_templates'),
-				slug: z
-					.string()
-					.regex(/^[a-z0-9][a-z0-9-]*$/)
-					.optional(),
-				name: z.string().optional(),
-			},
-			next: 'get_app',
-			async run(ctx, a) {
-				const r = await core.templates.use(ctx.principal, a.template, {
-					...(a.slug ? { slug: a.slug } : {}),
-					...(a.name ? { name: a.name } : {}),
-					origin: ctx.origin ?? 'builder-mcp',
-				});
-				return { ...r, links: await toolLinks(ctx, r.app) };
-			},
-		}),
-		defineTool({
 			name: 'create_app',
 			title: 'Create an app',
 			description:

@@ -12,16 +12,6 @@ let member: Client;
 let ws: string;
 const admin = (p = '') => `/api/admin/v1/w/${ws}${p}`;
 
-const TEMPLATES = [
-	'simple-crm',
-	'bookings',
-	'inventory',
-	'project-tracker',
-	'client-portal',
-	'survey',
-	'sales-dashboard',
-];
-
 async function ok<T = any>(r: Promise<{ status: number; body: any }>, status = [200, 201]): Promise<T> {
 	const res = await r;
 	if (!status.includes(res.status)) throw new Error(`HTTP ${res.status}: ${JSON.stringify(res.body)}`);
@@ -99,16 +89,69 @@ describe('the machine', () => {
 		expect(r.status).toBe(403);
 	});
 
-	for (const template of TEMPLATES)
-		it(`builds ${template} into a machine`, async () => {
-			await ok(maker.request('POST', admin(`/templates/${template}/use`), {}));
-			checkShape(await ok(maker.request('GET', admin(`/apps/${template}/machine`))));
-		});
+	it('builds an app with a dashboard and public form into a machine', async () => {
+		await ok(
+			maker.request('PUT', admin('/tables/feedback'), {
+				label: 'Feedback',
+				pluralLabel: 'Feedback',
+				storage: 'native',
+				fields: [
+					{ name: 'title', label: 'Summary', type: 'text', required: true },
+					{ name: 'rating', label: 'Rating', type: 'number' },
+				],
+			}),
+		);
+		await ok(
+			maker.request('PUT', admin('/queries/feedback_count'), {
+				label: 'Responses',
+				recordType: 'feedback',
+				measures: [{ name: 'count', fn: 'count' }],
+			}),
+		);
+		await ok(
+			maker.request('PUT', admin('/pages/feedback_results'), {
+				label: 'Results',
+				path: '/results',
+				kind: 'dashboard',
+				layout: {
+					columns: 12,
+					rows: [{ cells: [{ span: 12, block: { kind: 'metric', query: 'feedback_count', measure: 'count' } }] }],
+				},
+			}),
+		);
+		await ok(
+			maker.request('PUT', admin('/pages/feedback_form'), {
+				label: 'Share feedback',
+				path: '/submit',
+				kind: 'site',
+				public: true,
+				layout: {
+					columns: 12,
+					rows: [{ cells: [{ span: 12, block: { kind: 'form', formView: 'feedback_form' } }] }],
+				},
+			}),
+		);
+		await ok(
+			maker.request('PUT', admin('/apps/feedback-portal'), {
+				name: 'Feedback Portal',
+				assets: ['feedback', 'query:feedback_count', 'page:feedback_results', 'page:feedback_form'],
+				home: 'feedback_results',
+				navigation: [
+					{ kind: 'page', page: 'feedback_results', label: 'Results' },
+					{ kind: 'view', view: 'feedback_list', label: 'Responses' },
+				],
+			}),
+		);
+		const refs = checkShape(await ok(maker.request('GET', admin('/apps/feedback-portal/machine'))));
+		expect(refs.has('page:feedback_results')).toBe(true);
+		expect(refs.has('page:feedback_form')).toBe(true);
+		expect(refs.has('query:feedback_count')).toBe(true);
+	});
 
 	it('puts every app on the shelf', async () => {
 		const shelf = await ok(maker.request('GET', admin('/machines')));
 		const slugs = shelf.items.map((a: any) => a.slug);
-		for (const s of ['crm', ...TEMPLATES]) expect(slugs).toContain(s);
+		for (const s of ['crm', 'feedback-portal']) expect(slugs).toContain(s);
 		const crm = shelf.items.find((a: any) => a.slug === 'crm');
 		expect(crm.layers).toHaveLength(6);
 		expect(crm.today).toBeGreaterThan(0);

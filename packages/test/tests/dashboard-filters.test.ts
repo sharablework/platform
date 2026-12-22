@@ -1,7 +1,7 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: assertions read response bodies freely
 /**
- * Templates (§10.9): every template builds into a working app that passes the publish checks, with sample rows,
- * starting as "Only me"; using one twice gives fresh names instead of touching the first.
+ * Dashboard filters: page filter bars narrow summary queries by the columns each data type has, ignore columns a data
+ * type doesn't have, handle relative date windows, and build filter parameters cleanly from column names via MCP.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type Client, signUp, startTestEnv, type TestEnv } from '../src/index.ts';
@@ -17,70 +17,104 @@ async function ok<T = any>(r: Promise<{ status: number; body: any }>, status = [
 	return res.body;
 }
 
+function day(offset: number): string {
+	return new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+}
+
 beforeAll(async () => {
 	env = await startTestEnv();
-	maker = await signUp(env, 'tess@example.com', 'Tess Template');
+	maker = await signUp(env, 'dash@example.com', 'Dana Dashboard');
 	ws = (await maker.request('GET', '/api/me')).body.workspaces[0].slug;
+
+	await ok(
+		maker.request('PUT', admin('/tables/sale'), {
+			label: 'Sale',
+			pluralLabel: 'Sales',
+			storage: 'native',
+			fields: [
+				{ name: 'title', label: 'Title', type: 'text', required: true },
+				{ name: 'owner', label: 'Owner', type: 'text' },
+				{
+					name: 'region',
+					label: 'Region',
+					type: 'select',
+					options: ['North', 'South', 'East', 'West'].map((value) => ({ value, label: value })),
+				},
+				{
+					name: 'stage',
+					label: 'Stage',
+					type: 'select',
+					options: ['Open', 'Won', 'Lost'].map((value) => ({ value, label: value })),
+				},
+				{ name: 'amount', label: 'Amount', type: 'currency', constraints: { currencyCode: 'USD', scale: 2 } },
+				{ name: 'close_date', label: 'Close date', type: 'date' },
+			],
+		}),
+	);
+
+	for (const row of [
+		{ title: 'Northline renewal', owner: 'Ana', region: 'North', stage: 'Won', amount: 42_000, close_date: day(-40) },
+		{ title: 'Southgate expansion', owner: 'Ben', region: 'South', stage: 'Won', amount: 65_000, close_date: day(-20) },
+		{ title: 'Eastwood pilot', owner: 'Ana', region: 'East', stage: 'Open', amount: 18_000, close_date: day(15) },
+		{ title: 'Westfield upgrade', owner: 'Cy', region: 'West', stage: 'Won', amount: 27_000, close_date: day(-5) },
+		{ title: 'Northline add-on', owner: 'Ben', region: 'North', stage: 'Lost', amount: 9_000, close_date: day(-12) },
+		{ title: 'Southgate support', owner: 'Cy', region: 'South', stage: 'Open', amount: 31_000, close_date: day(25) },
+	]) {
+		await ok(maker.request('POST', admin('/records/sale'), row));
+	}
+
+	await ok(
+		maker.request('PUT', admin('/queries/sales_dashboard_won_total'), {
+			label: 'Won total',
+			recordType: 'sale',
+			filter: { field: 'stage', op: 'eq', value: 'Won' },
+			measures: [{ name: 'value', fn: 'sum', field: 'amount' }],
+		}),
+	);
+
+	await ok(
+		maker.request('PUT', admin('/pages/sales_dashboard_dashboard'), {
+			label: 'Dashboard',
+			path: '/dashboard',
+			kind: 'dashboard',
+			layout: {
+				columns: 12,
+				rows: [
+					{
+						cells: [
+							{
+								span: 12,
+								block: {
+									kind: 'metric',
+									query: 'sales_dashboard_won_total',
+									measure: 'value',
+									title: 'Won',
+									format: 'currency',
+								},
+							},
+						],
+					},
+				],
+			},
+		}),
+	);
+
+	await ok(
+		maker.request('PUT', admin('/apps/sales-dashboard'), {
+			name: 'Sales dashboard',
+			assets: ['sale', 'query:sales_dashboard_won_total', 'page:sales_dashboard_dashboard'],
+			home: 'sales_dashboard_dashboard',
+			navigation: [
+				{ kind: 'page', page: 'sales_dashboard_dashboard', label: 'Dashboard' },
+				{ kind: 'view', view: 'sale_list', label: 'Sales' },
+			],
+		}),
+	);
+	await ok(maker.request('POST', admin('/apps/sales-dashboard/publish')));
 });
 
 afterAll(async () => {
 	await env?.stop();
-});
-
-describe('templates', () => {
-	it('offers the gallery', async () => {
-		const r = await ok(maker.request('GET', admin('/templates')));
-		expect(r.items.map((t: any) => t.slug)).toEqual([
-			'simple-crm',
-			'bookings',
-			'inventory',
-			'project-tracker',
-			'client-portal',
-			'survey',
-			'sales-dashboard',
-		]);
-		expect(r.items.find((t: any) => t.slug === 'bookings').hasPublicForm).toBe(true);
-	});
-
-	for (const template of [
-		'simple-crm',
-		'bookings',
-		'inventory',
-		'project-tracker',
-		'client-portal',
-		'survey',
-		'sales-dashboard',
-	])
-		it(`builds ${template} into an app that publishes`, async () => {
-			const used = await ok(maker.request('POST', admin(`/templates/${template}/use`), {}));
-			expect(used.app).toBe(template);
-			const app = (await ok(maker.request('GET', admin(`/apps/${template}`)))).definition;
-			expect(app.audience).toEqual({
-				kind: 'authenticated',
-				external: true,
-				guests: { domains: ['example.com'] },
-			});
-			const check = await ok(maker.request('POST', admin(`/apps/${template}/validate`)));
-			expect(check.errors ?? []).toEqual([]);
-			await ok(maker.request('POST', admin(`/apps/${template}/publish`)));
-			// Sample rows are there, marked as samples, and its pages work out.
-			const runtime = await ok(maker.request('GET', `/api/w/${ws}/apps/${template}/v1/_runtime`));
-			const first = Object.keys(runtime.recordTypes)[0];
-			const rows = (await ok(maker.request('GET', `/api/w/${ws}/apps/${template}/v1/${first}`))).items;
-			expect(rows.length).toBeGreaterThan(0);
-			expect(rows.every((r: any) => r.sample)).toBe(true);
-		});
-
-	it('gives fresh names when used again', async () => {
-		const again = await ok(maker.request('POST', admin('/templates/simple-crm/use'), { name: 'Second CRM' }));
-		expect(again.app).toBe('simple-crm-2');
-		expect(again.tables).toEqual({ company: 'company_2', contact: 'contact_2', deal: 'deal_2' });
-		const check = await ok(maker.request('POST', admin('/apps/simple-crm-2/validate')));
-		expect(check.errors ?? []).toEqual([]);
-		// The second CRM's contacts link to its own companies.
-		const contact = (await ok(maker.request('GET', admin('/tables/contact_2')))).definition;
-		expect(contact.fields.find((f: any) => f.name === 'company').reference.targets).toEqual(['company_2']);
-	});
 });
 
 describe('dashboard filters', () => {
