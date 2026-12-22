@@ -26,6 +26,7 @@ import { IconAlertTriangle, IconExternalLink, IconInfoCircle, IconRefresh, IconR
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
+import { trackAppPublished } from '../analytics.ts';
 import { problemLines } from '../studio/problem.ts';
 
 interface EnvironmentSummary {
@@ -141,6 +142,14 @@ export function PromoteModal({
 		onSuccess: (res) => {
 			setSubmitErrors([]);
 			const versionNumber = res.published.version.number;
+			trackAppPublished({
+				workspace: ws,
+				appSlug: app,
+				versionNumber,
+				isFirstPublish: diff.data?.liveVersion === null,
+				source: 'promote',
+				fromEnvironment: activeEnv ?? undefined,
+			});
 			notifications.show({
 				color: 'teal',
 				title: 'Promoted to production',

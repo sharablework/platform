@@ -1,5 +1,11 @@
 /** Workspaces, members, environments and principals (§2, §11.1, §11.3). */
-import type { Db, Tx } from '@sharablework/database';
+import {
+	type BillingPlan,
+	type Db,
+	type MarketingAttribution,
+	sanitizeAttribution,
+	type Tx,
+} from '@sharablework/database';
 import {
 	type AudienceRule,
 	CapRule,
@@ -48,6 +54,8 @@ export interface WorkspaceSummary {
 	memberId: string;
 	timeZone: string;
 	surround: WorkspaceSurround;
+	plan?: BillingPlan;
+	createdAt?: string;
 }
 
 function surroundOf(settings: unknown): WorkspaceSurround {
@@ -82,9 +90,10 @@ export class WorkspacesService {
 	/** The personal workspace created on first sign-in (§10.8 step 1): owner, production, default policy pack. */
 	async createWorkspace(
 		user: User,
-		opts: { name?: string; slug?: string; timeZone?: string } = {},
+		opts: { name?: string; slug?: string; timeZone?: string; attribution?: MarketingAttribution } = {},
 	): Promise<WorkspaceSummary> {
 		const name = opts.name ?? `${user.name.split(' ')[0] || user.email.split('@')[0]}'s workspace`;
+		const attribution = sanitizeAttribution(opts.attribution);
 		return this.db.systemWrite('create-workspace').run(async (tx) => {
 			let slug = opts.slug ?? slugify(user.name || user.email.split('@')[0]);
 			const taken = await tx.selectFrom('workspaces').select('id').where('slug', '=', slug).executeTakeFirst();
@@ -95,6 +104,7 @@ export class WorkspacesService {
 			const id = newId('ws');
 			const memberId = newId('mem');
 			const timeZone = opts.timeZone ?? 'UTC';
+			const createdAt = new Date();
 			await tx
 				.insertInto('workspaces')
 				.values({
@@ -103,6 +113,8 @@ export class WorkspacesService {
 					name,
 					time_zone: timeZone,
 					settings: JSON.stringify({ policies: DEFAULT_POLICY_PACK }) as never,
+					attribution: attribution ? JSON.stringify(attribution) : null,
+					created_at: createdAt,
 					created_by: user.id,
 				})
 				.execute();
@@ -126,7 +138,56 @@ export class WorkspacesService {
 				{ workspaceId: id, environment: 'production', memberId, workspaceRole: 'owner', appRoles: [], actor: 'user' },
 				{ action: 'workspace.create', targetKind: 'workspace', targetId: id },
 			);
-			return { id, slug, name, role: 'owner' as const, memberId, timeZone, surround: 'sunset-mist' as const };
+			return {
+				id,
+				slug,
+				name,
+				role: 'owner' as const,
+				memberId,
+				timeZone,
+				surround: 'sunset-mist' as const,
+				plan: 'free' as const,
+				createdAt: createdAt.toISOString(),
+			};
+		});
+	}
+
+	/**
+	 * Persist incoming marketing attribution on the user's initial workspace (first-write-wins).
+	 * Used as a fallback when attribution arrived via URL query params rather than the `sharable_attr` cookie at sign-up.
+	 */
+	async recordAttribution(userId: string, raw: unknown): Promise<{ recorded: boolean; workspaceId?: string }> {
+		const attribution = sanitizeAttribution(raw);
+		if (!attribution) return { recorded: false };
+		return this.db.systemWrite('record-workspace-attribution').run(async (tx) => {
+			const ws = await tx
+				.selectFrom('workspaces')
+				.select(['id', 'attribution'])
+				.where('created_by', '=', userId)
+				.orderBy('created_at', 'asc')
+				.limit(1)
+				.executeTakeFirst();
+			if (!ws) return { recorded: false };
+			if (ws.attribution) return { recorded: false, workspaceId: ws.id };
+			const updated = await tx
+				.updateTable('workspaces')
+				.set({ attribution: JSON.stringify(attribution) })
+				.where('id', '=', ws.id)
+				.where('attribution', 'is', null)
+				.returning('id')
+				.executeTakeFirst();
+			return { recorded: Boolean(updated), workspaceId: ws.id };
+		});
+	}
+
+	async attributionOf(workspaceId: string): Promise<MarketingAttribution | null> {
+		return this.db.systemRead('read-workspace-attribution').run(async (tx) => {
+			const row = await tx
+				.selectFrom('workspaces')
+				.select('attribution')
+				.where('id', '=', workspaceId)
+				.executeTakeFirst();
+			return row?.attribution ?? null;
 		});
 	}
 
@@ -135,14 +196,17 @@ export class WorkspacesService {
 			const rows = await tx
 				.selectFrom('members')
 				.innerJoin('workspaces', 'workspaces.id', 'members.workspace_id')
+				.leftJoin('workspace_billing', 'workspace_billing.workspace_id', 'workspaces.id')
 				.select([
 					'workspaces.id',
 					'workspaces.slug',
 					'workspaces.name',
 					'workspaces.time_zone',
 					'workspaces.settings',
+					'workspaces.created_at',
 					'members.role',
 					'members.id as member_id',
+					'workspace_billing.plan as billing_plan',
 				])
 				.where('members.user_id', '=', userId)
 				.orderBy('workspaces.created_at')
@@ -155,6 +219,8 @@ export class WorkspacesService {
 				memberId: r.member_id,
 				timeZone: r.time_zone,
 				surround: surroundOf(r.settings),
+				plan: (r.billing_plan as BillingPlan | null) ?? 'free',
+				createdAt: r.created_at.toISOString(),
 			}));
 		});
 	}

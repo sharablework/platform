@@ -216,7 +216,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm config set --location global "//npm.pkg.github.com/:_authToken" "$GITHUB_TOKEN"
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @sharablework/web build
+      - name: Build the web app
+        env:
+          VITE_POSTHOG_KEY: ${{ vars.VITE_POSTHOG_KEY }}
+          VITE_POSTHOG_HOST: ${{ vars.VITE_POSTHOG_HOST }}
+          VITE_POSTHOG_DISABLED: ${{ vars.VITE_POSTHOG_DISABLED }}
+        run: pnpm --filter @sharablework/web build
       - name: Publish the web app
         env:
           BUCKET: ${{ steps.params.outputs.web_bucket }}

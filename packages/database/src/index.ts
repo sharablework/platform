@@ -3,6 +3,7 @@ import pg from 'pg';
 import type { Database } from './schema.ts';
 import { Db } from './scoped.ts';
 
+export * from './attribution.ts';
 export * from './billing.ts';
 export * from './migrate.ts';
 export type * from './schema.ts';

@@ -10,6 +10,7 @@ import { Alert, Button, Center, Loader, Paper, Stack, Text, TextInput, Title } f
 import { ApiError, api } from '@sharablework/renderer';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { savePendingSignUpContext } from './analytics.ts';
 import { SchemeLogo } from './brand/Logo.tsx';
 import { SignIn } from './SignIn.tsx';
 import { useMe } from './session.tsx';
@@ -64,7 +65,10 @@ export function InvitePage() {
 			if (r.path) {
 				sessionStorage.removeItem(KEY);
 				window.location.assign(r.path);
-			} else if (r.signIn === 'link' && r.url) window.location.assign(r.url);
+			} else if (r.signIn === 'link' && r.url) {
+				savePendingSignUpContext({ hadPendingPrompt: false, method: 'invite', explicitSignUp: true });
+				window.location.assign(r.url);
+			}
 		},
 	});
 	const resend = useMutation({ mutationFn: () => api.post('/api/invites/resend', { token }) });

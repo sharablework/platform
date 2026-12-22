@@ -35,6 +35,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router';
+import { trackAppCreated } from './analytics.ts';
 import { clearPendingHandoff, readPendingHandoff, readQueryHandoff } from './pending-handoff.ts';
 import { canBuild, useMe } from './session.tsx';
 import { TopBreadcrumb, WorkspaceLogoLink, WorkspaceNav } from './WorkspaceChrome.tsx';
@@ -171,6 +172,12 @@ export function MigratePage() {
 				audience,
 			});
 			setExecuted(res);
+			trackAppCreated({
+				workspace: ws,
+				appSlug: res.appSlug,
+				source: 'migrate',
+				platform: res.blueprint.platform,
+			});
 		} catch (err) {
 			setError(err instanceof Error ? err.message : 'Migration failed.');
 		} finally {

@@ -19,6 +19,7 @@ import {
 	planRebind,
 	userRealtimeTopic,
 } from '@sharablework/core';
+import { parseAttributionCookieHeader } from '@sharablework/database';
 import {
 	canBuild,
 	DEFAULT_POLICY_PACK,
@@ -36,7 +37,7 @@ import { type Context, Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { suggestFormula } from './ai-formula.ts';
 import { Assistant, type AssistantEvent } from './assistant.ts';
-import { type Auth, authUrls, captureSignInLink } from './auth.ts';
+import { type Auth, authUrls, captureSignInLink, withRequestAttribution } from './auth.ts';
 import {
 	assertCanAddMember,
 	assertCanConnect,
@@ -331,7 +332,10 @@ export function createApp(
 		if (!token) throw new ProblemError('notFound', 'OpenAI apps domain verification challenge is not configured.');
 		return c.text(token, 200, { 'cache-control': 'no-store' });
 	});
-	app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw));
+	app.on(['GET', 'POST'], '/api/auth/*', (c) => {
+		const attribution = parseAttributionCookieHeader(c.req.header('cookie'));
+		return withRequestAttribution(attribution, () => auth.handler(c.req.raw));
+	});
 
 	const user = requireUser(auth);
 	const member = requireMember(core);
@@ -346,6 +350,16 @@ export function createApp(
 		const link = c.get('link');
 		const workspaces = (await core.workspaces.listForUser(u.id)).filter((w) => !link || w.id === link.workspaceId);
 		return c.json({ user: u, workspaces, ...(link ? { link: { app: link.app, workspace: link.workspaceSlug } } : {}) });
+	});
+
+	// Fallback marketing attribution persistence (first-write-wins on the user's initial workspace): captures URL
+	// query-param attribution when the `sharable_attr` cookie wasn't present during `/api/auth/*` sign-up.
+	app.post('/api/me/attribution', user, async (c) => {
+		const body = await jsonBody(c);
+		const cookieAttr = parseAttributionCookieHeader(c.req.header('cookie'));
+		const payload = cookieAttr ?? body.attribution ?? body;
+		const res = await core.workspaces.recordAttribution(c.get('user').id, payload);
+		return c.json(res);
 	});
 
 	// One-time sign-in links (§10.8): use the token once, start a link session for its app, go to the target.

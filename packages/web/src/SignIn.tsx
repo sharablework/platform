@@ -20,6 +20,7 @@ import { ApiError, api } from '@sharablework/renderer';
 import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
+import { savePendingSignUpContext, selectedPlanFromIntent } from './analytics.ts';
 import { SchemeLogoMark } from './brand/Logo.tsx';
 import { describePendingPlan, type PendingPlanIntent, readPendingPlan } from './pending-plan.ts';
 import { readPendingPrompt } from './pending-prompt.ts';
@@ -171,6 +172,11 @@ export function SignIn({
 		setBusy(true);
 		setError(undefined);
 		try {
+			savePendingSignUpContext({
+				hadPendingPrompt: Boolean(idea),
+				...selectedPlanFromIntent(plan),
+				method: 'sso',
+			});
 			const r = await api.post<{ url?: string }>('/api/auth/sign-in/sso', {
 				email,
 				callbackURL: window.location.href,
@@ -194,6 +200,11 @@ export function SignIn({
 		setBusy(true);
 		setError(undefined);
 		try {
+			savePendingSignUpContext({
+				hadPendingPrompt: Boolean(idea),
+				...selectedPlanFromIntent(plan),
+				method: 'magic_link',
+			});
 			await api.post('/api/auth/sign-in/magic-link', { email, callbackURL: window.location.href });
 			setByEmail('link');
 		} catch (err) {
@@ -207,6 +218,11 @@ export function SignIn({
 		setBusy(true);
 		setError(undefined);
 		try {
+			savePendingSignUpContext({
+				hadPendingPrompt: Boolean(idea),
+				...selectedPlanFromIntent(plan),
+				method: 'email_otp',
+			});
 			await api.post('/api/auth/email-otp/send-verification-otp', { email, type: 'sign-in' });
 			setByEmail('code');
 		} catch (err) {
@@ -244,6 +260,14 @@ export function SignIn({
 							name: name || email.split('@')[0],
 							oauth_query,
 						});
+			if (mode === 'up') {
+				savePendingSignUpContext({
+					hadPendingPrompt: Boolean(idea),
+					...selectedPlanFromIntent(plan),
+					method: 'email_password',
+					explicitSignUp: true,
+				});
+			}
 			// In an MCP client's sign-in, the server continues the authorization and says where to go next.
 			if (oauth && r?.url) {
 				window.location.assign(r.url);

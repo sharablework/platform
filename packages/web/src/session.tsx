@@ -2,11 +2,12 @@
 
 import { ApiError, api } from '@sharablework/renderer';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { resetAnalytics } from './analytics.ts';
 import { syncAuthHint } from './auth-hint.ts';
 import type { WorkspaceSurround } from './brand/surround.ts';
 
 export interface Me {
-	user: { id: string; name: string; email: string };
+	user: { id: string; name: string; email: string; createdAt?: string };
 	workspaces: {
 		id: string;
 		slug: string;
@@ -15,6 +16,8 @@ export interface Me {
 		memberId: string;
 		timeZone: string;
 		surround?: WorkspaceSurround;
+		plan?: string;
+		createdAt?: string;
 	}[];
 }
 
@@ -43,6 +46,7 @@ export function useSignOut() {
 	return async () => {
 		await api.post('/api/auth/sign-out', {});
 		syncAuthHint(false);
+		resetAnalytics();
 		qc.clear();
 		window.location.assign('/');
 	};
