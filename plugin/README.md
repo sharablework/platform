@@ -4,7 +4,7 @@ Build, govern, share, and publish operational business apps with [Sharable](http
 
 ## What this plugin includes
 
-- **Sharable Builder MCP (`https://app.sharable.work/mcp/builder`)**: Connects Claude to your Sharable workspace over HTTPS using OAuth 2.1 with PKCE so Claude can inspect existing assets, build and edit apps, connect built-in or already-configured workspace systems, preview dashboards, manage sharing, and publish when you ask.
+- **Sharable Builder MCP (`https://app.sharable.work/mcp/builder`)**: Connects Claude to your Sharable workspace over HTTPS using OAuth 2.1 with PKCE so Claude can inspect existing assets, build and edit apps, connect built-in or already-configured workspace systems, preview dashboards, manage sharing, and publish live versions.
 - **App-builder skill (`sharable-app-builder`)**: Guides Claude to inspect your workspace first, reuse shared Library building blocks before creating duplicates, add realistic sample data, review visual polish, and publish only when you ask.
 - **Slash commands**:
   - `/sharable:new <description>` — Describe an app in plain English, confirm a short plan, and receive a live preview link.
@@ -31,8 +31,8 @@ When you approve OAuth access, the bundled Sharable Builder MCP server can perfo
 ## Data and permissions
 
 - This plugin runs no local executables or scripts and stores no data on your machine.
-- When you connect and approve OAuth access, Claude sends your requested app-building commands, schema definitions, and any spreadsheet or sample data you explicitly provide to your Sharable workspace at `https://app.sharable.work/mcp/builder`.
-- Claude acts strictly with your own Sharable workspace permissions. Every change is recorded in the app's version history, can be rolled back, and newly created apps stay private until you choose to share or publish them.
+- When you connect and approve OAuth access, Claude sends tool inputs—such as app definitions, queries, records, files, and configuration you ask it to work with—to your Sharable workspace at `https://app.sharable.work/mcp/builder`.
+- Claude acts strictly with your own Sharable workspace permissions. Published app versions are recorded in the app's version history and can be rolled back to an earlier published version, while permanent deletions (such as deleting an app and its version history, deleting workspace groups, or clearing sample rows) and sent emails or notifications cannot be undone. Newly created apps start private until shared or published.
 
 ## Documentation, support, and privacy
 
