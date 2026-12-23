@@ -152,6 +152,37 @@ export type RecordTypeDef = z.infer<typeof RecordTypeDef>;
 // Pages and blocks (§7.3) — declared before views because view layouts can hold blocks.
 // ---------------------------------------------------------------------------------------------
 
+/** Allowlisted HTTPS embed hosts for `embed` blocks (prevents framing untrusted or internal origins). */
+export const ALLOWED_EMBED_HOSTS = [
+	'youtube.com',
+	'www.youtube.com',
+	'www.youtube-nocookie.com',
+	'player.vimeo.com',
+	'www.loom.com',
+	'loom.com',
+	'www.figma.com',
+	'embed.figma.com',
+	'docs.google.com',
+	'maps.google.com',
+	'www.google.com',
+	'calendly.com',
+	'airtable.com',
+	'miro.com',
+	'www.miro.com',
+	'form.typeform.com',
+] as const;
+
+export function isAllowedEmbedUrl(raw: string): boolean {
+	try {
+		const u = new URL(raw);
+		if (u.protocol !== 'https:') return false;
+		const host = u.hostname.toLowerCase();
+		return ALLOWED_EMBED_HOSTS.some((h) => host === h);
+	} catch {
+		return false;
+	}
+}
+
 /** A block's heading on the page ("Open deals", "Pipeline by stage"). */
 const BlockTitle = { title: z.string().optional() };
 
@@ -235,6 +266,26 @@ const LEAF_BLOCK_OPTIONS = [
 		...BlockTitle,
 	}),
 	z.object({ kind: z.literal('table'), query: z.string(), ...BlockTitle }),
+	z.object({
+		kind: z.literal('pivot'),
+		query: z.string(),
+		rows: z.string().min(1),
+		columns: z.string().min(1),
+		measure: z.string().min(1),
+		...BlockTitle,
+	}),
+	z.object({
+		kind: z.literal('embed'),
+		url: z
+			.string()
+			.url()
+			.refine(
+				isAllowedEmbedUrl,
+				'Embeds must use HTTPS from an allowlisted provider (YouTube, Vimeo, Loom, Figma, Google Docs/Maps, Calendly, Airtable, Miro, Typeform).',
+			),
+		height: z.number().int().min(120).max(1200).optional(),
+		...BlockTitle,
+	}),
 	z.object({ kind: z.literal('markdown'), content: z.string() }),
 	z.object({ kind: z.literal('image'), file: z.string(), alt: z.string() }),
 	z.object({
@@ -333,7 +384,7 @@ export const ActionRef = z.union([
 ]);
 export type ActionRef = z.infer<typeof ActionRef>;
 
-export const ListMode = z.enum(['table', 'cards', 'board', 'calendar']);
+export const ListMode = z.enum(['table', 'cards', 'board', 'calendar', 'timeline', 'tree']);
 export type ListMode = z.infer<typeof ListMode>;
 const SortSpec = z.object({ field: z.string(), direction: z.enum(['asc', 'desc']) });
 export type SortSpec = z.infer<typeof SortSpec>;
@@ -400,6 +451,16 @@ export const ListViewDef = z.object({
 		})
 		.optional(),
 	calendar: z.object({ startField: z.string(), endField: z.string().optional() }).optional(),
+	/** Gantt / Timeline view over start and end date fields, optionally grouped into swimlanes. */
+	timeline: z
+		.object({
+			startField: z.string(),
+			endField: z.string(),
+			groupField: z.string().optional(),
+		})
+		.optional(),
+	/** Hierarchical tree view over a self-referencing parent `reference` field. */
+	tree: z.object({ parentField: z.string() }).optional(),
 	pageSize: z.number().int().min(1).max(500).optional(),
 	rowActions: z.array(ActionRef).optional(),
 	bulkActions: z.array(ActionRef).optional(),

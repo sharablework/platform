@@ -329,7 +329,17 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 			sub:
 				view.kind === 'list'
 					? view.modes
-							.map((m) => ({ table: 'Table', cards: 'Cards', board: 'Board', calendar: 'Calendar' })[m])
+							.map(
+								(m) =>
+									({
+										table: 'Table',
+										cards: 'Cards',
+										board: 'Board',
+										calendar: 'Calendar',
+										timeline: 'Timeline',
+										tree: 'Tree',
+									})[m],
+							)
 							.join(' · ')
 					: view.kind === 'detail'
 						? 'Record page'
@@ -374,7 +384,7 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 			if (b.kind === 'detail') wire(`page:${name}`, `recordType:${b.recordType}`);
 			if (b.kind === 'component' && blocks.some((x) => x.ref === `component:${b.component}`))
 				wire(`page:${name}`, `component:${b.component}`);
-			if (b.kind === 'metric' || b.kind === 'chart' || b.kind === 'table') {
+			if (b.kind === 'metric' || b.kind === 'chart' || b.kind === 'table' || b.kind === 'pivot') {
 				const q = snap.query(b.query);
 				if (q && rtNames.includes(q.recordType)) {
 					const rtLabel = snap.recordType(q.recordType)?.pluralLabel ?? q.recordType;

@@ -6,6 +6,8 @@ export const MODE_LABELS: Record<string, string> = {
 	cards: 'Cards',
 	board: 'Board',
 	calendar: 'Calendar',
+	timeline: 'Timeline',
+	tree: 'Tree',
 };
 
 export const TOTAL_WORDS: Record<TotalFn, string> = { sum: 'Total', avg: 'Average', min: 'Lowest', max: 'Highest' };
