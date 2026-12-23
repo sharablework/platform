@@ -20,3 +20,13 @@ output "sites_cname_target" {
   description = "With site domains on: where customers point their domain's CNAME (also shown in the Studio)."
   value       = module.web.sites_cname_target
 }
+
+output "mail_from" {
+  description = "With SES mail on: the verified sender address passed as SHARABLE_MAIL_FROM."
+  value       = module.api.mail_from
+}
+
+output "mail_dkim_tokens" {
+  description = "With SES mail on: Easy DKIM tokens for the sender domain (published to Route 53 automatically when mail_hosted_zone_id is set)."
+  value       = module.api.mail_dkim_tokens
+}

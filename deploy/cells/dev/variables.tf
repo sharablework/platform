@@ -144,3 +144,15 @@ variable "openai_apps_challenge" {
   type        = string
   default     = ""
 }
+
+variable "mail_from" {
+  description = "Verified SES sender address for sign-in links, codes and invitations (e.g. no-reply@app.sharable.work). Empty leaves SES off (log-only outbox). Needs the bootstrap's Mail boundary statement first."
+  type        = string
+  default     = ""
+}
+
+variable "mail_hosted_zone_id" {
+  description = "Route 53 hosted zone for the mail_from domain; null defaults to hosted_zone_id."
+  type        = string
+  default     = null
+}
