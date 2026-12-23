@@ -28,11 +28,12 @@ describe('MCP tool registry', () => {
 	});
 
 	it('puts each tool on the right server', () => {
+		const studioOnly = new Set(['run_function', 'upsert_connector', 'test_connector']);
 		expect(
 			builder.every(
 				(t) =>
 					!t.servers.includes('app') &&
-					(t.name === 'run_function'
+					(studioOnly.has(t.name)
 						? t.servers.includes('studio') && !t.servers.includes('builder')
 						: t.servers.includes('builder')),
 			),

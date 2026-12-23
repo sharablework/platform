@@ -2,6 +2,8 @@ export * from './app.ts';
 export * from './auth.ts';
 export * from './billing/index.ts';
 export * from './link-session.ts';
+export { builderTools } from './mcp/builder.ts';
+export type { ToolContext } from './mcp/common.ts';
 export * from './openapi.ts';
 export * from './problem.ts';
 export * from './rate-limit.ts';
