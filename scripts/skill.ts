@@ -19,8 +19,10 @@ export const GENERATED = join(ROOT, 'packages', 'api', 'src', 'generated', 'buil
 
 export function syncPluginSkill(): void {
 	rmSync(PLUGIN_SKILL, { recursive: true, force: true });
-	mkdirSync(join(ROOT, 'plugin', 'skills'), { recursive: true });
-	cpSync(SKILL, PLUGIN_SKILL, { recursive: true });
+	mkdirSync(PLUGIN_SKILL, { recursive: true });
+	// Only SKILL.md ships inside the plugin bundle; detailed topic references are fetched on demand via
+	// the Builder MCP's `get_builder_guide` tool (keeping the bundle compact and free of code/command snippets).
+	cpSync(join(SKILL, 'SKILL.md'), join(PLUGIN_SKILL, 'SKILL.md'));
 }
 
 export function renderGuideModule(): string {
