@@ -63,13 +63,11 @@ import {
 } from 'react';
 import { anyBulk, bulkOptions } from '../actions/bulk-options.ts';
 import { useRuntimeEnv } from '../env.tsx';
-import type { DoneHow } from '../fields/FieldEditor.tsx';
+import { type DoneHow, FieldEditor, referenceLabels } from '../fields/FieldEditor.tsx';
 import { FieldValue, NUMERIC } from '../fields/FieldValue.tsx';
 import { FieldIcon } from '../fields/icons.tsx';
-import { referenceLabels } from '../fields/ref-utils.ts';
 
 const BulkBar = lazy(() => import('../actions/BulkBar.tsx').then((m) => ({ default: m.BulkBar })));
-const FieldEditor = lazy(() => import('../fields/FieldEditor.tsx').then((m) => ({ default: m.FieldEditor })));
 
 import { changedAt, isFresh, useRecordEditor } from '../mutations.ts';
 import { usePeek, usePeekSequence } from '../peek.tsx';
@@ -77,7 +75,6 @@ import { recordTitle } from '../util.ts';
 import { count, TOTAL_WORDS } from '../words.ts';
 import { arrange, defaultWidth, useColumnPrefs } from './columns.ts';
 import { useInfiniteRecords } from './data.ts';
-import { coerce, parseTsv } from './paste.ts';
 
 type Column = ResolvedField & { width?: number; pinned?: boolean };
 
@@ -527,6 +524,7 @@ export function Grid({
 		const text = e.clipboardData.getData('text/plain');
 		if (!text) return;
 		e.preventDefault();
+		const { coerce, parseTsv } = await import('./paste.ts');
 		const block = parseTsv(text);
 		const problems: string[] = [];
 		let changedCount = 0;
@@ -1091,17 +1089,15 @@ const GridRow = memo(function GridRow({
 									(c.type === 'longText' || c.type === 'richText') && 'w-[max(100%,320px)]',
 								)}
 							>
-								<Suspense fallback={<Skeleton className="h-full w-full" />}>
-									<FieldEditor
-										bare
-										field={c}
-										value={row[c.name]}
-										labels={referenceLabels(row[c.name])}
-										initialText={editingText}
-										onChange={actions.change}
-										onDone={actions.done}
-									/>
-								</Suspense>
+								<FieldEditor
+									bare
+									field={c}
+									value={row[c.name]}
+									labels={referenceLabels(row[c.name])}
+									initialText={editingText}
+									onChange={actions.change}
+									onDone={actions.done}
+								/>
 							</div>
 						) : ci === 0 ? (
 							<span className="flex min-w-0 flex-1 items-center gap-1.5">

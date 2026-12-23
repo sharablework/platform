@@ -4,29 +4,15 @@
  */
 import type { ResolvedField } from '@sharablework/metadata';
 import { recordTypeForTable, useRecords } from '@sharablework/renderer';
-import {
-	Checkbox,
-	Combobox,
-	cn,
-	DateInput,
-	Field,
-	Input,
-	NumberInput,
-	Skeleton,
-	Switch,
-	Textarea,
-} from '@sharablework/ui';
+import { Checkbox, Combobox, cn, DateInput, Field, Input, NumberInput, Switch, Textarea } from '@sharablework/ui';
 import { type KeyboardEvent, lazy, Suspense, useMemo, useState } from 'react';
-import { ComponentFrame } from '../ComponentFrame.tsx';
 import { useOptionalRuntimeEnv, useRuntimeEnv } from '../env.tsx';
 import { optionColor } from './FieldValue.tsx';
 import { referenceIds, referenceLabels } from './ref-utils.ts';
 
 export { referenceIds, referenceLabels };
 
-const FileFieldEditor = lazy(() => import('./RichFields.tsx').then((m) => ({ default: m.FileFieldEditor })));
-const RichTextFieldEditor = lazy(() => import('./RichFields.tsx').then((m) => ({ default: m.RichTextFieldEditor })));
-const JsonFieldEditor = lazy(() => import('./RichFields.tsx').then((m) => ({ default: m.JsonFieldEditor })));
+const ComponentFrame = lazy(() => import('../ComponentFrame.tsx').then((m) => ({ default: m.ComponentFrame })));
 
 export type DoneHow = 'enter' | 'tab' | 'shift-tab' | 'escape' | 'blur' | 'picked';
 
@@ -57,12 +43,14 @@ export function FieldEditor(props: FieldEditorProps) {
 	// A field with its own editor (§9.4): a UI component in its sandbox.
 	if (f.editor && env?.runtime.components?.[f.editor] && !props.disabled && !f.unavailable) {
 		const frame = (
-			<ComponentFrame
-				name={f.editor}
-				field={{ name: f.name, label: f.label, type: f.type, required: Boolean(props.required) }}
-				value={props.value}
-				onChange={(v) => props.onChange(v)}
-			/>
+			<Suspense fallback={null}>
+				<ComponentFrame
+					name={f.editor}
+					field={{ name: f.name, label: f.label, type: f.type, required: Boolean(props.required) }}
+					value={props.value}
+					onChange={(v) => props.onChange(v)}
+				/>
+			</Suspense>
 		);
 		if (props.bare) return frame;
 		return (
@@ -163,7 +151,8 @@ function Editor({
 					onBlur={blur}
 				/>
 			);
-		case 'longText': {
+		case 'longText':
+		case 'richText': {
 			const text = value && typeof value === 'object' ? (value as { value: string }).value : str(value);
 			return (
 				<Textarea
@@ -175,37 +164,6 @@ function Editor({
 					onKeyDown={(e) => keys(e, true)}
 					onBlur={blur}
 				/>
-			);
-		}
-		case 'richText': {
-			const text = value && typeof value === 'object' ? (value as { value: string }).value : str(value);
-			if (bare) {
-				return (
-					<Textarea
-						{...common}
-						rows={3}
-						className="min-h-24 rounded-none border-0 shadow-ui-lg focus:ring-0"
-						defaultValue={initialText ?? text}
-						onChange={(e) => onChange(textOrNull(e.target.value))}
-						onKeyDown={(e) => keys(e, true)}
-						onBlur={blur}
-					/>
-				);
-			}
-			return (
-				<Suspense fallback={<Skeleton className="h-32 w-full" />}>
-					<RichTextFieldEditor
-						id={ids.id}
-						describedBy={ids.describedBy}
-						invalid={ids.invalid}
-						disabled={disabled}
-						autoFocus={focus}
-						inline={inline}
-						value={initialText ?? text}
-						onChange={(v) => onChange(v)}
-						onDone={(how) => onDone?.(how)}
-					/>
-				</Suspense>
 			);
 		}
 		case 'number':
@@ -326,37 +284,6 @@ function Editor({
 					required={required}
 					ids={ids}
 				/>
-			);
-		case 'file':
-			return (
-				<Suspense fallback={<Skeleton className="h-20 w-full" />}>
-					<FileFieldEditor
-						field={f}
-						value={value}
-						onChange={onChange}
-						onDone={(how) => onDone?.(how)}
-						disabled={disabled}
-						invalid={ids.invalid}
-						id={ids.id}
-						describedBy={ids.describedBy}
-					/>
-				</Suspense>
-			);
-		case 'json':
-			return (
-				<Suspense fallback={<Skeleton className="h-28 w-full" />}>
-					<JsonFieldEditor
-						id={ids.id}
-						describedBy={ids.describedBy}
-						invalid={ids.invalid}
-						disabled={disabled}
-						autoFocus={focus}
-						inline={inline}
-						value={value}
-						onChange={(v) => onChange(v)}
-						onDone={(how) => onDone?.(how)}
-					/>
-				</Suspense>
 			);
 		default:
 			return (

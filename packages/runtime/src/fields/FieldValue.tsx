@@ -12,17 +12,12 @@ import {
 	type Tone,
 } from '@sharablework/metadata';
 import { recordTypeForTable } from '@sharablework/renderer';
-import { Avatar, Chip, cn, Progress, relativeDay, Skeleton, Tooltip } from '@sharablework/ui';
+import { Avatar, Chip, cn, Progress, relativeDay, Tooltip } from '@sharablework/ui';
 import { IconCheck, IconFile, IconLock, IconMail, IconPhone } from '@tabler/icons-react';
-import { lazy, Suspense } from 'react';
 import { Link } from 'react-router';
 import { useRuntimeEnv } from '../env.tsx';
 import { PeekLink, parsePeek } from '../peek.tsx';
 import { useRendered } from './renderers.ts';
-
-const FileFieldDetail = lazy(() => import('./RichFields.tsx').then((m) => ({ default: m.FileFieldDetail })));
-const RichTextFieldDetail = lazy(() => import('./RichFields.tsx').then((m) => ({ default: m.RichTextFieldDetail })));
-const JsonFieldDetail = lazy(() => import('./RichFields.tsx').then((m) => ({ default: m.JsonFieldDetail })));
 
 function stripMarkdown(text: string): string {
 	return text
@@ -109,19 +104,10 @@ export function FieldValue({
 					},
 				});
 	if (d.isEmpty) return <span className={cn('text-muted/70', className)}>—</span>;
-	// Rich field types in detail & compact modes (unless overridden by a custom render function or masked).
+	// Compact rich field formatting (detail-view rich viewers are rendered inside lazy-loaded Detail.tsx).
 	if (!custom && !field.mask) {
 		if (field.type === 'file' && value && typeof value === 'object' && 'id' in (value as object)) {
 			const file = value as { id: string; name?: string };
-			if (!compact) {
-				return (
-					<div className={cn('min-w-0', className)}>
-						<Suspense fallback={<Skeleton className="h-12 w-48" />}>
-							<FileFieldDetail value={value} />
-						</Suspense>
-					</div>
-				);
-			}
 			const href = `${env.source.base}/_files/${encodeURIComponent(file.id)}?download=1`;
 			return (
 				<a
@@ -137,32 +123,14 @@ export function FieldValue({
 				</a>
 			);
 		}
-		if (field.type === 'richText') {
+		if (field.type === 'richText' && compact) {
 			const raw =
 				typeof value === 'object' && value && 'value' in value
 					? String((value as { value: unknown }).value)
 					: String(value);
-			if (!compact) {
-				return (
-					<div className={cn('min-w-0', className)}>
-						<Suspense fallback={<Skeleton className="h-10 w-full" />}>
-							<RichTextFieldDetail text={raw} />
-						</Suspense>
-					</div>
-				);
-			}
 			return <span className={cn('min-w-0 truncate', className)}>{stripMarkdown(raw)}</span>;
 		}
-		if (field.type === 'json') {
-			if (!compact) {
-				return (
-					<div className={cn('min-w-0 w-full', className)}>
-						<Suspense fallback={<Skeleton className="h-12 w-full" />}>
-							<JsonFieldDetail value={value} />
-						</Suspense>
-					</div>
-				);
-			}
+		if (field.type === 'json' && compact) {
 			return (
 				<span className={cn('min-w-0 truncate font-mono text-xs text-muted', className)}>{compactJson(value)}</span>
 			);

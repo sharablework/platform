@@ -20,7 +20,7 @@ import type { AppRuntime } from '@sharablework/renderer';
 import { Button, Dialog, DialogContent, DialogFooter } from '@sharablework/ui';
 import { IconArrowLeft, IconArrowRight } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
-import { FieldEditor } from '../fields/FieldEditor.tsx';
+import { RichFieldEditor as FieldEditor } from '../fields/RichFieldEditor.tsx';
 
 type Action = NonNullable<AppRuntime['actions']>[number];
 
