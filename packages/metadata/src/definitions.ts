@@ -155,7 +155,48 @@ export type RecordTypeDef = z.infer<typeof RecordTypeDef>;
 /** A block's heading on the page ("Open deals", "Pipeline by stage"). */
 const BlockTitle = { title: z.string().optional() };
 
-export const Block = z.discriminatedUnion('kind', [
+export const CHART_KINDS = [
+	'bar',
+	'horizontalBar',
+	'stackedBar',
+	'line',
+	'area',
+	'pie',
+	'donut',
+	'scatter',
+	'combo',
+	'funnel',
+] as const;
+export const ChartKind = z.enum(CHART_KINDS);
+export type ChartKind = z.infer<typeof ChartKind>;
+
+export const CalloutTone = z.enum(['neutral', 'info', 'success', 'warning', 'danger']);
+export type CalloutTone = z.infer<typeof CalloutTone>;
+
+/** Where a button on an `actions` or `callout` block goes. */
+export const PageActionTarget = z.discriminatedUnion('kind', [
+	z.object({ kind: z.literal('view'), view: z.string().min(1) }),
+	z.object({ kind: z.literal('page'), page: z.string().min(1) }),
+	z.object({ kind: z.literal('create'), recordType: z.string().min(1) }),
+	z.object({ kind: z.literal('action'), action: z.string().min(1) }),
+	z.object({
+		kind: z.literal('url'),
+		url: z
+			.string()
+			.url()
+			.refine((u) => /^https?:\/\//i.test(u), 'Links must use http:// or https://.'),
+	}),
+]);
+export type PageActionTarget = z.infer<typeof PageActionTarget>;
+
+export const PageActionItem = z.object({
+	label: z.string().min(1),
+	variant: z.enum(['primary', 'secondary', 'soft']).optional(),
+	target: PageActionTarget,
+});
+export type PageActionItem = z.infer<typeof PageActionItem>;
+
+const LEAF_BLOCK_OPTIONS = [
 	z.object({
 		kind: z.literal('view'),
 		view: z.string(),
@@ -174,14 +215,18 @@ export const Block = z.discriminatedUnion('kind', [
 		measure: z.string(),
 		format: z.enum(['number', 'currency', 'percent']).optional(),
 		compare: z.object({ query: z.string(), measure: z.string() }).optional(),
+		/** Optional numeric target/goal shown as a progress bar under the KPI. */
+		target: z.number().positive().optional(),
 		...BlockTitle,
 	}),
 	z.object({
 		kind: z.literal('chart'),
 		query: z.string(),
-		chart: z.enum(['bar', 'line', 'area', 'pie', 'donut', 'scatter']),
+		chart: ChartKind,
 		x: z.string(),
 		series: z.array(z.string()),
+		/** Optional target/threshold line drawn across bar, line, area, or combo charts. */
+		referenceLine: z.object({ value: z.number(), label: z.string().optional() }).optional(),
 		/**
 		 * Page cross-filtering (Phase 11d): clicking a bar/slice toggles `?f.<selectParam>=<value>`,
 		 * filtering sibling lists, metrics, charts, and tables on the same page.
@@ -193,9 +238,69 @@ export const Block = z.discriminatedUnion('kind', [
 	z.object({ kind: z.literal('markdown'), content: z.string() }),
 	z.object({ kind: z.literal('image'), file: z.string(), alt: z.string() }),
 	z.object({
+		kind: z.literal('callout'),
+		tone: CalloutTone.optional(),
+		content: z.string().min(1),
+		action: PageActionItem.optional(),
+		...BlockTitle,
+	}),
+	z.object({
+		kind: z.literal('actions'),
+		items: z.array(PageActionItem).min(1),
+		...BlockTitle,
+	}),
+	z.object({
+		kind: z.literal('detail'),
+		/** Data type whose selected record is displayed inline (master-detail split). */
+		recordType: z.string().min(1),
+		/** Page parameter holding the selected record id (`?f.<param>=<id>`, e.g. from a list block's `selectParam`). */
+		param: ApiName,
+		emptyTitle: z.string().optional(),
+		...BlockTitle,
+	}),
+	z.object({
 		kind: z.literal('component'),
 		component: z.string(),
 		props: z.record(z.string(), z.unknown()).optional(),
+		...BlockTitle,
+	}),
+] as const;
+
+export const LeafBlock = z.discriminatedUnion('kind', LEAF_BLOCK_OPTIONS);
+export type LeafBlock = z.infer<typeof LeafBlock>;
+
+const ContainerCell = z.object({
+	span: z.number().int().min(1).max(12),
+	block: LeafBlock,
+});
+
+export const Block = z.discriminatedUnion('kind', [
+	...LEAF_BLOCK_OPTIONS,
+	z.object({
+		kind: z.literal('tabs'),
+		tabs: z
+			.array(
+				z.object({
+					id: ApiName,
+					label: z.string().min(1),
+					blocks: z.array(ContainerCell),
+				}),
+			)
+			.min(1),
+		...BlockTitle,
+	}),
+	z.object({
+		kind: z.literal('accordion'),
+		items: z
+			.array(
+				z.object({
+					id: ApiName,
+					label: z.string().min(1),
+					defaultOpen: z.boolean().optional(),
+					blocks: z.array(ContainerCell),
+				}),
+			)
+			.min(1),
 		...BlockTitle,
 	}),
 ]);
@@ -285,7 +390,15 @@ export const ListViewDef = z.object({
 	quickSearch: z.array(z.string()).optional(),
 	sort: z.array(SortSpec).optional(),
 	groupBy: z.string().optional(),
-	board: z.object({ groupField: z.string() }).optional(),
+	board: z
+		.object({
+			groupField: z.string(),
+			/** Optional aggregate shown in each Kanban column header (e.g. sum of deal amount per stage). */
+			aggregate: z.object({ field: z.string(), fn: TotalFn }).optional(),
+			/** Optional per-column card count limits (option value → max cards before warning highlight). */
+			wipLimits: z.record(z.string(), z.number().int().positive()).optional(),
+		})
+		.optional(),
 	calendar: z.object({ startField: z.string(), endField: z.string().optional() }).optional(),
 	pageSize: z.number().int().min(1).max(500).optional(),
 	rowActions: z.array(ActionRef).optional(),

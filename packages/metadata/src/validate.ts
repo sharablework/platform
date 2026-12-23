@@ -674,6 +674,17 @@ export function validateView(view: ViewDef, ctx: DefinitionContext): PathError[]
 						code: 'invalid',
 						message: 'A board groups by a single-choice field.',
 					});
+				if (view.board.aggregate) {
+					need('board.aggregate.field', view.board.aggregate.field);
+					const af = byName.get(view.board.aggregate.field);
+					if (af && !['number', 'currency', 'percent'].includes(af.type)) {
+						errors.push({
+							path: 'board.aggregate.field',
+							code: 'invalid',
+							message: `'${af.label}' must be a number, money or percent field to total on a board.`,
+						});
+					}
+				}
 			}
 		}
 		if (view.modes.includes('calendar')) {
@@ -969,7 +980,13 @@ export function validatePage(page: PageDef, ctx: DefinitionContext): PathError[]
 	if (page.audience)
 		page.layout.rows.forEach((row, ri) => {
 			row.cells.forEach((cell, ci) => {
-				if (cell.block && cell.block.kind !== 'form' && cell.block.kind !== 'markdown' && cell.block.kind !== 'image')
+				if (
+					cell.block &&
+					cell.block.kind !== 'form' &&
+					cell.block.kind !== 'markdown' &&
+					cell.block.kind !== 'image' &&
+					cell.block.kind !== 'callout'
+				)
 					errors.push({
 						path: `layout.rows.${ri}.cells.${ci}.block`,
 						code: 'reads_on_shared_page',
@@ -981,65 +998,120 @@ export function validatePage(page: PageDef, ctx: DefinitionContext): PathError[]
 	const columnsOf = (q: QueryDef) =>
 		new Set([...(q.groupBy ?? []).map((g) => g.field), ...q.measures.map((m) => m.name)]);
 	const measuresOf = (q: QueryDef) => new Set(q.measures.map((m) => m.name));
+	const checkTarget = (
+		target:
+			| { kind: 'view'; view: string }
+			| { kind: 'page'; page: string }
+			| { kind: 'create'; recordType: string }
+			| { kind: 'action'; action: string }
+			| { kind: 'url'; url: string },
+		at: string,
+	) => {
+		if (target.kind === 'view' && !ctx.view(target.view))
+			errors.push({ path: `${at}.view`, code: 'unknown_view', message: `Unknown view '${target.view}'.` });
+		if (target.kind === 'create' && !ctx.recordType(target.recordType))
+			errors.push({
+				path: `${at}.recordType`,
+				code: 'unknown_record_type',
+				message: `Unknown record type '${target.recordType}'.`,
+			});
+	};
+	const checkBlock = (b: PageDef['layout']['rows'][number]['cells'][number]['block'], at: string) => {
+		if (!b) return;
+		const query = (name: string, path: string) => {
+			const q = ctx.query?.(name);
+			if (!q) errors.push({ path, code: 'unknown_query', message: `Unknown query '${name}'.` });
+			return q;
+		};
+		if (b.kind === 'metric') {
+			const q = query(b.query, `${at}.query`);
+			if (q && !measuresOf(q).has(b.measure))
+				errors.push({
+					path: `${at}.measure`,
+					code: 'unknown_measure',
+					message: `The query has no measure '${b.measure}'.`,
+				});
+			if (b.compare) {
+				const c = query(b.compare.query, `${at}.compare.query`);
+				if (c && !measuresOf(c).has(b.compare.measure))
+					errors.push({
+						path: `${at}.compare.measure`,
+						code: 'unknown_measure',
+						message: `The query has no measure '${b.compare.measure}'.`,
+					});
+			}
+		}
+		if (b.kind === 'chart') {
+			const q = query(b.query, `${at}.query`);
+			if (q) {
+				const cols = columnsOf(q);
+				if (!cols.has(b.x))
+					errors.push({ path: `${at}.x`, code: 'unknown_column', message: `The query has no column '${b.x}'.` });
+				b.series.forEach((s, si) => {
+					if (!measuresOf(q).has(s))
+						errors.push({
+							path: `${at}.series.${si}`,
+							code: 'unknown_measure',
+							message: `The query has no measure '${s}'.`,
+						});
+				});
+			}
+		}
+		if (b.kind === 'table') query(b.query, `${at}.query`);
+		if (b.kind === 'component' && ctx.components) {
+			const bad = slotProblem(ctx.components, b.component, ['block', 'page'], 'a block on a page');
+			if (bad) errors.push({ path: `${at}.component`, ...bad });
+		}
+		if (b.kind === 'view') {
+			const v = ctx.view(b.view);
+			if (!v || v.kind !== 'list')
+				errors.push({ path: `${at}.view`, code: 'unknown_view', message: `Unknown list '${b.view}'.` });
+		}
+		if (b.kind === 'form') {
+			const v = ctx.view(b.formView);
+			if (!v || v.kind !== 'form')
+				errors.push({ path: `${at}.formView`, code: 'unknown_view', message: `Unknown form '${b.formView}'.` });
+		}
+		if (b.kind === 'detail') {
+			if (!ctx.recordType(b.recordType))
+				errors.push({
+					path: `${at}.recordType`,
+					code: 'unknown_record_type',
+					message: `Unknown record type '${b.recordType}'.`,
+				});
+		}
+		if (b.kind === 'callout' && b.action) checkTarget(b.action.target, `${at}.action.target`);
+		if (b.kind === 'actions') {
+			b.items.forEach((it, ii) => {
+				checkTarget(it.target, `${at}.items.${ii}.target`);
+			});
+		}
+		if (b.kind === 'tabs') {
+			const seen = new Set<string>();
+			b.tabs.forEach((t, ti) => {
+				if (seen.has(t.id))
+					errors.push({ path: `${at}.tabs.${ti}.id`, code: 'duplicate', message: `Duplicate tab id '${t.id}'.` });
+				seen.add(t.id);
+				t.blocks.forEach((cell, bi) => {
+					checkBlock(cell.block, `${at}.tabs.${ti}.blocks.${bi}.block`);
+				});
+			});
+		}
+		if (b.kind === 'accordion') {
+			const seen = new Set<string>();
+			b.items.forEach((it, ii) => {
+				if (seen.has(it.id))
+					errors.push({ path: `${at}.items.${ii}.id`, code: 'duplicate', message: `Duplicate section id '${it.id}'.` });
+				seen.add(it.id);
+				it.blocks.forEach((cell, bi) => {
+					checkBlock(cell.block, `${at}.items.${ii}.blocks.${bi}.block`);
+				});
+			});
+		}
+	};
 	page.layout.rows.forEach((row, ri) => {
 		row.cells.forEach((cell, ci) => {
-			const b = cell.block;
-			const at = `layout.rows.${ri}.cells.${ci}.block`;
-			if (!b) return;
-			const query = (name: string, path: string) => {
-				const q = ctx.query?.(name);
-				if (!q) errors.push({ path, code: 'unknown_query', message: `Unknown query '${name}'.` });
-				return q;
-			};
-			if (b.kind === 'metric') {
-				const q = query(b.query, `${at}.query`);
-				if (q && !measuresOf(q).has(b.measure))
-					errors.push({
-						path: `${at}.measure`,
-						code: 'unknown_measure',
-						message: `The query has no measure '${b.measure}'.`,
-					});
-				if (b.compare) {
-					const c = query(b.compare.query, `${at}.compare.query`);
-					if (c && !measuresOf(c).has(b.compare.measure))
-						errors.push({
-							path: `${at}.compare.measure`,
-							code: 'unknown_measure',
-							message: `The query has no measure '${b.compare.measure}'.`,
-						});
-				}
-			}
-			if (b.kind === 'chart') {
-				const q = query(b.query, `${at}.query`);
-				if (q) {
-					const cols = columnsOf(q);
-					if (!cols.has(b.x))
-						errors.push({ path: `${at}.x`, code: 'unknown_column', message: `The query has no column '${b.x}'.` });
-					b.series.forEach((s, si) => {
-						if (!measuresOf(q).has(s))
-							errors.push({
-								path: `${at}.series.${si}`,
-								code: 'unknown_measure',
-								message: `The query has no measure '${s}'.`,
-							});
-					});
-				}
-			}
-			if (b.kind === 'table') query(b.query, `${at}.query`);
-			if (b.kind === 'component' && ctx.components) {
-				const bad = slotProblem(ctx.components, b.component, ['block', 'page'], 'a block on a page');
-				if (bad) errors.push({ path: `${at}.component`, ...bad });
-			}
-			if (b.kind === 'view') {
-				const v = ctx.view(b.view);
-				if (!v || v.kind !== 'list')
-					errors.push({ path: `${at}.view`, code: 'unknown_view', message: `Unknown list '${b.view}'.` });
-			}
-			if (b.kind === 'form') {
-				const v = ctx.view(b.formView);
-				if (!v || v.kind !== 'form')
-					errors.push({ path: `${at}.formView`, code: 'unknown_view', message: `Unknown form '${b.formView}'.` });
-			}
+			checkBlock(cell.block, `layout.rows.${ri}.cells.${ci}.block`);
 		});
 	});
 	return errors;

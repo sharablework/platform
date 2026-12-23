@@ -17,7 +17,14 @@ import {
 	useSensor,
 	useSensors,
 } from '@dnd-kit/core';
-import { andFilters, type Filter, type ResolvedRecordType } from '@sharablework/metadata';
+import {
+	andFilters,
+	displayText,
+	type Filter,
+	formatValue,
+	type ResolvedRecordType,
+	type TotalFn,
+} from '@sharablework/metadata';
 import { type RecordRow, useRecords } from '@sharablework/renderer';
 import {
 	Button,
@@ -127,16 +134,33 @@ function useOptimisticField(rawRows: RecordRow[], fieldName: string) {
 	return { rows, pending, begin, finish };
 }
 
+/** Compute an aggregate (`sum`, `avg`, `min`, `max`) for a Kanban board column's cards. */
+export function computeBoardAggregate(rows: RecordRow[], field: string, fn: TotalFn): number | undefined {
+	const nums = rows.map((r) => r[field]).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+	if (!nums.length) return undefined;
+	if (fn === 'sum') return nums.reduce((a, b) => a + b, 0);
+	if (fn === 'avg') return nums.reduce((a, b) => a + b, 0) / nums.length;
+	if (fn === 'min') return Math.min(...nums);
+	return Math.max(...nums);
+}
+
 /** Columns per option of a choice field; drag a card to another column to change it (§7.9.1). */
 export function BoardMode({
 	rt,
 	groupField,
+	aggregate,
+	wipLimits,
 	filter,
 	search,
 	highlight,
-}: Omit<ModeProps, 'empty' | 'sort'> & { groupField: string }) {
+}: Omit<ModeProps, 'empty' | 'sort'> & {
+	groupField: string;
+	aggregate?: { field: string; fn: TotalFn };
+	wipLimits?: Record<string, number>;
+}) {
 	const env = useRuntimeEnv();
 	const field = rt.fields.find((f) => f.name === groupField);
+	const aggField = aggregate ? rt.fields.find((f) => f.name === aggregate.field) : undefined;
 	const q = useRecords(env.source, rt.name, { filter, search: search || undefined, limit: 500 });
 	const editor = useRecordEditor(rt);
 	const motion = useMotionSettings();
@@ -229,15 +253,33 @@ export function BoardMode({
 				{columns.map((col) => {
 					const items = byColumn(col.value);
 					if (col.value === '' && items.length === 0) return null;
+					const aggValue =
+						aggregate && aggField ? computeBoardAggregate(items, aggField.name, aggregate.fn) : undefined;
+					const wipLimit = wipLimits?.[col.value];
+					const overWip = wipLimit !== undefined && items.length > wipLimit;
 					return (
 						<BoardColumn key={col.value} id={col.value} label={col.label} disabled={!canMove}>
-							<div className="mb-2 flex items-center justify-between gap-2 px-1">
-								<Chip color={col.color} dot>
-									{col.label}
-								</Chip>
-								<span className="text-xs font-medium tabular text-muted">
-									<CountUp value={items.length} format={String} />
-								</span>
+							<div className="mb-2 flex flex-col gap-1 px-1">
+								<div className="flex items-center justify-between gap-2">
+									<Chip color={col.color} dot>
+										{col.label}
+									</Chip>
+									<span
+										className={cn(
+											'text-xs font-medium tabular',
+											overWip ? 'rounded bg-danger-soft px-1.5 py-px text-danger-text' : 'text-muted',
+										)}
+										title={overWip ? `Over WIP limit of ${wipLimit}` : undefined}
+									>
+										<CountUp value={items.length} format={String} />
+										{wipLimit !== undefined && ` / ${wipLimit}`}
+									</span>
+								</div>
+								{aggValue !== undefined && aggField && (
+									<div className="text-xs font-medium tabular text-muted">
+										{displayText(formatValue(aggField, aggValue))}
+									</div>
+								)}
 							</div>
 							<div className="flex min-h-16 flex-col gap-2">
 								{rt.operations.create && col.value !== '' && (

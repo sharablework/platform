@@ -362,11 +362,16 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 			sub: page.kind === 'dashboard' ? 'Dashboard' : page.kind === 'site' ? 'Web page' : 'Page',
 			summary: [{ label: 'Blocks', value: String(cells.filter((c) => c.block).length) }],
 		});
-		for (const c of cells) {
-			const b = c.block;
-			if (!b) continue;
+		const allPageBlocks = cells.flatMap((c) => {
+			if (!c.block) return [];
+			if (c.block.kind === 'tabs') return c.block.tabs.flatMap((t) => t.blocks.map((x) => x.block));
+			if (c.block.kind === 'accordion') return c.block.items.flatMap((it) => it.blocks.map((x) => x.block));
+			return [c.block];
+		});
+		for (const b of allPageBlocks) {
 			if (b.kind === 'view') wire(`page:${name}`, `view:${b.view}`);
 			if (b.kind === 'form') wire(`page:${name}`, `view:${b.formView}`);
+			if (b.kind === 'detail') wire(`page:${name}`, `recordType:${b.recordType}`);
 			if (b.kind === 'component' && blocks.some((x) => x.ref === `component:${b.component}`))
 				wire(`page:${name}`, `component:${b.component}`);
 			if (b.kind === 'metric' || b.kind === 'chart' || b.kind === 'table') {

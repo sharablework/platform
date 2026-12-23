@@ -75,7 +75,17 @@ export function mapViewFields(
 			...(view.quickSearch ? { quickSearch: view.quickSearch.map(map) } : {}),
 			...(view.sort ? { sort: view.sort.map((s) => ({ ...s, field: map(s.field) })) } : {}),
 			...(view.groupBy ? { groupBy: map(view.groupBy) } : {}),
-			...(view.board ? { board: { groupField: map(view.board.groupField) } } : {}),
+			...(view.board
+				? {
+						board: {
+							...view.board,
+							groupField: map(view.board.groupField),
+							...(view.board.aggregate
+								? { aggregate: { ...view.board.aggregate, field: map(view.board.aggregate.field) } }
+								: {}),
+						},
+					}
+				: {}),
 			...(view.highlights
 				? { highlights: view.highlights.map((h) => ({ ...h, when: mapFilterFields(h.when, map) })) }
 				: {}),

@@ -14,6 +14,7 @@ export interface RuntimeEnv {
 	newPath(recordType: string): string;
 	editPath(recordType: string, id: string): string;
 	viewPath(view: string): string;
+	pagePath(page: string): string;
 	/** Design mode (builders, on the preview): what is selected for editing, and how to select something else. */
 	design?: {
 		target?: DesignTarget;
@@ -90,6 +91,7 @@ export function makeEnv(runtime: AppRuntime, source: RecordSource, root: string)
 		newPath: (rt) => `${root}/r/${rt}/new`,
 		editPath: (rt, id) => `${root}/r/${rt}/${id}/edit`,
 		viewPath: (v) => `${root}/v/${v}`,
+		pagePath: (p) => `${root}/pg/${p}`,
 		prefsKey: `sharable:${source.key}`,
 	};
 }

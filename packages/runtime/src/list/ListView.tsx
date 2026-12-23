@@ -293,7 +293,15 @@ export function ListView({
 			)}
 			<Suspense fallback={null}>
 				{mode === 'board' && view.board && (
-					<BoardMode rt={rt} groupField={view.board.groupField} filter={filter} search={search} highlight={highlight} />
+					<BoardMode
+						rt={rt}
+						groupField={view.board.groupField}
+						aggregate={view.board.aggregate}
+						wipLimits={view.board.wipLimits}
+						filter={filter}
+						search={search}
+						highlight={highlight}
+					/>
 				)}
 				{mode === 'calendar' && view.calendar && (
 					<CalendarMode
