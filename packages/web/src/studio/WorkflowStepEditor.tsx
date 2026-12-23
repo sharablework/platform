@@ -30,6 +30,7 @@ import {
 } from '@mantine/core';
 import {
 	type ActionInput,
+	type AiOutputField,
 	deriveWorkflowCapabilities,
 	describeCondition,
 	describeWorkflowSteps,
@@ -40,6 +41,7 @@ import {
 	type ResolvedRecordType,
 	type StepValue,
 	type WorkflowStep,
+	workflowNeedsAi,
 } from '@sharablework/metadata';
 import {
 	IconAlertCircle,
@@ -59,6 +61,7 @@ import {
 	IconPlus,
 	IconRepeat,
 	IconSearch,
+	IconSparkles,
 	IconTrash,
 	IconVariable,
 	IconWebhook,
@@ -88,8 +91,9 @@ type ValueMode = 'literal' | 'ref' | 'context' | 'template' | 'cel';
 
 interface PriorStepInfo {
 	id: string;
-	kind: 'find' | 'record';
+	kind: 'find' | 'record' | 'ai';
 	recordType?: string;
+	outputFields?: string[];
 }
 
 interface StepContext {
@@ -116,6 +120,7 @@ const STEP_META: Record<StepKind, { label: string; color: string; icon: ReactNod
 	createRecord: { label: 'Create a record', color: 'teal', icon: <IconPlus size={14} /> },
 	deleteRecord: { label: 'Delete a record', color: 'red', icon: <IconTrash size={14} /> },
 	findRecords: { label: 'Find records', color: 'indigo', icon: <IconSearch size={14} /> },
+	ai: { label: 'Ask AI', color: 'pink', icon: <IconSparkles size={14} /> },
 	if: { label: 'If condition matches', color: 'grape', icon: <IconGitBranch size={14} /> },
 	forEach: { label: 'For each item', color: 'violet', icon: <IconRepeat size={14} /> },
 	sendNotification: { label: 'Send a notification', color: 'orange', icon: <IconBell size={14} /> },
@@ -250,6 +255,14 @@ function summarizeStep(step: WorkflowStep, ctx: StepContext): string {
 			const cond = step.filter && rt ? describeCondition(step.filter, rt.fields) : 'all matching';
 			return `Find ${rt?.pluralLabel ?? rtLabel(step.recordType)} (${cond})`;
 		}
+		case 'ai': {
+			const fields = Object.keys(step.output ?? {});
+			const attCount = step.attachments?.length ?? 0;
+			const attText = attCount ? ` · ${attCount} file${attCount === 1 ? '' : 's'}` : '';
+			return fields.length
+				? `Extract ${fields.join(', ')}${attText}`
+				: `${previewStepValue(step.prompt, ctx)}${attText}`;
+		}
 		case 'forEach':
 			return `Repeat ${step.steps.length} ${step.steps.length === 1 ? 'step' : 'steps'} over ${previewStepValue(step.over, ctx)}`;
 		case 'if': {
@@ -284,6 +297,18 @@ function makeStarterStep(kind: StepKind, ctx: StepContext): WorkflowStep {
 			let n = 1;
 			while (taken.has(`found_${n}`)) n++;
 			return { step: 'findRecords', id: `found_${n}`, recordType: rtName, limit: 100 };
+		}
+		case 'ai': {
+			const taken = new Set(ctx.priorSteps.map((s) => s.id));
+			let n = 1;
+			while (taken.has(`ai_${n}`)) n++;
+			const fileField = defaultRt?.fields.find((f) => f.type === 'file');
+			return {
+				step: 'ai',
+				id: `ai_${n}`,
+				prompt: 'Analyze the attached file and summarize the key details.',
+				...(fileField ? { attachments: [{ ref: `record.${fileField.name}` }] } : {}),
+			};
 		}
 		case 'forEach': {
 			const lastFind = [...ctx.priorSteps].reverse().find((s) => s.kind === 'find');
@@ -368,6 +393,18 @@ function cleanStep(s: WorkflowStep): WorkflowStep {
 			if (s.filter) out.filter = s.filter;
 			if (s.sort?.length) out.sort = s.sort;
 			if (typeof s.limit === 'number') out.limit = s.limit;
+			return out;
+		}
+		case 'ai': {
+			const out: WorkflowStep = {
+				step: 'ai',
+				id: s.id.trim() || 'ai_1',
+				prompt: s.prompt,
+			};
+			if (s.system !== undefined && s.system !== '') out.system = s.system;
+			if (s.attachments?.length) out.attachments = s.attachments;
+			if (s.output && Object.keys(s.output).length > 0) out.output = s.output;
+			if (typeof s.maxTokens === 'number') out.maxTokens = s.maxTokens;
 			return out;
 		}
 		case 'forEach':
@@ -490,6 +527,7 @@ export function WorkflowStepEditor({
 
 	const cleanedSteps = useMemo(() => steps.map(cleanStep), [steps]);
 	const derivedCaps = useMemo(() => deriveWorkflowCapabilities(cleanedSteps, triggerRts), [cleanedSteps, triggerRts]);
+	const needsAi = useMemo(() => workflowNeedsAi(cleanedSteps), [cleanedSteps]);
 
 	const labelOf = (name: string) => recordTypes[name]?.label ?? name.replace(/_/g, ' ');
 	const summaryLines = useMemo(() => describeWorkflowSteps(cleanedSteps, labelOf), [cleanedSteps, recordTypes]);
@@ -510,7 +548,7 @@ export function WorkflowStepEditor({
 
 		onSave({
 			steps: cleanedSteps,
-			capabilities: { ...fn.capabilities, data: derivedCaps },
+			capabilities: { ...fn.capabilities, data: derivedCaps, ...(needsAi ? { ai: true } : {}) },
 			when: when ?? null,
 			...(nextTrigger ? { trigger: nextTrigger } : {}),
 		});
@@ -648,6 +686,11 @@ export function WorkflowStepEditor({
 								{ops.map((o) => OPS_WORDS[o] ?? o).join(', ')} {labelOf(rt)}
 							</Badge>
 						))}
+						{needsAi && (
+							<Badge size="xs" variant="light" color="pink" leftSection={<IconSparkles size={11} />}>
+								AI
+							</Badge>
+						)}
 					</Group>
 					<Group gap="xs">
 						{dirty && (
@@ -689,6 +732,8 @@ function StepListEditor({
 		runningPriors.push([...acc]);
 		if (s.step === 'findRecords' && s.id) {
 			acc.push({ id: s.id, kind: 'find', recordType: s.recordType });
+		} else if (s.step === 'ai' && s.id) {
+			acc.push({ id: s.id, kind: 'ai', outputFields: Object.keys(s.output ?? {}) });
 		} else if ((s.step === 'createRecord' || s.step === 'updateRecord') && s.id) {
 			acc.push({ id: s.id, kind: 'record', recordType: s.recordType });
 		}
@@ -780,6 +825,12 @@ function StepListEditor({
 								</Menu.Item>
 							</>
 						)}
+
+						<Menu.Divider />
+						<Menu.Label>AI</Menu.Label>
+						<Menu.Item leftSection={<IconSparkles size={14} />} onClick={() => addStep('ai')}>
+							Ask AI (text, photo or PDF)
+						</Menu.Item>
 
 						<Menu.Divider />
 						<Menu.Label>People &amp; feedback</Menu.Label>
@@ -1154,6 +1205,8 @@ function StepCard({
 						{step.step === 'findRecords' && (
 							<FindRecordsStepForm step={step} recordTypeOptions={recordTypeOptions} ctx={ctx} onChange={onChange} />
 						)}
+
+						{step.step === 'ai' && <AiStepForm step={step} ctx={ctx} onChange={onChange} />}
 
 						{step.step === 'forEach' && <ForEachStepForm step={step} ctx={ctx} onChange={onChange} />}
 
@@ -1575,6 +1628,215 @@ function FindRecordsStepForm({
 	);
 }
 
+const AI_OUTPUT_TYPE_OPTIONS: { value: AiOutputField['type']; label: string }[] = [
+	{ value: 'text', label: 'Short text' },
+	{ value: 'longText', label: 'Long text' },
+	{ value: 'richText', label: 'Rich text / Markdown' },
+	{ value: 'number', label: 'Number' },
+	{ value: 'boolean', label: 'Yes / No' },
+	{ value: 'date', label: 'Date (YYYY-MM-DD)' },
+	{ value: 'select', label: 'Single choice' },
+	{ value: 'multiSelect', label: 'Multiple choices' },
+];
+
+/** Form for `ai`: prompt, optional image/PDF attachments, structured output fields, and advanced system/token options. */
+function AiStepForm({
+	step,
+	ctx,
+	onChange,
+}: {
+	step: Extract<WorkflowStep, { step: 'ai' }>;
+	ctx: StepContext;
+	onChange: (next: WorkflowStep) => void;
+}) {
+	const [showAdvanced, setShowAdvanced] = useState(Boolean(step.system || step.maxTokens));
+	const outputEntries = Object.entries(step.output ?? {});
+	const attachments = step.attachments ?? [];
+
+	const updateOutput = (entries: [string, AiOutputField][]) => {
+		const next: Record<string, AiOutputField> = {};
+		for (const [k, v] of entries) {
+			if (k) next[k] = v;
+		}
+		onChange({ ...step, output: Object.keys(next).length ? next : undefined });
+	};
+
+	const addOutputField = () => {
+		let n = outputEntries.length + 1;
+		while (step.output?.[`field_${n}`]) n++;
+		updateOutput([...outputEntries, [`field_${n}`, { type: 'text', description: '' }]]);
+	};
+
+	return (
+		<Stack gap="xs">
+			<TextInput
+				size="xs"
+				label="Save result as"
+				placeholder="e.g. extracted"
+				value={step.id}
+				onChange={(e) => onChange({ ...step, id: e.currentTarget.value })}
+			/>
+
+			<Stack gap={4}>
+				<Text size="xs" fw={500}>
+					Prompt
+				</Text>
+				<StepValuePicker
+					value={step.prompt}
+					onChange={(prompt) => onChange({ ...step, prompt })}
+					ctx={ctx}
+					placeholder="e.g. Extract vendor, total, date and category from this receipt."
+				/>
+			</Stack>
+
+			<Stack gap={4}>
+				<Group justify="space-between" align="center">
+					<Text size="xs" fw={500}>
+						Image / PDF attachments (up to 4)
+					</Text>
+					{attachments.length < 4 && (
+						<Button
+							size="compact-xs"
+							variant="subtle"
+							leftSection={<IconPlus size={12} />}
+							onClick={() => {
+								const fileField = ctx.primaryRecordType?.fields.find((f) => f.type === 'file');
+								const nextVal: StepValue = fileField ? { ref: `record.${fileField.name}` } : { ref: 'record.photo' };
+								onChange({ ...step, attachments: [...attachments, nextVal] });
+							}}
+						>
+							Add file
+						</Button>
+					)}
+				</Group>
+				{attachments.map((att, idx) => (
+					<Group key={idx} gap="xs" align="center" wrap="nowrap">
+						<div style={{ flex: 1, minWidth: 0 }}>
+							<StepValuePicker
+								value={att}
+								onChange={(val) => onChange({ ...step, attachments: attachments.map((a, i) => (i === idx ? val : a)) })}
+								ctx={ctx}
+								placeholder="Pick a file field (e.g. record.photo)"
+							/>
+						</div>
+						<ActionIcon
+							size="xs"
+							variant="subtle"
+							color="red"
+							aria-label="Remove attachment"
+							onClick={() => {
+								const next = attachments.filter((_, i) => i !== idx);
+								onChange({ ...step, attachments: next.length ? next : undefined });
+							}}
+						>
+							<IconX size={13} />
+						</ActionIcon>
+					</Group>
+				))}
+			</Stack>
+
+			<Stack gap={4}>
+				<Group justify="space-between" align="center">
+					<Text size="xs" fw={500}>
+						Structured output fields (optional)
+					</Text>
+					<Button size="compact-xs" variant="subtle" leftSection={<IconPlus size={12} />} onClick={addOutputField}>
+						Add field
+					</Button>
+				</Group>
+				{outputEntries.map(([name, spec], idx) => (
+					<Paper key={idx} withBorder radius="sm" p="xs">
+						<Stack gap={6}>
+							<Group gap="xs" wrap="nowrap" align="flex-end">
+								<TextInput
+									size="xs"
+									label="Field name"
+									value={name}
+									style={{ flex: 1 }}
+									onChange={(e) => {
+										const nextName = e.currentTarget.value.replace(/[^a-z0-9_]/g, '_');
+										updateOutput(outputEntries.map(([k, v], i) => (i === idx ? [nextName, v] : [k, v])));
+									}}
+								/>
+								<Select
+									size="xs"
+									label="Type"
+									data={AI_OUTPUT_TYPE_OPTIONS}
+									value={spec.type}
+									w={165}
+									onChange={(v) => {
+										if (!v) return;
+										const nextSpec: AiOutputField = { ...spec, type: v as AiOutputField['type'] };
+										updateOutput(outputEntries.map(([k, val], i) => (i === idx ? [k, nextSpec] : [k, val])));
+									}}
+								/>
+								<ActionIcon
+									size="sm"
+									variant="subtle"
+									color="red"
+									aria-label="Remove output field"
+									onClick={() => updateOutput(outputEntries.filter((_, i) => i !== idx))}
+								>
+									<IconX size={14} />
+								</ActionIcon>
+							</Group>
+							<TextInput
+								size="xs"
+								placeholder="What should AI put here? (optional description)"
+								value={spec.description ?? ''}
+								onChange={(e) => {
+									const desc = e.currentTarget.value;
+									const nextSpec: AiOutputField = {
+										...spec,
+										...(desc ? { description: desc } : { description: undefined }),
+									};
+									updateOutput(outputEntries.map(([k, val], i) => (i === idx ? [k, nextSpec] : [k, val])));
+								}}
+							/>
+						</Stack>
+					</Paper>
+				))}
+			</Stack>
+
+			<MoreOptionsRow
+				items={[
+					{
+						key: 'advanced',
+						label: 'System prompt & max tokens',
+						active: Boolean(step.system || step.maxTokens),
+						open: showAdvanced,
+						onToggle: () => setShowAdvanced((s) => !s),
+					},
+				]}
+			/>
+
+			<Collapse expanded={showAdvanced}>
+				<Stack gap="xs">
+					<Stack gap={4}>
+						<Text size="xs" fw={500}>
+							System instructions
+						</Text>
+						<StepValuePicker
+							value={step.system ?? ''}
+							onChange={(val) => onChange({ ...step, system: val === '' ? undefined : val })}
+							ctx={ctx}
+							placeholder="Optional role or formatting rules"
+						/>
+					</Stack>
+					<NumberInput
+						size="xs"
+						label="Max output tokens"
+						min={64}
+						max={4096}
+						value={step.maxTokens ?? 2048}
+						onChange={(n) => onChange({ ...step, maxTokens: typeof n === 'number' ? n : undefined })}
+					/>
+				</Stack>
+			</Collapse>
+		</Stack>
+	);
+}
+
 /** Form for `forEach` (recursive). */
 function ForEachStepForm({
 	step,
@@ -1861,6 +2123,11 @@ function StepValuePicker({
 						{ value: `steps.${p.id}.first.id`, label: `${p.id}: first record ID` },
 						{ value: `steps.${p.id}.items`, label: `${p.id}: all items` },
 					);
+				} else if (p.kind === 'ai') {
+					for (const f of p.outputFields ?? []) {
+						stepItems.push({ value: `steps.${p.id}.${f}`, label: `${p.id}: ${f}` });
+					}
+					stepItems.push({ value: `steps.${p.id}.text`, label: `${p.id}: raw text` });
 				} else {
 					stepItems.push({ value: `steps.${p.id}.id`, label: `${p.id}: record ID` });
 				}

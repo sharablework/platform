@@ -51,7 +51,7 @@ import {
 } from './billing/index.ts';
 import { FAKE_AIRTABLE_PATH, FAKE_GOOGLE_PATH, FAKE_SALESFORCE_PATH } from './connectors.ts';
 import { type Env, jsonBody, requireMember, requireMemberOrVisitor, requireUser } from './context.ts';
-import { functionAiRoute, functionFetchRoute, functionRoutes } from './function-routes.ts';
+import { functionAiRoute, functionFetchRoute, functionFilesRoute, functionRoutes } from './function-routes.ts';
 import { identityAdminRoutes, scimRoutes } from './identity-routes.ts';
 import { clearLinkCookie, LINK_SESSION_SECONDS, linkCookie } from './link-session.ts';
 import { mountMcp } from './mcp/http.ts';
@@ -1852,6 +1852,7 @@ export function createApp(
 	app.route('/api/fn/v1/records', functionRoutes(core));
 	app.route('/api/fn/v1/fetch', functionFetchRoute(core));
 	app.route('/api/fn/v1/ai', functionAiRoute(core));
+	app.route('/api/fn/v1/files', functionFilesRoute(core));
 	// Scanner → Sharable handoff inspection (works signed out before redirecting into the Migration Wizard).
 	app.route('/api/migrate', publicMigrateRoutes());
 

@@ -16,7 +16,9 @@
  */
 import {
 	type AiRequest,
+	type AiResponse,
 	type AppEvent,
+	type AppFile,
 	dataClientFrom,
 	type Filter,
 	type FunctionEnv,
@@ -116,7 +118,9 @@ export function createTestHost(
 		/** What other services answer: tests have no network. */
 		fetch?: typeof fetch;
 		/** What the model answers: tests call no model. */
-		ai?: (req: AiRequest) => string | Promise<string>;
+		ai?: (req: AiRequest) => string | AiResponse | Promise<string | AiResponse>;
+		/** App files available to `files.read(id)` in tests. */
+		files?: Record<string, { name?: string; mime?: string; bytes: Uint8Array | string }>;
 	} = {},
 ): TestHost {
 	const now = new Date(opts.now ?? Date.now());
@@ -195,9 +199,30 @@ export function createTestHost(
 				input: ctx.input ?? {},
 				secrets: { ...(opts.secrets ?? {}) },
 				ai: {
-					generate: async (req: AiRequest) => {
+					generate: async (req: AiRequest): Promise<AiResponse> => {
 						if (!opts.ai) throw new Error('Tests call no model: give createTestHost an ai that answers.');
-						return { text: await opts.ai(req) };
+						const ans = await opts.ai(req);
+						return typeof ans === 'string' ? { text: ans } : ans;
+					},
+				},
+				files: {
+					read: async (idOrFile: string | { id: string }): Promise<AppFile> => {
+						const id = typeof idOrFile === 'string' ? idOrFile : idOrFile?.id;
+						const entry = id ? opts.files?.[id] : undefined;
+						if (!id || !entry) throw new Error(`Tests have no file '${String(id)}': pass files to createTestHost.`);
+						const bytes = typeof entry.bytes === 'string' ? new TextEncoder().encode(entry.bytes) : entry.bytes;
+						const base64 =
+							typeof Buffer !== 'undefined'
+								? Buffer.from(bytes).toString('base64')
+								: btoa(String.fromCharCode(...bytes));
+						return {
+							id,
+							name: entry.name ?? `${id}.bin`,
+							size: bytes.byteLength,
+							mime: entry.mime ?? 'application/octet-stream',
+							bytes,
+							base64,
+						};
 					},
 				},
 				fetch:

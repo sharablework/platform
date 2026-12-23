@@ -45,6 +45,27 @@ export function functionAiRoute(core: Core): Hono<Env> {
 	return r;
 }
 
+/** Governed app file reads for functions (`ctx.files.read`): `GET /api/fn/v1/files/:id` with the data token. */
+export function functionFilesRoute(core: Core): Hono<Env> {
+	const r = new Hono<Env>();
+	r.get('/:id', async (c) => {
+		const auth = c.req.header('authorization') ?? '';
+		const token = auth.startsWith('Bearer sfn.') ? auth.slice('Bearer '.length) : '';
+		if (!token) throw new ProblemError('unauthorized', 'Send the function’s data token.');
+		const claims = core.functions.verifyToken(token);
+		const id = c.req.param('id') ?? '';
+		const f = await core.functions.readFile(claims, id);
+		return c.json({
+			id: f.id,
+			name: f.name,
+			size: f.size,
+			mime: f.mime,
+			base64: Buffer.from(f.bytes).toString('base64'),
+		});
+	});
+	return r;
+}
+
 export function functionRoutes(core: Core): Hono<Env> {
 	const fn = new Hono<Env>();
 	fn.use('*', async (c, next) => {

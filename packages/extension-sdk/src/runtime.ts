@@ -187,19 +187,59 @@ export async function dispatch(
 		globalThis.fetch = viaProxy;
 		const fn = typeof fnOrLoad === 'function' ? fnOrLoad() : fnOrLoad;
 		const ai = {
-			async generate(req: { prompt?: string; messages?: unknown[]; system?: string; maxTokens?: number }) {
+			async generate(req: {
+				prompt?: string;
+				messages?: unknown[];
+				system?: string;
+				attachments?: (string | { id: string })[];
+				jsonSchema?: Record<string, unknown>;
+				maxTokens?: number;
+			}) {
 				const res = await send(`${api.url.replace(/\/$/, '')}/api/fn/v1/ai`, {
 					method: 'POST',
 					headers: { authorization: `Bearer ${api.token}`, 'content-type': 'application/json' },
 					body: JSON.stringify(req),
 				});
-				const j = (await res.json()) as { text?: string; detail?: string };
+				const j = (await res.json()) as { text?: string; object?: Record<string, unknown>; detail?: string };
 				if (!res.ok) throw new Error(j.detail ?? 'The AI call was refused.');
-				return { text: j.text ?? '' };
+				return { text: j.text ?? '', ...(j.object ? { object: j.object } : {}) };
+			},
+		};
+		const files = {
+			async read(idOrFile: string | { id: string }) {
+				const id = typeof idOrFile === 'string' ? idOrFile : idOrFile?.id;
+				if (!id || typeof id !== 'string') throw new Error('Give a file id (fil_…) or file value to read.');
+				const res = await send(`${api.url.replace(/\/$/, '')}/api/fn/v1/files/${encodeURIComponent(id)}`, {
+					method: 'GET',
+					headers: { authorization: `Bearer ${api.token}` },
+				});
+				const j = (await res.json()) as {
+					id?: string;
+					name?: string;
+					size?: number;
+					mime?: string;
+					base64?: string;
+					detail?: string;
+				};
+				if (!res.ok) throw new Error(j.detail ?? 'Could not read that file.');
+				const base64 = j.base64 ?? '';
+				const bytes =
+					typeof Buffer !== 'undefined'
+						? new Uint8Array(Buffer.from(base64, 'base64'))
+						: Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0));
+				return {
+					id: j.id ?? id,
+					name: j.name ?? 'file',
+					size: j.size ?? bytes.byteLength,
+					mime: j.mime ?? 'application/octet-stream',
+					bytes,
+					base64,
+				};
 			},
 		};
 		const output = await fn.run({
 			ai,
+			files,
 			data: dataClientFrom((t) => httpRecordClient(api, t, send)),
 			secrets: { ...(inv.secrets ?? {}) },
 			fetch: viaProxy,

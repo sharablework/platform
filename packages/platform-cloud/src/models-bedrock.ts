@@ -122,6 +122,22 @@ function toolResultText(content: unknown): string {
 	return content === undefined || content === null ? '' : JSON.stringify(content);
 }
 
+const BEDROCK_IMAGE_FORMAT: Record<string, 'jpeg' | 'png' | 'gif' | 'webp'> = {
+	'image/jpeg': 'jpeg',
+	'image/png': 'png',
+	'image/gif': 'gif',
+	'image/webp': 'webp',
+};
+
+function sanitizeBedrockDocName(raw: string): string {
+	const clean = raw
+		.replace(/\.[^.]+$/, '')
+		.replace(/[^a-zA-Z0-9\s\-()[\]]+/g, ' ')
+		.replace(/\s+/g, ' ')
+		.trim();
+	return (clean || 'document').slice(0, 64);
+}
+
 /** Messages API content to Converse content blocks. Blank text is left out: Converse rejects it. */
 function toBedrockContent(content: unknown): ContentBlock[] {
 	if (typeof content === 'string') return content.trim() ? [{ text: content }] : [];
@@ -130,6 +146,17 @@ function toBedrockContent(content: unknown): ContentBlock[] {
 	for (const b of content as MessagesBlock[]) {
 		if (b?.type === 'text') {
 			if (typeof b.text === 'string' && b.text.trim()) blocks.push({ text: b.text });
+		} else if (b?.type === 'image' && b.bytes instanceof Uint8Array) {
+			const format = BEDROCK_IMAGE_FORMAT[String(b.mime ?? '')];
+			if (format) blocks.push({ image: { format, source: { bytes: b.bytes } } });
+		} else if (b?.type === 'document' && b.bytes instanceof Uint8Array) {
+			blocks.push({
+				document: {
+					format: 'pdf',
+					name: sanitizeBedrockDocName(String(b.name ?? 'document')),
+					source: { bytes: b.bytes },
+				},
+			});
 		} else if (b?.type === 'tool_use') {
 			blocks.push({
 				toolUse: {
@@ -365,20 +392,41 @@ export function createBedrockConverseModels(opts: BedrockConverseModelsOptions =
 			}
 		},
 		async generate(request: ModelRequest): Promise<ModelResponse> {
+			const toolConfig = request.jsonSchema
+				? {
+						tools: toBedrockTools([
+							{
+								name: 'respond',
+								description: 'Return the extracted or generated answer matching the required JSON schema.',
+								input_schema: request.jsonSchema,
+							},
+						]),
+						toolChoice: { tool: { name: 'respond' } },
+					}
+				: undefined;
 			const response = await client.send(
 				new ConverseCommand({
 					modelId: model,
 					...(request.system?.trim() ? { system: [{ text: request.system }] } : {}),
 					messages: toBedrockMessages(request.messages),
+					...(toolConfig ? { toolConfig } : {}),
 					inferenceConfig: { maxTokens: outputBudget(request.maxTokens) },
 				}),
 			);
 			if (response.stopReason === 'content_filtered' || response.stopReason === 'guardrail_intervened') {
 				throw new ModelRefusedError(null);
 			}
-			const text = (response.output?.message?.content ?? []).map((b) => b.text ?? '').join('');
+			const blocks = response.output?.message?.content ?? [];
+			const toolBlock = request.jsonSchema ? blocks.find((b) => b.toolUse?.name === 'respond')?.toolUse : undefined;
+			const object =
+				toolBlock?.input && typeof toolBlock.input === 'object' && !Array.isArray(toolBlock.input)
+					? (toolBlock.input as Record<string, unknown>)
+					: undefined;
+			const text =
+				object !== undefined ? JSON.stringify(object) : withoutToolMarkup(blocks.map((b) => b.text ?? '').join(''));
 			return {
-				text: withoutToolMarkup(text),
+				text,
+				...(object ? { object } : {}),
 				model,
 				usage: { inputTokens: response.usage?.inputTokens ?? 0, outputTokens: response.usage?.outputTokens ?? 0 },
 			};

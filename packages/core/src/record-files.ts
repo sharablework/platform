@@ -126,6 +126,27 @@ export class RecordFilesService {
 		return { id, name, size: bytes.byteLength, mime };
 	}
 
+	/** Read a record file strictly scoped to `(workspaceId, appId)` for governed server-side workflows & functions. */
+	async readForAppId(workspaceId: string, appId: string, fileId: string): Promise<StoredRecordFile | undefined> {
+		if (!/^fil_[a-z0-9]+$/.test(fileId)) return undefined;
+		const row = await this.db
+			.systemRead('record-file-fn')
+			.run((tx) =>
+				tx
+					.selectFrom('record_files')
+					.select(['id', 'hash', 'name', 'size', 'mime'])
+					.where('workspace_id', '=', workspaceId)
+					.where('app_id', '=', appId)
+					.where('id', '=', fileId)
+					.executeTakeFirst(),
+			);
+		if (!row) return undefined;
+		const bytes = await this.blobs.get(row.hash);
+		if (!bytes) return undefined;
+		const { mime, inlineSafe } = resolveRecordFileMime(bytes, row.mime);
+		return { id: row.id, name: row.name, size: row.size, mime, bytes, inlineSafe };
+	}
+
 	async read(
 		p: RecordPrincipal,
 		appRef: string,

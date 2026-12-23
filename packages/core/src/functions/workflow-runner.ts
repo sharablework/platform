@@ -13,6 +13,7 @@ import type { Db } from '@sharablework/database';
 import { evaluateIn, renderTemplate } from '@sharablework/expressions';
 import {
 	type AppDef,
+	aiOutputToJsonSchema,
 	dateInZone,
 	deriveWorkflowCapabilities,
 	type Filter,
@@ -23,9 +24,13 @@ import {
 	type StepValue,
 	type WorkflowStep,
 	type WorkspaceRole,
+	workflowNeedsAi,
 } from '@sharablework/metadata';
+import type { ModelContentPart, ModelsPort } from '@sharablework/platform';
+import { usage } from '../audit.ts';
 import { notify } from '../notifications.ts';
 import type { RecordPrincipal, RecordsService } from '../records/service.ts';
+import { extractFileId, type FileReader, loadAiAttachments } from './ai-attachments.ts';
 
 const MAX_STEPS = 500;
 const MAX_FOREACH = 200;
@@ -38,6 +43,8 @@ export interface WorkflowRunInput {
 	draft: boolean;
 	now: Date;
 	actAs?: string;
+	models?: ModelsPort;
+	recordFiles?: FileReader;
 	action?: {
 		input: Record<string, unknown>;
 		record?: Record<string, unknown>;
@@ -188,7 +195,14 @@ export async function runDeclarativeWorkflow(
 		}
 	};
 
-	const callOpts = { app: app.slug, draft, channel: 'function' as const, origin: 'system' as const };
+	// Workflows that invoke AI read through the `ai` channel so data kept from AI never reaches a prompt.
+	const usesAi = Boolean(fn.capabilities.ai || workflowNeedsAi(steps));
+	const callOpts = {
+		app: app.slug,
+		draft,
+		channel: (usesAi ? 'ai' : 'function') as 'ai' | 'function',
+		origin: 'system' as const,
+	};
 
 	// Resolve triggering record for events, hooks, and actions.
 	let primaryRecord: Record<string, unknown> | undefined = input.action?.record;
@@ -292,6 +306,61 @@ export async function runDeclarativeWorkflow(
 					});
 					scope.steps[s.id] = { items: res.items, count: res.items.length, first: res.items[0] ?? null };
 					log(`Found ${res.items.length} ${s.recordType} record${res.items.length === 1 ? '' : 's'}.`);
+					break;
+				}
+				case 'ai': {
+					if (!input.models) throw new ProblemError('unavailable', 'AI is not set up on this server.');
+					const promptText = String(resolveValue(s.prompt, scope, timeZone, now) ?? '').trim();
+					if (!promptText) throw new Error(`AI step '${s.id}' produced an empty prompt.`);
+					const systemText =
+						s.system !== undefined ? String(resolveValue(s.system, scope, timeZone, now) ?? '').trim() : undefined;
+					const fileIds: string[] = [];
+					for (const att of s.attachments ?? []) {
+						const resolved = resolveValue(att, scope, timeZone, now);
+						const fid = extractFileId(resolved);
+						if (fid) fileIds.push(fid);
+					}
+					const mediaParts = await loadAiAttachments(input.recordFiles, p.workspaceId, app.id, fileIds);
+					const content: string | ModelContentPart[] = mediaParts.length
+						? [...mediaParts, { type: 'text', text: promptText }]
+						: promptText;
+					const jsonSchema = s.output ? aiOutputToJsonSchema(s.output) : undefined;
+					const res = await input.models.generate({
+						messages: [{ role: 'user', content }],
+						...(systemText ? { system: systemText } : {}),
+						...(jsonSchema ? { jsonSchema } : {}),
+						maxTokens: Math.min(Math.max(Number(s.maxTokens) || 2048, 64), 4096),
+						workspaceId: p.workspaceId,
+						purpose: `workflow:${app.slug}/${fn.name}/${s.id}`,
+					});
+					await db.systemWrite('workflow-ai').run((tx) =>
+						usage(tx, p.workspaceId, 'model.call', 1, {
+							app: app.slug,
+							function: fn.name,
+							step: s.id,
+							model: res.model,
+							inputTokens: res.usage.inputTokens,
+							outputTokens: res.usage.outputTokens,
+							attachments: mediaParts.length,
+						}),
+					);
+					if (s.output) {
+						let parsed: Record<string, unknown> = res.object ?? {};
+						if (!res.object && res.text) {
+							try {
+								const raw = JSON.parse(res.text);
+								if (raw && typeof raw === 'object' && !Array.isArray(raw)) parsed = raw as Record<string, unknown>;
+							} catch {
+								// Fall through with empty object; caller still gets `text`.
+							}
+						}
+						scope.steps[s.id] = { ...parsed, text: res.text };
+					} else {
+						scope.steps[s.id] = { text: res.text };
+					}
+					log(
+						`AI step '${s.id}' completed (${res.usage.inputTokens} in / ${res.usage.outputTokens} out tokens${mediaParts.length ? `, ${mediaParts.length} attachment${mediaParts.length === 1 ? '' : 's'}` : ''}).`,
+					);
 					break;
 				}
 				case 'forEach': {

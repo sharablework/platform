@@ -4,7 +4,45 @@
  * `ant auth login` profile).
  */
 import Anthropic from '@anthropic-ai/sdk';
-import type { ConverseRequest, ConverseResult, ModelRequest, ModelResponse, ModelsPort } from '@sharablework/platform';
+import type {
+	ConverseRequest,
+	ConverseResult,
+	ModelContentPart,
+	ModelMessage,
+	ModelRequest,
+	ModelResponse,
+	ModelsPort,
+} from '@sharablework/platform';
+
+function toAnthropicContent(content: string | ModelContentPart[]): string | Anthropic.Beta.BetaContentBlockParam[] {
+	if (typeof content === 'string') return content;
+	return content.map((part): Anthropic.Beta.BetaContentBlockParam => {
+		if (part.type === 'text') return { type: 'text', text: part.text };
+		if (part.type === 'image') {
+			return {
+				type: 'image',
+				source: {
+					type: 'base64',
+					media_type: part.mime,
+					data: Buffer.from(part.bytes).toString('base64'),
+				},
+			};
+		}
+		return {
+			type: 'document',
+			title: part.name,
+			source: {
+				type: 'base64',
+				media_type: 'application/pdf',
+				data: Buffer.from(part.bytes).toString('base64'),
+			},
+		};
+	});
+}
+
+function toAnthropicMessages(messages: ModelMessage[]): Anthropic.Beta.BetaMessageParam[] {
+	return messages.map((m) => ({ role: m.role, content: toAnthropicContent(m.content) }));
+}
 
 export const DEFAULT_MODEL = 'claude-opus-5-5';
 
@@ -71,23 +109,49 @@ export function createAnthropicModels(opts: AnthropicModelsOptions = {}): Models
 			}
 		},
 		async generate(request: ModelRequest): Promise<ModelResponse> {
+			const structuredTool = request.jsonSchema
+				? {
+						tools: [
+							{
+								name: 'respond',
+								description: 'Return the extracted or generated answer matching the required JSON schema.',
+								input_schema: request.jsonSchema as Anthropic.Beta.BetaTool.InputSchema,
+							},
+						] as Anthropic.Beta.BetaTool[],
+						tool_choice: { type: 'tool' as const, name: 'respond' },
+					}
+				: {};
 			const response = await client.beta.messages.create({
 				model,
 				max_tokens: request.maxTokens ?? 16000,
 				...(request.system ? { system: request.system } : {}),
-				messages: request.messages,
+				messages: toAnthropicMessages(request.messages),
+				...structuredTool,
 				// On a policy decline, the API (or the client middleware) retries on a fallback model.
 				...fallbackParams,
 			});
 			if (response.stop_reason === 'refusal') {
 				throw new ModelRefusedError(response.stop_details?.category ?? null);
 			}
-			const text = response.content
-				.filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text')
-				.map((b) => b.text)
-				.join('');
+			const toolUse = request.jsonSchema
+				? response.content.find(
+						(b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use' && b.name === 'respond',
+					)
+				: undefined;
+			const object =
+				toolUse?.input && typeof toolUse.input === 'object' && !Array.isArray(toolUse.input)
+					? (toolUse.input as Record<string, unknown>)
+					: undefined;
+			const text =
+				object !== undefined
+					? JSON.stringify(object)
+					: response.content
+							.filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text')
+							.map((b) => b.text)
+							.join('');
 			return {
 				text,
+				...(object ? { object } : {}),
 				model: response.model,
 				usage: { inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens },
 			};

@@ -122,7 +122,18 @@ export interface FunctionContext<D = Record<string, Record<string, unknown>>> {
 	 * AI (`capabilities.ai`): a model, through the platform. What the code reads follows the workspace's rules for AI,
 	 * so data kept from AI never reaches a prompt.
 	 */
-	ai: { generate(req: AiRequest): Promise<{ text: string }> };
+	ai: { generate(req: AiRequest): Promise<AiResponse> };
+	/** Governed files uploaded to this app's `file` fields, strictly scoped to this workspace and app. */
+	files: { read(id: string | { id: string }): Promise<AppFile> };
+}
+
+export interface AppFile {
+	id: string;
+	name: string;
+	size: number;
+	mime: string;
+	bytes: Uint8Array;
+	base64: string;
 }
 
 export interface AiRequest {
@@ -130,8 +141,18 @@ export interface AiRequest {
 	prompt?: string;
 	messages?: { role: 'user' | 'assistant'; content: string }[];
 	system?: string;
+	/** Up to 4 file ids (`fil_…`) or `file` field values from this app for vision/PDF extraction. */
+	attachments?: (string | { id: string })[];
+	/** Optional JSON Schema for structured extraction; populates `response.object`. */
+	jsonSchema?: Record<string, unknown>;
 	/** At most 4096. */
 	maxTokens?: number;
+}
+
+export interface AiResponse {
+	text: string;
+	/** Parsed JSON object when `jsonSchema` was provided. */
+	object?: Record<string, unknown>;
 }
 
 export interface HttpRequest {

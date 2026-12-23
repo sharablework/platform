@@ -39,6 +39,18 @@ export const StepValue: z.ZodType<StepValue> = z.union([
 
 const SortSpec = z.object({ field: z.string().min(1), direction: z.enum(['asc', 'desc']) });
 
+/** One structured output field requested from a declarative `step: 'ai'` call. */
+export const AiOutputField = z
+	.object({
+		type: z.enum(['text', 'longText', 'richText', 'number', 'boolean', 'date', 'select', 'multiSelect']),
+		description: z.string().max(400).optional(),
+		/** Allowed values when `type` is `select` or `multiSelect`. */
+		options: z.array(z.string().min(1)).optional(),
+		required: z.boolean().optional(),
+	})
+	.strict();
+export type AiOutputField = z.infer<typeof AiOutputField>;
+
 export type WorkflowStep =
 	| {
 			step: 'updateRecord';
@@ -66,6 +78,17 @@ export type WorkflowStep =
 			filter?: Filter;
 			sort?: { field: string; direction: 'asc' | 'desc' }[];
 			limit?: number;
+	  }
+	| {
+			step: 'ai';
+			id: string;
+			prompt: StepValue;
+			system?: StepValue;
+			/** Up to 4 file attachment refs (e.g. `{ ref: 'record.receipt' }`) for vision/PDF extraction. */
+			attachments?: StepValue[];
+			/** Structured output fields to extract as JSON (referenced downstream via `{ ref: 'steps.<id>.<field>' }`). */
+			output?: Record<string, AiOutputField>;
+			maxTokens?: number;
 	  }
 	| {
 			step: 'forEach';
@@ -135,6 +158,20 @@ export const WorkflowStep: z.ZodType<WorkflowStep> = z.lazy(() =>
 			.strict(),
 		z
 			.object({
+				step: z.literal('ai'),
+				id: ApiName,
+				prompt: StepValue,
+				system: StepValue.optional(),
+				attachments: z.array(StepValue).max(4).optional(),
+				output: z
+					.record(ApiName, AiOutputField)
+					.refine((o) => Object.keys(o).length > 0, { message: 'Specify at least one output field.' })
+					.optional(),
+				maxTokens: z.number().int().min(64).max(4096).optional(),
+			})
+			.strict(),
+		z
+			.object({
 				step: z.literal('forEach'),
 				over: StepValue,
 				steps: z.array(WorkflowStep).min(1),
@@ -200,6 +237,8 @@ export function deriveWorkflowCapabilities(
 				case 'findRecords':
 					grant(s.recordType, 'read');
 					break;
+				case 'ai':
+					break;
 				case 'forEach':
 					walk(s.steps);
 					break;
@@ -215,6 +254,57 @@ export function deriveWorkflowCapabilities(
 	};
 	walk(steps);
 	return Object.fromEntries([...map.entries()].map(([k, v]) => [k, [...v]]));
+}
+
+/** True when any step in a declarative workflow uses `step: 'ai'`. */
+export function workflowNeedsAi(steps: WorkflowStep[]): boolean {
+	for (const s of steps) {
+		if (s.step === 'ai') return true;
+		if (s.step === 'forEach' && workflowNeedsAi(s.steps)) return true;
+		if (s.step === 'if' && (workflowNeedsAi(s.do) || (s.otherwise && workflowNeedsAi(s.otherwise)))) return true;
+	}
+	return false;
+}
+
+/** Compile a declarative `step: 'ai'` `output` map into a standard JSON Schema object for structured model responses. */
+export function aiOutputToJsonSchema(output: Record<string, AiOutputField>): Record<string, unknown> {
+	const properties: Record<string, Record<string, unknown>> = {};
+	const required: string[] = [];
+	for (const [name, spec] of Object.entries(output)) {
+		const prop: Record<string, unknown> = {};
+		if (spec.description) prop.description = spec.description;
+		switch (spec.type) {
+			case 'number':
+				prop.type = 'number';
+				break;
+			case 'boolean':
+				prop.type = 'boolean';
+				break;
+			case 'date':
+				prop.type = 'string';
+				prop.description = spec.description ? `${spec.description} (YYYY-MM-DD)` : 'Date in YYYY-MM-DD format';
+				break;
+			case 'select':
+				prop.type = 'string';
+				if (spec.options?.length) prop.enum = spec.options;
+				break;
+			case 'multiSelect':
+				prop.type = 'array';
+				prop.items = spec.options?.length ? { type: 'string', enum: spec.options } : { type: 'string' };
+				break;
+			default:
+				prop.type = 'string';
+				break;
+		}
+		properties[name] = prop;
+		if (spec.required !== false) required.push(name);
+	}
+	return {
+		type: 'object',
+		properties,
+		...(required.length ? { required } : {}),
+		additionalProperties: false,
+	};
 }
 
 /** Validate a StepValue's Liquid template or CEL syntax. */
@@ -320,6 +410,23 @@ export function validateWorkflowSteps(
 					if (table && s.filter) errors.push(...validateFilter(s.filter, table.fields, { path: `${at}.filter` }));
 					break;
 				}
+				case 'ai': {
+					errors.push(...validateStepValue(s.prompt, `${at}.prompt`));
+					if (s.system !== undefined) errors.push(...validateStepValue(s.system, `${at}.system`));
+					(s.attachments ?? []).forEach((att, ai) => {
+						errors.push(...validateStepValue(att, `${at}.attachments.${ai}`));
+					});
+					for (const [k, spec] of Object.entries(s.output ?? {})) {
+						if ((spec.type === 'select' || spec.type === 'multiSelect') && !spec.options?.length) {
+							errors.push({
+								path: `${at}.output.${k}.options`,
+								code: 'required',
+								message: `AI output field '${k}' needs its choices.`,
+							});
+						}
+					}
+					break;
+				}
 				case 'forEach': {
 					errors.push(...validateStepValue(s.over, `${at}.over`));
 					walk(s.steps, `${at}.steps`, depth + 1);
@@ -376,6 +483,13 @@ export function describeWorkflowSteps(steps: WorkflowStep[], labelOf: (rt: strin
 			case 'findRecords':
 				out.push(`Find ${labelOf(s.recordType)}`);
 				break;
+			case 'ai': {
+				const attCount = s.attachments?.length ?? 0;
+				const fields = Object.keys(s.output ?? {});
+				const suffix = attCount > 0 ? ` (${attCount} attachment${attCount === 1 ? '' : 's'})` : '';
+				out.push(fields.length ? `Ask AI to extract ${fields.join(', ')}${suffix}` : `Ask AI${suffix}`);
+				break;
+			}
 			case 'forEach':
 				out.push(`For each item: ${describeWorkflowSteps(s.steps, labelOf).join(', ')}`);
 				break;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { crmFixture, emptyApp } from './fixtures.ts';
 import {
+	aiOutputToJsonSchema,
 	type DefinitionContext,
 	deriveWorkflowCapabilities,
 	describeWorkflowSteps,
@@ -9,6 +10,7 @@ import {
 	toPackage,
 	validateFunction,
 	type WorkflowStep,
+	workflowNeedsAi,
 } from './index.ts';
 
 const fx = crmFixture();
@@ -114,5 +116,89 @@ describe('declarative workflows and actions', () => {
 		expect(parsed.errors).toEqual([]);
 		const roundTripped = parsed.local.find((d) => d.kind === 'function' && d.name === 'mark_won');
 		expect((roundTripped?.definition as { steps?: unknown[] } | undefined)?.steps).toHaveLength(4);
+	});
+
+	it('validates, describes, and compiles schemas for declarative step: ai', () => {
+		const aiSteps: WorkflowStep[] = [
+			{
+				step: 'ai',
+				id: 'extract',
+				prompt: 'Extract vendor, total, date and category from this receipt.',
+				attachments: [{ ref: 'record.receipt' }],
+				output: {
+					vendor: { type: 'text', description: 'Merchant name' },
+					total: { type: 'number', description: 'Total amount' },
+					date: { type: 'date' },
+					category: { type: 'select', options: ['Meals', 'Travel', 'Supplies'] },
+					tags: { type: 'multiSelect', options: ['reimbursable', 'client'], required: false },
+				},
+			},
+			{
+				step: 'updateRecord',
+				recordType: 'deal',
+				values: { title: { ref: 'steps.extract.vendor' } },
+			},
+		];
+
+		expect(workflowNeedsAi(steps)).toBe(false);
+		expect(workflowNeedsAi(aiSteps)).toBe(true);
+		expect(
+			workflowNeedsAi([
+				{
+					step: 'if',
+					cel: 'true',
+					do: [{ step: 'ai', id: 'solve', prompt: 'Solve' }],
+				},
+			]),
+		).toBe(true);
+
+		const schema = aiOutputToJsonSchema(
+			(aiSteps[0] as Extract<WorkflowStep, { step: 'ai' }>).output as NonNullable<
+				Extract<WorkflowStep, { step: 'ai' }>['output']
+			>,
+		);
+		expect(schema).toEqual({
+			type: 'object',
+			properties: {
+				vendor: { type: 'string', description: 'Merchant name' },
+				total: { type: 'number', description: 'Total amount' },
+				date: { type: 'string', description: 'Date in YYYY-MM-DD format' },
+				category: { type: 'string', enum: ['Meals', 'Travel', 'Supplies'] },
+				tags: { type: 'array', items: { type: 'string', enum: ['reimbursable', 'client'] } },
+			},
+			required: ['vendor', 'total', 'date', 'category'],
+			additionalProperties: false,
+		});
+
+		expect(describeWorkflowSteps(aiSteps)).toEqual([
+			'Ask AI to extract vendor, total, date, category, tags (1 attachment)',
+			'Update deal (title)',
+		]);
+
+		const fn: FunctionDef = {
+			id: 'fn_ai',
+			name: 'extract_receipt',
+			label: 'Extract receipt',
+			trigger: { kind: 'action', label: 'Extract', recordType: 'deal' },
+			capabilities: { data: deriveWorkflowCapabilities(aiSteps, ['deal']), ai: true },
+			steps: aiSteps,
+		};
+		expect(validateFunction(fn, ctx)).toEqual([]);
+
+		const missingChoices = validateFunction(
+			{
+				...fn,
+				steps: [
+					{
+						step: 'ai',
+						id: 'bad',
+						prompt: 'Classify',
+						output: { bucket: { type: 'select' } },
+					},
+				],
+			},
+			ctx,
+		);
+		expect(missingChoices.some((e) => e.path.endsWith('output.bucket.options') && e.code === 'required')).toBe(true);
 	});
 });

@@ -58,15 +58,22 @@ export interface SecretsPort {
 	decrypt(ciphertext: string, context: EncryptionContext): Promise<string>;
 }
 
+export type ModelContentPart =
+	| { type: 'text'; text: string }
+	| { type: 'image'; mime: 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp'; bytes: Uint8Array }
+	| { type: 'document'; mime: 'application/pdf'; name: string; bytes: Uint8Array };
+
 export interface ModelMessage {
 	role: 'user' | 'assistant';
-	content: string;
+	content: string | ModelContentPart[];
 }
 
 export interface ModelRequest {
 	system?: string;
 	messages: ModelMessage[];
 	maxTokens?: number;
+	/** Optional JSON Schema for structured extraction; adapter enforces tool/JSON output and populates `response.object`. */
+	jsonSchema?: Record<string, unknown>;
 	/** The workspace whose region the call must stay in (cloud host). */
 	workspaceId: string;
 	/** For audit and metering. */
@@ -75,6 +82,8 @@ export interface ModelRequest {
 
 export interface ModelResponse {
 	text: string;
+	/** Parsed JSON object when `request.jsonSchema` was provided. */
+	object?: Record<string, unknown>;
 	model: string;
 	usage: { inputTokens: number; outputTokens: number };
 }
