@@ -22,6 +22,7 @@ Every Floor 2 configuration tool opens with a color-tinted Golden Hour header ba
 | **Automatic / Scheduled Workflow** | Sky (`cyan`) | `Automatic Workflow` | `AutomationsView.tsx`, `WorkflowStepEditor.tsx` |
 | **Action Button & Screen Flow** | Berry (`sharable`) | `Action Button & Screen Flow` | `AutomationsView.tsx`, `ScreenFlowEditor.tsx` |
 | **Web Endpoint** | Indigo (`indigo`) | `Web Endpoint` | `AutomationsView.tsx` |
+| **Custom Block** | Violet (`violet`) | `Custom Block` | `MachineEditors.tsx` |
 | **Save Gate (Validation Rules)** | Crimson (`red`) | `Save Gate · Validation Rules` | `RulesPanel.tsx` |
 | **Lifecycle & Approval Gates** | Mint (`teal`) | `Lifecycle & Approval Gates` | `LifecycleEditor.tsx` |
 | **Live Calculator** | Marigold (`yellow`) | `Live Calculator · Formula, Lookup & Rollup` | `CalculatedField.tsx`, `RelationalFieldModal.tsx` |

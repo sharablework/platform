@@ -12,6 +12,7 @@ import {
 	IconCalculator,
 	IconChevronDown,
 	IconClick,
+	IconCube,
 	IconGitBranch,
 	IconHandStop,
 	IconPlus,
@@ -20,7 +21,15 @@ import {
 } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 
-export type Floor2Archetype = 'workflow' | 'action' | 'endpoint' | 'rule' | 'lifecycle' | 'formula' | 'access';
+export type Floor2Archetype =
+	| 'workflow'
+	| 'action'
+	| 'endpoint'
+	| 'component'
+	| 'rule'
+	| 'lifecycle'
+	| 'formula'
+	| 'access';
 
 export interface Floor2Meta {
 	eyebrow: string;
@@ -47,6 +56,12 @@ export const FLOOR2_META: Record<Floor2Archetype, Floor2Meta> = {
 		mantineColor: 'indigo',
 		accentVar: 'var(--mantine-color-indigo-6)',
 		icon: <IconWebhook size={18} />,
+	},
+	component: {
+		eyebrow: 'Custom Block',
+		mantineColor: 'violet',
+		accentVar: 'var(--mantine-color-violet-6)',
+		icon: <IconCube size={18} />,
 	},
 	rule: {
 		eyebrow: 'Save Gate · Validation Rules',

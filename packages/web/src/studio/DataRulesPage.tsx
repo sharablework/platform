@@ -84,7 +84,7 @@ const REACH = [
 ];
 
 /** Realistic sample data per rule category + live effect preview so non-technical makers see what masking does. */
-function previewMaskSample(rule: ShapeRule): { before: string; after: string } {
+export function previewMaskSample(rule: ShapeRule): { before: string; after: string } {
 	const key = dataKey(rule.data) ?? 'personal';
 	const before =
 		key === 'financial'

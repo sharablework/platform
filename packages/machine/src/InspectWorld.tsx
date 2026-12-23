@@ -293,6 +293,8 @@ function configArchetypeMeta(block: MachineBlock, node?: ArchNode): { label: str
 			return { label: 'Automatic Workflow', color: 'sky' };
 		case 'endpoint':
 			return { label: 'Web Endpoint', color: 'indigo' };
+		case 'component':
+			return { label: 'Custom Block', color: 'violet' };
 		case 'dataRule':
 			return { label: 'Privacy Shield · Data Rule', color: 'purple' };
 		case 'dataType':

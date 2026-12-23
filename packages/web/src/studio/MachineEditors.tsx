@@ -9,6 +9,7 @@ import {
 	Button,
 	Checkbox,
 	Code,
+	Collapse,
 	Group,
 	Loader,
 	NavLink,
@@ -22,11 +23,12 @@ import {
 } from '@mantine/core';
 import type { AppDef, Audience, RecordTypeDef } from '@sharablework/metadata';
 import { api } from '@sharablework/renderer';
-import { IconBuildingCommunity, IconSparkles } from '@tabler/icons-react';
+import { IconBuildingCommunity, IconChevronDown, IconChevronRight, IconCode, IconSparkles } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { Link } from 'react-router';
+import { Floor2IdentityBanner } from '../design/Floor2ConfigShell.tsx';
 import { useDefinition } from '../design/useDefinition.ts';
 import { ApiKeysView } from './ApiKeysView.tsx';
 
@@ -233,7 +235,7 @@ function ExposeRow({ ws, app, recordType }: { ws: string; app: string; recordTyp
 	);
 }
 
-/** A custom block: its code as it is in the app's package, and the AI to change it. */
+/** A custom block: clear Floor 2 identity banner + Ask AI first, with raw code tucked behind progressive disclosure. */
 export function ComponentEditor({ ws, app, name, label }: { ws: string; app: string; name: string; label: string }) {
 	const pkg = useQuery({
 		queryKey: [`draft:${ws}`, 'package', app],
@@ -244,44 +246,70 @@ export function ComponentEditor({ ws, app, name, label }: { ws: string; app: str
 		(f) => f.startsWith('components/') && (f.includes(`/${name}.`) || f.includes(`/${kebab}.`)),
 	);
 	const [selected, setSelected] = useState<string | undefined>();
+	const [codeOpen, setCodeOpen] = useState(false);
 	const shown = selected && files.includes(selected) ? selected : files[0];
 	return (
 		<Stack gap="sm">
-			<Group justify="space-between">
-				<Text size="sm" c="dimmed">
-					Made in code for this app. Ask the AI to change it; the code is here to read.
-				</Text>
-				<AskAi ws={ws} app={app} prompt={`Change the custom block "${label}" so that `} />
-			</Group>
-			{pkg.isPending ? (
-				<Loader size="sm" />
-			) : !shown ? (
-				<Text size="sm" c="dimmed">
-					Its code isn't in this app's package.
-				</Text>
-			) : (
-				<Paper withBorder>
-					{files.length > 1 && (
-						<Group gap={0} p={4}>
-							{files.map((f) => (
-								<NavLink
-									key={f}
-									label={f}
-									active={f === shown}
-									onClick={() => setSelected(f)}
-									w="auto"
-									styles={{ label: { fontFamily: 'var(--mantine-font-family-monospace)', fontSize: 12 } }}
-								/>
-							))}
+			<Floor2IdentityBanner
+				archetype="component"
+				title={label}
+				summary="Built in code for this app. Describe what you want changed and let the AI update it for you."
+				actions={<AskAi ws={ws} app={app} prompt={`Change the custom block "${label}" so that `} />}
+			/>
+
+			<Paper withBorder radius="md" p="sm">
+				<Stack gap="xs">
+					<Group justify="space-between" align="center" wrap="wrap" gap="xs">
+						<Group gap={6}>
+							<IconCode size={15} color="var(--mantine-color-dimmed)" />
+							<Text size="xs" fw={600}>
+								Source files ({files.length})
+							</Text>
 						</Group>
-					)}
-					<ScrollArea h={360}>
-						<Code block style={{ background: 'transparent' }}>
-							{pkg.data?.files[shown] ?? ''}
-						</Code>
-					</ScrollArea>
-				</Paper>
-			)}
+						<Button
+							size="compact-xs"
+							variant="subtle"
+							color="gray"
+							leftSection={codeOpen ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
+							onClick={() => setCodeOpen((o) => !o)}
+						>
+							{codeOpen ? 'Hide code' : 'Advanced: view source code'}
+						</Button>
+					</Group>
+
+					<Collapse expanded={codeOpen}>
+						{pkg.isPending ? (
+							<Loader size="sm" />
+						) : !shown ? (
+							<Text size="xs" c="dimmed">
+								Its code isn't in this app's package.
+							</Text>
+						) : (
+							<Paper withBorder radius="sm" mt={4}>
+								{files.length > 1 && (
+									<Group gap={0} p={4}>
+										{files.map((f) => (
+											<NavLink
+												key={f}
+												label={f}
+												active={f === shown}
+												onClick={() => setSelected(f)}
+												w="auto"
+												styles={{ label: { fontFamily: 'var(--mantine-font-family-monospace)', fontSize: 12 } }}
+											/>
+										))}
+									</Group>
+								)}
+								<ScrollArea h={340}>
+									<Code block style={{ background: 'transparent' }}>
+										{pkg.data?.files[shown] ?? ''}
+									</Code>
+								</ScrollArea>
+							</Paper>
+						)}
+					</Collapse>
+				</Stack>
+			</Paper>
 		</Stack>
 	);
 }
