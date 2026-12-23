@@ -17,7 +17,8 @@ export function buildPlugin(url: string, out = join(ROOT, 'dist', 'marketplace')
 	mkdirSync(plugin, { recursive: true });
 	cpSync(join(ROOT, 'plugin'), plugin, { recursive: true });
 	rmSync(join(plugin, 'skills', 'sharable-app-builder'), { recursive: true, force: true });
-	cpSync(join(ROOT, 'skills', 'app-builder'), join(plugin, 'skills', 'sharable-app-builder'), { recursive: true });
+	mkdirSync(join(plugin, 'skills', 'sharable-app-builder'), { recursive: true });
+	cpSync(join(ROOT, 'skills', 'app-builder', 'SKILL.md'), join(plugin, 'skills', 'sharable-app-builder', 'SKILL.md'));
 	const mcp = { mcpServers: { sharable: { type: 'http', url: `${url.replace(/\/$/, '')}/mcp/builder` } } };
 	writeFileSync(join(plugin, '.mcp.json'), `${JSON.stringify(mcp, null, '\t')}\n`);
 	mkdirSync(join(out, '.claude-plugin'), { recursive: true });

@@ -41,9 +41,9 @@ marked Lost needs a reason"), the calculated columns, what each list shows, and 
    `preview_import`, tell them in a line what you found (sheets, rows, the columns that hold personal or financial
    data), then `import_file` with a good label and any column fixes (rename unclear headers, skip empty ones). Its
    rows are real data: don't add sample rows to an imported table.
-3. **Connected data.** When the data lives in another system (Salesforce…), don't copy it: connect and install live
-   tables (`list_connections`, `connect` and `get_connection` when it isn't connected yet, `browse_catalog`,
-   `install_table`; reference `connections`).
+3. **Connected data.** When the data lives in another system (Salesforce…), don't copy it: connect and add live
+   tables (`list_connections`, `connect` and `get_connection` when it isn't connected yet, `browse_catalog`, then add
+   each object as a live or synced table; call `get_builder_guide` with reference `connections` for details).
 4. **Tables.** `create_table` with short-hand fields. Sharable marks sensitive columns itself (email and phone are
    Personal; passwords, card and ID numbers are Restricted; health data is Health). When the person says a column
    is or isn't sensitive, `set_classification` (reference `sensitive-data`). Each table gets its data type and its list, detail and form
@@ -133,10 +133,10 @@ When `get_app` or `list_upgrades` shows notices for the app:
 - **Read errors and fix the call.** Every error names the field and often the next tool to call.
 - **A system Sharable can't connect to yet**, with a REST API: custom REST or code connectors are configured in
   Sharable Studio (Workspace → Connections → Custom Connectors; reference `custom-connectors`), and once added they
-  appear in `list_connections` and can be connected and installed like any built-in system. **Never** build a custom
-  connector for a system already in `list_connections` → `canConnect`, or to work around an `install_table` error.
+  appear in `list_connections` and can be connected and added like any built-in system. **Never** build a custom
+  connector for a system already in `list_connections` → `canConnect`, or to work around a connected-table error.
 - **Previews use real data unless there is a sandbox.** With an important connected system, offer one
-  (`references/connections.md`).
+  (reference `connections`).
 - **Never leave an app empty**: sample rows, marked as samples, until real data arrives.
 - **The look comes from the theme, never from code.** Scrolling, editing in place, animation, loading and empty states
   are built into every app. Choose with `set_theme`; never write CSS or a custom block just to change how the app
