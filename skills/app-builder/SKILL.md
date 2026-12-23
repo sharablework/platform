@@ -131,9 +131,10 @@ When `get_app` or `list_upgrades` shows notices for the app:
   form, summary, app, building block, Library, publish, version 1, 2, 3, "Update", "Breaking update". Never show
   YAML, JSON, CEL, field ids or asset version numbers unless the person asks to see how it works.
 - **Read errors and fix the call.** Every error names the field and often the next tool to call.
-- **A system Sharable can't connect to yet**, with a REST API: describe it as a connector (reference
-  `custom-connectors`). **Never** build a custom connector for a system already in `list_connections` → `canConnect`,
-  or to work around an `install_table` error.
+- **A system Sharable can't connect to yet**, with a REST API: custom REST or code connectors are configured in
+  Sharable Studio (Workspace → Connections → Custom Connectors; reference `custom-connectors`), and once added they
+  appear in `list_connections` and can be connected and installed like any built-in system. **Never** build a custom
+  connector for a system already in `list_connections` → `canConnect`, or to work around an `install_table` error.
 - **Previews use real data unless there is a sandbox.** With an important connected system, offer one
   (`references/connections.md`).
 - **Never leave an app empty**: sample rows, marked as samples, until real data arrives.

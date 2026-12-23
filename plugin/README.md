@@ -4,12 +4,23 @@ Build, govern, share, and publish operational business apps with [Sharable](http
 
 ## What this plugin includes
 
-- **Sharable Builder MCP (`https://app.sharable.work/mcp/builder`)**: Connects Claude to your Sharable workspace over HTTPS using OAuth 2.1 with PKCE so Claude can inspect existing assets, create tables and views, connect live systems, run design and validation checks, preview dashboards, and publish when you ask.
+- **Sharable Builder MCP (`https://app.sharable.work/mcp/builder`)**: Connects Claude to your Sharable workspace over HTTPS using OAuth 2.1 with PKCE so Claude can inspect existing assets, build and edit apps, connect built-in or already-configured workspace systems, preview dashboards, manage sharing, and publish when you ask.
 - **App-builder skill (`sharable-app-builder`)**: Guides Claude to inspect your workspace first, reuse shared Library building blocks before creating duplicates, add realistic sample data, review visual polish, and publish only when you ask.
 - **Slash commands**:
   - `/sharable:new <description>` — Describe an app in plain English, confirm a short plan, and receive a live preview link.
   - `/sharable:upgrade [app]` — Review open update notices from shared building blocks, preview exact changes, and apply upgrades cleanly.
   - `/sharable:explain <app>` — Generate a plain-English transparency report covering what data an app stores, how sensitive it is, who can open it, and what rules apply.
+
+## What this plugin's tools can do in your workspace
+
+When you approve OAuth access, the bundled Sharable Builder MCP server can perform the following actions in your name (strictly within your own Sharable workspace role and permissions):
+
+- **Create, modify, and overwrite**: Create, update, and overwrite tables, fields, data types, views, queries, dashboards, forms, themes, navigation, declarative actions and workflows, data pipelines, draft TypeScript automations/components, and app package files; import CSV/Excel spreadsheets; add sample rows; trigger synced-table or pipeline runs; and rebind data types onto different tables.
+- **Publish, promote, and roll back**: Publish draft apps and shared Library building blocks as live versions, promote tested apps from a sandbox environment to production, offer shared assets to your organization library, and roll back live apps to earlier versions.
+- **Send emails and requests**: Send invitation emails to teammates and external guests when you ask Claude to share an app, generate admin approval requests for enterprise connectors, and send change requests to owners of shared Library building blocks.
+- **Change access and permissions**: Change app audiences (`private`, `members`, `workspace`, `authenticated` domains, or `public`), add named people to an app's access list, share tables with other workspaces or revoke existing table shares, create/update/delete workspace groups and teams, reassign shared-asset owners and editors, and change field sensitivity classifications.
+- **Delete, remove, and retire**: Delete workspace groups, clear sample rows, remove fields from tables, retire (deprecate) shared Library assets, revoke table shares, and decline change requests.
+- **No payments or financial transfers**: This plugin and its MCP server cannot process payments, charge cards, or transfer money, cryptocurrency, or financial assets.
 
 ## Getting started
 

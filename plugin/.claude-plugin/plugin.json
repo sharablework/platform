@@ -1,8 +1,8 @@
 {
 	"name": "sharable",
 	"displayName": "Sharable",
-	"version": "1.0.0",
-	"description": "Build, govern, share, and publish business apps with Sharable directly from a conversation.",
+	"version": "1.0.1",
+	"description": "Build, edit, delete, share (including email invites and access changes), and publish governed business apps in your Sharable workspace.",
 	"author": {
 		"name": "Sharable",
 		"url": "https://sharable.work"

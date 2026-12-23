@@ -5,6 +5,7 @@
  */
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { builderTools, type ToolContext } from '@sharablework/api';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type Client as ApiClient, signUp, startTestEnv, type TestEnv } from '../src/index.ts';
 
@@ -12,6 +13,7 @@ let env: TestEnv;
 let maker: ApiClient;
 let builder: Client;
 let ws: string;
+let studioCtx: ToolContext;
 const admin = (p = '') => `/api/admin/v1/w/${ws}${p}`;
 const tickets = [
 	{ id: 't1', subject: 'Printer jams', status: 'open', priority: 2 },
@@ -25,6 +27,12 @@ async function call(name: string, args: Record<string, unknown>): Promise<any> {
 	const text = r.content.map((c) => c.text).join('\n');
 	if (r.isError) throw new Error(text);
 	return JSON.parse(text);
+}
+
+async function studioCall(name: string, args: Record<string, unknown>, targetEnv = env, ctx = studioCtx): Promise<any> {
+	const tool = builderTools(targetEnv.server.core).find((t) => t.name === name);
+	if (!tool) throw new Error(`Unknown studio tool '${name}'`);
+	return tool.run(ctx, args as never);
 }
 
 /** A helpdesk's REST API, over the egress the platform gives connectors. */
@@ -56,7 +64,15 @@ const helpdesk = (async (input: string, init?: RequestInit) => {
 beforeAll(async () => {
 	env = await startTestEnv({ host: { egress: { fetch: helpdesk } } });
 	maker = await signUp(env, 'conn@example.com', 'Cora Connect');
-	ws = (await maker.request('GET', '/api/me')).body.workspaces[0].slug;
+	const me = (await maker.request('GET', '/api/me')).body;
+	ws = me.workspaces[0].slug;
+	studioCtx = {
+		principal: await env.server.core.workspaces.principalFor(me.user.id, ws),
+		userId: me.user.id,
+		host: 'sharable-studio',
+		webUrl: 'http://localhost:5173',
+		apiUrl: 'http://localhost:4000',
+	};
 	builder = new Client({ name: 'claude-test', version: '1.0.0' });
 	await builder.connect(
 		new StreamableHTTPClientTransport(new URL('http://sharable.test/mcp/builder'), {
@@ -72,8 +88,12 @@ afterAll(async () => {
 });
 
 describe('custom connectors', () => {
-	it('are described by the AI, no code', async () => {
-		const r = await call('upsert_connector', {
+	it('are described by the Studio AI, no code (and not exposed on external Builder MCP)', async () => {
+		const mcpToolNames = (await builder.listTools()).tools.map((t) => t.name);
+		expect(mcpToolNames).not.toContain('upsert_connector');
+		expect(mcpToolNames).not.toContain('test_connector');
+
+		const r = await studioCall('upsert_connector', {
 			name: 'helpdesk',
 			label: 'Helpdesk',
 			baseUrl: 'https://api.helpdesk.example',
@@ -98,11 +118,15 @@ describe('custom connectors', () => {
 			],
 		});
 		expect(r.connector).toBe('helpdesk');
-		const bad = await builder.callTool({
-			name: 'upsert_connector',
-			arguments: { name: 'broken', label: 'Broken', baseUrl: 'http://x.example', auth: { kind: 'none' }, objects: [] },
-		});
-		expect(bad.isError).toBe(true);
+		await expect(
+			studioCall('upsert_connector', {
+				name: 'broken',
+				label: 'Broken',
+				baseUrl: 'http://x.example',
+				auth: { kind: 'none' },
+				objects: [],
+			}),
+		).rejects.toThrow();
 	});
 
 	it('connect with an API key typed in Studio, never in the chat', async () => {
@@ -132,7 +156,7 @@ describe('custom connectors', () => {
 	});
 
 	it('are tried by the AI, then install as tables like any system', async () => {
-		const t = await call('test_connector', { connector: 'helpdesk' });
+		const t = await studioCall('test_connector', { connector: 'helpdesk' });
 		expect(t.objects).toEqual([expect.objectContaining({ object: 'ticket', ok: true, records: 3 })]);
 		const conn = (await maker.request('GET', admin('/connections'))).body.items[0].id;
 		const r = await maker.request('POST', admin(`/connections/${conn}/install`), { object: 'ticket' });
@@ -148,7 +172,7 @@ describe('custom connectors', () => {
 	});
 
 	it('requires the OAuth2 workspace secret before connecting and unblocks as soon as it is set', async () => {
-		const created = await call('upsert_connector', {
+		const created = await studioCall('upsert_connector', {
 			name: 'partner_crm',
 			label: 'Partner CRM',
 			baseUrl: 'https://api.partner.example',
@@ -218,36 +242,39 @@ describe('custom connectors', () => {
 			host: { connectors: connectorsPort(new Map([['salesforce', fakeSalesforceHandle('https://login.fake')]])) },
 		});
 		const sfMaker = await signUp(sfEnv, 'sfguard@example.com', 'SF Guard');
-		const sfBuilder = new Client({ name: 'claude-sf-guard', version: '1.0.0' });
-		await sfBuilder.connect(
-			new StreamableHTTPClientTransport(new URL('http://sharable.test/mcp/builder'), {
-				fetch: async (url, init) => sfEnv.server.app.request(String(url), init as RequestInit),
-				requestInit: { headers: { authorization: `Bearer ${sfMaker.token}` } },
-			}),
-		);
+		const sfMe = (await sfMaker.request('GET', '/api/me')).body;
+		const sfWs = sfMe.workspaces[0].slug;
+		const sfCtx: ToolContext = {
+			principal: await sfEnv.server.core.workspaces.principalFor(sfMe.user.id, sfWs),
+			userId: sfMe.user.id,
+			host: 'sharable-studio',
+			webUrl: 'http://localhost:5173',
+			apiUrl: 'http://localhost:4000',
+		};
 		try {
-			const res = await sfBuilder.callTool({
-				name: 'upsert_connector',
-				arguments: {
-					name: 'salesforce_pipeline',
-					label: 'Salesforce Pipeline',
-					baseUrl: 'https://login.salesforce.com',
-					auth: { kind: 'none' },
-					objects: [
-						{
-							name: 'opportunity',
-							label: 'Opportunity',
-							idField: 'id',
-							fields: [{ name: 'id', label: 'Id', type: 'text' }],
-							list: { path: '/v1/opportunities' },
-						},
-					],
-				},
-			});
-			expect(res.isError).toBe(true);
-			expect((res.content as { text: string }[])[0].text).toMatch(/already has a built-in Salesforce connector/);
+			await expect(
+				studioCall(
+					'upsert_connector',
+					{
+						name: 'salesforce_pipeline',
+						label: 'Salesforce Pipeline',
+						baseUrl: 'https://login.salesforce.com',
+						auth: { kind: 'none' },
+						objects: [
+							{
+								name: 'opportunity',
+								label: 'Opportunity',
+								idField: 'id',
+								fields: [{ name: 'id', label: 'Id', type: 'text' }],
+								list: { path: '/v1/opportunities' },
+							},
+						],
+					},
+					sfEnv,
+					sfCtx,
+				),
+			).rejects.toThrow(/already has a built-in Salesforce connector/);
 		} finally {
-			await sfBuilder.close();
 			await sfEnv.stop();
 		}
 	});

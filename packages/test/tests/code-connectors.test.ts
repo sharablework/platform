@@ -4,15 +4,14 @@
  * is checked and tested like a function, runs in the same sandbox, reaches only its declared hosts through the
  * egress proxy, and its objects become tables like any other system's.
  */
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { builderTools, type ToolContext } from '@sharablework/api';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type Client as ApiClient, signUp, startTestEnv, type TestEnv } from '../src/index.ts';
 
 let env: TestEnv;
 let maker: ApiClient;
-let builder: Client;
 let ws: string;
+let studioCtx: ToolContext;
 const admin = (p = '') => `/api/admin/v1/w/${ws}${p}`;
 const invoices = [
 	{ ref: 'INV-1', customer: 'Acme', total: '1200.50', paid: 'yes' },
@@ -22,10 +21,9 @@ const invoices = [
 const calls: string[] = [];
 
 async function call(name: string, args: Record<string, unknown>): Promise<any> {
-	const r = (await builder.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] };
-	const text = r.content.map((c) => c.text).join('\n');
-	if (r.isError) throw new Error(text);
-	return JSON.parse(text);
+	const tool = builderTools(env.server.core).find((t) => t.name === name);
+	if (!tool) throw new Error(`Unknown studio tool '${name}'`);
+	return tool.run(studioCtx, args as never);
 }
 
 /** A ledger API that signs nothing a description could express: a key in a custom header, two invoices a page. */
@@ -107,18 +105,18 @@ it('reads a page of invoices', async () => {
 beforeAll(async () => {
 	env = await startTestEnv({ listen: true, host: { egress: { fetch: ledger } } });
 	maker = await signUp(env, 'ledger@example.com', 'Lee Ledger');
-	ws = (await maker.request('GET', '/api/me')).body.workspaces[0].slug;
-	builder = new Client({ name: 'claude-test', version: '1.0.0' });
-	await builder.connect(
-		new StreamableHTTPClientTransport(new URL('http://sharable.test/mcp/builder'), {
-			fetch: async (url, init) => env.server.app.request(String(url), init as RequestInit),
-			requestInit: { headers: { authorization: `Bearer ${maker.token}` } },
-		}),
-	);
+	const me = (await maker.request('GET', '/api/me')).body;
+	ws = me.workspaces[0].slug;
+	studioCtx = {
+		principal: await env.server.core.workspaces.principalFor(me.user.id, ws),
+		userId: me.user.id,
+		host: 'sharable-studio',
+		webUrl: 'http://localhost:5173',
+		apiUrl: 'http://localhost:4000',
+	};
 });
 
 afterAll(async () => {
-	await builder?.close();
 	await env?.stop();
 });
 
