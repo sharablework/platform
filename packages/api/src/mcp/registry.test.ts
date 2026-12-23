@@ -80,8 +80,10 @@ describe('MCP tool registry', () => {
 		const destructive = builder.filter((t) => t.destructive).map((t) => t.name);
 		expect(destructive).toEqual(
 			expect.arrayContaining([
+				'delete_app',
 				'delete_group',
 				'clear_sample_rows',
+				'share_table',
 				'stop_sharing_table',
 				'deprecate_asset',
 				'rollback',
@@ -126,9 +128,9 @@ describe('MCP tool registry', () => {
 			]),
 		);
 		expect(app.find((t) => t.name === 'share')).toMatchObject({ destructive: true, openWorld: true });
-		// Every upsert_* and set_* builder tool can overwrite existing state and must declare destructive: true.
+		// Every upsert_*, set_*, and delete_* builder tool can overwrite or remove state and must declare destructive: true.
 		for (const t of builder) {
-			if (/^(upsert_|set_)/.test(t.name)) {
+			if (/^(upsert_|set_|delete_)/.test(t.name)) {
 				expect(t.destructive, t.name).toBe(true);
 			}
 		}

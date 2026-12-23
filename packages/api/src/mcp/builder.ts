@@ -2352,6 +2352,7 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Permanently delete an app and its exclusive definitions, records, versions, access grants, API keys, webhooks, custom domains, and build chat history. Shared Library assets, tables used by other apps/pipelines, and cross-workspace shares are never deleted. ALWAYS call `plan_delete_app` first and get explicit confirmation from the user before calling this tool.',
 			servers: ['builder'],
+			destructive: true,
 			input: {
 				workspace: ws,
 				app: appArg,

@@ -1,7 +1,7 @@
 {
 	"name": "sharable",
 	"displayName": "Sharable",
-	"version": "1.0.3",
+	"version": "1.0.4",
 	"description": "Build, edit, delete, share (including email invites and access changes), and publish governed business apps in your Sharable workspace.",
 	"author": {
 		"name": "Sharable",
