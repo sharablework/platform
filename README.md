@@ -15,6 +15,7 @@
   <p>
     <a href="https://sharable.work"><img alt="Website" src="https://img.shields.io/badge/sharable.work-a8329b?style=for-the-badge&logoColor=white"/></a>
     <a href="https://app.sharable.work/sign-up"><img alt="Start Free" src="https://img.shields.io/badge/Start_Building_Free-5d2182?style=for-the-badge&logoColor=white"/></a>
+    <a href="https://sharable.work/manifesto"><img alt="Manifesto" src="https://img.shields.io/badge/Manifesto-ff5c8a?style=for-the-badge&logoColor=white"/></a>
     <a href="https://sharable.work/docs"><img alt="Docs" src="https://img.shields.io/badge/Docs_%26_API-2ccdf5?style=for-the-badge&logoColor=280f32"/></a>
     <a href="./LICENSE"><img alt="License: FSL-1.1-ALv2 + Apache-2.0" src="https://img.shields.io/badge/FSL--1.1--ALv2_%2B_Apache--2.0-22d98a?style=for-the-badge&logoColor=280f32"/></a>
     <a href="https://github.com/sharablework/platform/discussions"><img alt="Discussions" src="https://img.shields.io/badge/Discussions-ffc45e?style=for-the-badge&logoColor=280f32"/></a>
@@ -34,6 +35,8 @@ Sharable takes a different path:
 - **Build from your AI. Run with your AI.** - orchestrate builds from **Claude, ChatGPT, Codex, or Gemini** (or the visual Design mode), and give every app its own **MCP server** with human-in-the-loop write proposals.
 - **Guardrails without bottlenecks** - PostgreSQL Row-Level Security, policy-based sharing (mask PII externally without blocking the app), SSO/SCIM 2.0, 3D Spatial Inspect, and an inspectable core you can self-host.
 - **Transparent, fixed service pricing** - zero token math.
+
+> Want the full story behind why we built Sharable and what we stand for? Read [**The Sharable Manifesto**](https://sharable.work/manifesto) (also in [`sharablework/.github/MANIFESTO.md`](https://github.com/sharablework/.github/blob/main/MANIFESTO.md)).
 
 ## How Sharable compares
 
