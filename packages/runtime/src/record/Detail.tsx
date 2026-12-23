@@ -18,14 +18,23 @@ import {
 	IconTrash,
 } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { ActionButtons } from '../actions/ActionButtons.tsx';
+
+const LifecycleBar = lazy(() => import('./LifecycleBar.tsx').then((m) => ({ default: m.LifecycleBar })));
+const FileFieldDetail = lazy(() => import('../fields/RichFields.tsx').then((m) => ({ default: m.FileFieldDetail })));
+const RichTextFieldDetail = lazy(() =>
+	import('../fields/RichFields.tsx').then((m) => ({ default: m.RichTextFieldDetail })),
+);
+const JsonFieldDetail = lazy(() => import('../fields/RichFields.tsx').then((m) => ({ default: m.JsonFieldDetail })));
+
 import { ComponentFrame } from '../ComponentFrame.tsx';
 import { DesignHandle, InspectHandle } from '../DesignHandle.tsx';
 import { useRuntimeEnv } from '../env.tsx';
-import { FieldEditor, referenceLabels } from '../fields/FieldEditor.tsx';
+import { referenceLabels } from '../fields/FieldEditor.tsx';
 import { FieldValue } from '../fields/FieldValue.tsx';
+import { RichFieldEditor as FieldEditor } from '../fields/RichFieldEditor.tsx';
 import { readOnlyReason } from '../list/Grid.tsx';
 import { ListView } from '../list/ListView.tsx';
 import { useRecordEditor } from '../mutations.ts';
@@ -184,6 +193,11 @@ export function RecordBody({
 					)}
 				</div>
 			</header>
+			{rt.lifecycle && !deleted && (
+				<Suspense fallback={<Skeleton className="h-16 w-full" />}>
+					<LifecycleBar rt={rt} row={row} lifecycle={rt.lifecycle} />
+				</Suspense>
+			)}
 			{fieldsSections(view?.sections, rt).map((s, i) => (
 				<div
 					key={`${s.kind}-${i}`}
@@ -432,7 +446,47 @@ export function InlineField({
 						{saved && (
 							<span key={saved} className="pointer-events-none absolute inset-0 rounded-control animate-flash" />
 						)}
-						<FieldValue field={field} value={row[field.name]} record={row} className="min-w-0 flex-1" />
+						{!field.renderer &&
+						!field.mask &&
+						row[field.name] !== null &&
+						row[field.name] !== undefined &&
+						row[field.name] !== '' &&
+						field.type === 'file' ? (
+							<div className="min-w-0 flex-1">
+								<Suspense fallback={<Skeleton className="h-12 w-48" />}>
+									<FileFieldDetail value={row[field.name]} />
+								</Suspense>
+							</div>
+						) : !field.renderer &&
+							!field.mask &&
+							row[field.name] !== null &&
+							row[field.name] !== undefined &&
+							row[field.name] !== '' &&
+							field.type === 'richText' ? (
+							<div className="min-w-0 flex-1">
+								<Suspense fallback={<Skeleton className="h-10 w-full" />}>
+									<RichTextFieldDetail
+										text={
+											typeof row[field.name] === 'object' && row[field.name] && 'value' in (row[field.name] as object)
+												? String((row[field.name] as { value: unknown }).value)
+												: String(row[field.name])
+										}
+									/>
+								</Suspense>
+							</div>
+						) : !field.renderer &&
+							!field.mask &&
+							row[field.name] !== null &&
+							row[field.name] !== undefined &&
+							field.type === 'json' ? (
+							<div className="min-w-0 flex-1">
+								<Suspense fallback={<Skeleton className="h-12 w-full" />}>
+									<JsonFieldDetail value={row[field.name]} />
+								</Suspense>
+							</div>
+						) : (
+							<FieldValue field={field} value={row[field.name]} record={row} className="min-w-0 flex-1" />
+						)}
 						{saved && <Confirm key={`c${saved}`} className="shrink-0" />}
 						{!locked && (
 							<button

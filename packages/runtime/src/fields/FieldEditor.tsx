@@ -5,10 +5,14 @@
 import type { ResolvedField } from '@sharablework/metadata';
 import { recordTypeForTable, useRecords } from '@sharablework/renderer';
 import { Checkbox, Combobox, cn, DateInput, Field, Input, NumberInput, Switch, Textarea } from '@sharablework/ui';
-import { type KeyboardEvent, useMemo, useState } from 'react';
-import { ComponentFrame } from '../ComponentFrame.tsx';
+import { type KeyboardEvent, lazy, Suspense, useMemo, useState } from 'react';
 import { useOptionalRuntimeEnv, useRuntimeEnv } from '../env.tsx';
 import { optionColor } from './FieldValue.tsx';
+import { referenceIds, referenceLabels } from './ref-utils.ts';
+
+export { referenceIds, referenceLabels };
+
+const ComponentFrame = lazy(() => import('../ComponentFrame.tsx').then((m) => ({ default: m.ComponentFrame })));
 
 export type DoneHow = 'enter' | 'tab' | 'shift-tab' | 'escape' | 'blur' | 'picked';
 
@@ -33,35 +37,20 @@ export interface FieldEditorProps {
 	className?: string;
 }
 
-/** Labels for a record's enriched link values ({id, display}). */
-export function referenceLabels(value: unknown): Record<string, string> {
-	const out: Record<string, string> = {};
-	for (const v of Array.isArray(value) ? value : [value]) {
-		if (v && typeof v === 'object' && 'id' in v)
-			out[(v as { id: string }).id] = (v as { display?: string }).display ?? (v as { id: string }).id;
-	}
-	return out;
-}
-
-/** A link value as ids, whatever form it arrived in. */
-export function referenceIds(value: unknown): string[] {
-	return (Array.isArray(value) ? value : value ? [value] : []).map((v) =>
-		v && typeof v === 'object' ? (v as { id: string }).id : String(v),
-	);
-}
-
 export function FieldEditor(props: FieldEditorProps) {
 	const env = useOptionalRuntimeEnv();
 	const f = props.field;
 	// A field with its own editor (§9.4): a UI component in its sandbox.
 	if (f.editor && env?.runtime.components?.[f.editor] && !props.disabled && !f.unavailable) {
 		const frame = (
-			<ComponentFrame
-				name={f.editor}
-				field={{ name: f.name, label: f.label, type: f.type, required: Boolean(props.required) }}
-				value={props.value}
-				onChange={(v) => props.onChange(v)}
-			/>
+			<Suspense fallback={null}>
+				<ComponentFrame
+					name={f.editor}
+					field={{ name: f.name, label: f.label, type: f.type, required: Boolean(props.required) }}
+					value={props.value}
+					onChange={(v) => props.onChange(v)}
+				/>
+			</Suspense>
 		);
 		if (props.bare) return frame;
 		return (

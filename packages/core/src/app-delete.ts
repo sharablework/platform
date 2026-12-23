@@ -317,6 +317,7 @@ export class AppDeleteService {
 
 			await tx.deleteFrom('site_domains').where('workspace_id', '=', wsId).where('app_id', '=', app.id).execute();
 			await tx.deleteFrom('github_links').where('workspace_id', '=', wsId).where('app_id', '=', app.id).execute();
+			await tx.deleteFrom('record_files').where('workspace_id', '=', wsId).where('app_id', '=', app.id).execute();
 
 			const delApprovals = tx.deleteFrom('record_approvals').where('workspace_id', '=', wsId);
 			if (computed.toDeleteRecordTypeNames.length) {

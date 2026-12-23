@@ -29,13 +29,14 @@ import { ExportButton } from '../actions/ExportButton.tsx';
 import { formatSort, parseSort, sameSort, useAddress } from '../address.ts';
 import { DesignHandle, InspectHandle } from '../DesignHandle.tsx';
 import { useRuntimeEnv } from '../env.tsx';
-import { CardsMode, CardsSkeleton, PhoneList } from './cards.tsx';
 import { arrange, useColumnPrefs } from './columns.ts';
 import { cardFieldsOf } from './data.ts';
 import { Grid } from './Grid.tsx';
 import { usePhone } from './phone.ts';
 import { DisplayMenu, FilterChips, FilterMenu } from './toolbar.tsx';
 
+const CardsMode = lazy(() => import('./cards.tsx').then((m) => ({ default: m.CardsMode })));
+const PhoneList = lazy(() => import('./cards.tsx').then((m) => ({ default: m.PhoneList })));
 const BoardMode = lazy(() => import('./dnd.tsx').then((m) => ({ default: m.BoardMode })));
 const CalendarMode = lazy(() => import('./dnd.tsx').then((m) => ({ default: m.CalendarMode })));
 
@@ -262,15 +263,17 @@ export function ListView({
 			/>
 			{mode === 'table' &&
 				(phone ? (
-					<PhoneList
-						rt={rt}
-						filter={filter}
-						search={search}
-						sort={sort}
-						highlight={highlight}
-						empty={empty}
-						fields={phoneFields}
-					/>
+					<Suspense fallback={null}>
+						<PhoneList
+							rt={rt}
+							filter={filter}
+							search={search}
+							sort={sort}
+							highlight={highlight}
+							empty={empty}
+							fields={phoneFields}
+						/>
+					</Suspense>
 				) : (
 					<GridOrEmpty
 						resolved={resolved}
@@ -284,9 +287,11 @@ export function ListView({
 					/>
 				))}
 			{mode === 'cards' && (
-				<CardsMode rt={rt} filter={filter} search={search} sort={sort} highlight={highlight} empty={empty} />
+				<Suspense fallback={null}>
+					<CardsMode rt={rt} filter={filter} search={search} sort={sort} highlight={highlight} empty={empty} />
+				</Suspense>
 			)}
-			<Suspense fallback={<CardsSkeleton count={3} />}>
+			<Suspense fallback={null}>
 				{mode === 'board' && view.board && (
 					<BoardMode rt={rt} groupField={view.board.groupField} filter={filter} search={search} highlight={highlight} />
 				)}
@@ -294,6 +299,7 @@ export function ListView({
 					<CalendarMode
 						rt={rt}
 						dateField={view.calendar.startField}
+						endField={view.calendar.endField}
 						address={address}
 						filter={filter}
 						search={search}

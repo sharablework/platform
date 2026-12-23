@@ -19,6 +19,27 @@ import { useRuntimeEnv } from '../env.tsx';
 import { PeekLink, parsePeek } from '../peek.tsx';
 import { useRendered } from './renderers.ts';
 
+function stripMarkdown(text: string): string {
+	return text
+		.replace(/```[\s\S]*?```/g, ' ')
+		.replace(/`([^`]+)`/g, '$1')
+		.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+		.replace(/^#{1,6}\s+/gm, '')
+		.replace(/^\s*(?:>|[-*+]|\d+[.)])\s+/gm, '')
+		.replace(/(\*\*|__|\*|_)/g, '')
+		.replace(/\s+/g, ' ')
+		.trim();
+}
+
+function compactJson(value: unknown): string {
+	if (Array.isArray(value)) return `[${value.length} ${value.length === 1 ? 'item' : 'items'}]`;
+	if (value && typeof value === 'object') {
+		const n = Object.keys(value as Record<string, unknown>).length;
+		return `{${n} ${n === 1 ? 'key' : 'keys'}}`;
+	}
+	return String(value);
+}
+
 const TONE: Record<Tone, string> = {
 	neutral: 'slate',
 	positive: 'green',
@@ -83,6 +104,38 @@ export function FieldValue({
 					},
 				});
 	if (d.isEmpty) return <span className={cn('text-muted/70', className)}>—</span>;
+	// Compact rich field formatting (detail-view rich viewers are rendered inside lazy-loaded Detail.tsx).
+	if (!custom && !field.mask) {
+		if (field.type === 'file' && value && typeof value === 'object' && 'id' in (value as object)) {
+			const file = value as { id: string; name?: string };
+			const href = `${env.source.base}/_files/${encodeURIComponent(file.id)}?download=1`;
+			return (
+				<a
+					href={href}
+					download={file.name ?? 'file'}
+					onClick={(e) => e.stopPropagation()}
+					className={cn('inline-flex max-w-full items-center hover:opacity-85', className)}
+				>
+					<Chip color="slate">
+						<IconFile className="mr-1 inline size-3" />
+						{file.name ?? 'File'}
+					</Chip>
+				</a>
+			);
+		}
+		if (field.type === 'richText' && compact) {
+			const raw =
+				typeof value === 'object' && value && 'value' in value
+					? String((value as { value: unknown }).value)
+					: String(value);
+			return <span className={cn('min-w-0 truncate', className)}>{stripMarkdown(raw)}</span>;
+		}
+		if (field.type === 'json' && compact) {
+			return (
+				<span className={cn('min-w-0 truncate font-mono text-xs text-muted', className)}>{compactJson(value)}</span>
+			);
+		}
+	}
 	// Dates near today read relatively; the exact date is on hover.
 	if (!custom && (field.type === 'date' || field.type === 'datetime') && typeof value === 'string') {
 		const exact = d.segments[0]?.text ?? '';
@@ -222,6 +275,13 @@ function Segment({ field, seg, compact }: { field: ResolvedField; seg: DisplaySe
 						{seg.text}
 					</span>
 				</Tooltip>
+			);
+		case 'progress':
+			return (
+				<span className="flex min-w-0 items-center gap-2">
+					<Progress value={seg.value ?? 0} className="w-16" label={seg.text || field.label} />
+					{seg.text && <span className="truncate text-xs tabular text-muted">{seg.text}</span>}
+				</span>
 			);
 		default:
 			if (field.type === 'percent' && seg.value !== undefined)

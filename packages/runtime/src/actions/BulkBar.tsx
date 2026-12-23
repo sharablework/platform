@@ -4,7 +4,7 @@
  * every rule, hook and permission applies. Bulk changes and deletes offer Undo (§7.9.2).
  */
 
-import type { ActionRef, ListViewDef, ResolvedField, ResolvedRecordType } from '@sharablework/metadata';
+import type { ResolvedRecordType } from '@sharablework/metadata';
 import { ApiError, api, type RecordRow } from '@sharablework/renderer';
 import {
 	Button,
@@ -23,42 +23,9 @@ import { useState } from 'react';
 import { useRuntimeEnv } from '../env.tsx';
 import { FieldEditor, referenceIds } from '../fields/FieldEditor.tsx';
 import { ActionButtons } from './ActionButtons.tsx';
+import { anyBulk, bulkEditable, bulkOptions } from './bulk-options.ts';
 
-/** What a list offers for ticked rows: the view's own choice, or everything the person may do to many. */
-export function bulkOptions(
-	view: Pick<ListViewDef, 'bulkActions'>,
-	rt: ResolvedRecordType,
-	actions: { name: string; recordType?: string; bulk: boolean }[],
-): { edit: boolean; delete: boolean; actions: string[] } {
-	const mine = actions.filter((a) => a.recordType === rt.name && a.bulk).map((a) => a.name);
-	const refs: ActionRef[] | undefined = view.bulkActions;
-	const has = (b: string) => !refs || refs.some((r) => 'builtin' in r && r.builtin === b);
-	return {
-		edit: rt.operations.update && has('edit') && bulkEditable(rt).length > 0,
-		delete: rt.operations.delete && has('delete'),
-		actions: refs ? mine.filter((n) => refs.some((r) => 'action' in r && r.action === n)) : mine,
-	};
-}
-
-export function anyBulk(o: ReturnType<typeof bulkOptions>): boolean {
-	return o.edit || o.delete || o.actions.length > 0;
-}
-
-/** Fields one value can be set on for many records at once. */
-function bulkEditable(rt: ResolvedRecordType): ResolvedField[] {
-	return rt.fields.filter(
-		(f) =>
-			!f.readOnly &&
-			!f.computed &&
-			!f.formula &&
-			!f.unavailable &&
-			!f.mask &&
-			!f.unique &&
-			f.type !== 'file' &&
-			f.type !== 'json' &&
-			f.type !== 'richText',
-	);
-}
+export { anyBulk, bulkOptions };
 
 export function BulkBar({
 	rt,
