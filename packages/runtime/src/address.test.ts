@@ -89,6 +89,7 @@ const LOCAL_STATE: Record<string, string> = {
 	'record/Form.tsx:done': 'a public form sent',
 	'record/Peek.tsx:dir': 'motion direction',
 	'list/dnd.tsx:dragId': 'a card being dragged',
+	'list/dnd.tsx:pending': 'an item just dropped, shown optimistically until the saved record arrives',
 	'list/dnd.tsx:adding': 'a card being added',
 	'list/dnd.tsx:text': 'title typed for a new card',
 	'list/dnd.tsx:moved': 'motion direction',

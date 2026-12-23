@@ -52,6 +52,80 @@ const underPointer: CollisionDetection = (args) => {
 };
 
 const DONE = /^(done|complete|completed|closed|won|resolved|finished|shipped|paid)$/i;
+const EMPTY_ROWS: RecordRow[] = [];
+
+type PendingValue = { value: string | null; token: number; settled?: boolean };
+
+const normalizeFieldValue = (v: unknown): string | null =>
+	v === undefined || v === null || v === '' ? null : String(v);
+
+/**
+ * Synchronous optimistic field overrides for drag-and-drop: `patchCaches` notifies React on the next task
+ * (`notifyManager` uses `setTimeout(0)`), which would otherwise leave a dropped item in its old slot for one
+ * render and cause `@dnd-kit`'s drop animation to snap back there before moving.
+ */
+function useOptimisticField(rawRows: RecordRow[], fieldName: string) {
+	const [pending, setPending] = useState<Record<string, PendingValue>>({});
+	const tokenRef = useRef(0);
+	const rawRowsRef = useRef(rawRows);
+	rawRowsRef.current = rawRows;
+
+	useEffect(() => {
+		setPending((prev) => (Object.keys(prev).length ? {} : prev));
+	}, [fieldName]);
+
+	// Clear settled entries once the query cache reflects the saved value (or the row left the list).
+	useEffect(() => {
+		setPending((prev) => {
+			if (!Object.keys(prev).length) return prev;
+			let changed = false;
+			const next: Record<string, PendingValue> = {};
+			for (const [id, entry] of Object.entries(prev)) {
+				const raw = rawRows.find((r) => r.id === id);
+				if (entry.settled && (!raw || normalizeFieldValue(raw[fieldName]) === entry.value)) {
+					changed = true;
+					continue;
+				}
+				next[id] = entry;
+			}
+			return changed ? next : prev;
+		});
+	}, [rawRows, fieldName]);
+
+	const rows = useMemo(() => {
+		if (!Object.keys(pending).length) return rawRows;
+		return rawRows.map((r) => {
+			const entry = pending[r.id];
+			return entry ? { ...r, [fieldName]: entry.value } : r;
+		});
+	}, [rawRows, pending, fieldName]);
+
+	const begin = (id: string, value: string | null) => {
+		const token = ++tokenRef.current;
+		const normalized = normalizeFieldValue(value);
+		setPending((prev) => ({ ...prev, [id]: { value: normalized, token } }));
+		return token;
+	};
+
+	const finish = (id: string, token: number, saved?: RecordRow) => {
+		setPending((prev) => {
+			if (prev[id]?.token !== token) return prev;
+			if (!saved) {
+				const { [id]: _, ...rest } = prev;
+				return rest;
+			}
+			const finalValue = normalizeFieldValue(saved[fieldName]);
+			const raw = rawRowsRef.current.find((r) => r.id === id);
+			if (!raw || normalizeFieldValue(raw[fieldName]) === finalValue) {
+				const { [id]: _, ...rest } = prev;
+				return rest;
+			}
+			return { ...prev, [id]: { value: finalValue, token, settled: true } };
+		});
+	};
+
+	return { rows, pending, begin, finish };
+}
 
 /** Columns per option of a choice field; drag a card to another column to change it (§7.9.1). */
 export function BoardMode({
@@ -70,11 +144,14 @@ export function BoardMode({
 	const fields = useMemo(() => cardFieldsOf(rt).filter((f) => f.name !== groupField), [rt, groupField]);
 	const [dragId, setDragId] = useState<string | null>(null);
 	const [adding, setAdding] = useState<string | null>(null);
+	const rawRows = q.data?.items ?? EMPTY_ROWS;
+	const { rows, pending, begin, finish } = useOptimisticField(rawRows, groupField);
 	// Cards enter on first load; after a move, the cards around it make room (`layout`, §7.9.3).
 	const shownAt = useRef(0);
 	if (!shownAt.current && q.data) shownAt.current = Date.now();
 	const board = useRef<HTMLDivElement>(null);
-	useFlip(board, (q.data?.items ?? []).map((r) => `${r.id}:${String(r[groupField] ?? '')}`).join(','));
+	const droppedId = useRef<string | null>(null);
+	useFlip(board, rows.map((r) => `${r.id}:${String(r[groupField] ?? '')}`).join(','), 60, droppedId);
 	const sensors = useSensors(
 		useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
 		useSensor(KeyboardSensor, {
@@ -83,7 +160,6 @@ export function BoardMode({
 	);
 	const canMove = rt.operations.update && field && !field.readOnly && field.updateable;
 	const sequence = usePeekSequence();
-	const rows = q.data?.items ?? [];
 	useEffect(
 		() =>
 			sequence.set(
@@ -121,13 +197,22 @@ export function BoardMode({
 		const row = rows.find((r) => r.id === e.active.id);
 		if (to === undefined || !row || (row[groupField] ?? '') === to) return;
 		const from = String(row[groupField] ?? '');
+		const wasLastInFrom = byColumn(from).length <= 1;
 		const label = columns.find((c) => c.value === to)?.label ?? 'No value';
-		const r = await editor.save(row, { [groupField]: to || null }, undefined, {
-			undoable: true,
-			label: `Moved ${recordTitle(rt, row)} to ${label}`,
-		});
+		const nextValue = to || null;
+		droppedId.current = row.id;
+		const token = begin(row.id, nextValue);
+		let r: Awaited<ReturnType<typeof editor.save>> | undefined;
+		try {
+			r = await editor.save(row, { [groupField]: nextValue }, undefined, {
+				undoable: true,
+				label: `Moved ${recordTitle(rt, row)} to ${label}`,
+			});
+		} finally {
+			finish(row.id, token, r?.ok ? r.row : undefined);
+		}
 		// `celebrate`: a column emptied into "Done", in lively themes only (§7.9.3).
-		if (r.ok && motion.celebrate && DONE.test(label) && byColumn(from).length <= 1)
+		if (r.ok && motion.celebrate && DONE.test(label) && wasLastInFrom)
 			celebrate(undefined, seriesColors(theme, scheme, 5));
 	};
 
@@ -181,7 +266,7 @@ export function BoardMode({
 												fields={fields}
 												color={highlight(row)}
 												index={i}
-												animate={isFresh(row.id) || Date.now() - shownAt.current < 700}
+												animate={!pending[row.id] && (isFresh(row.id) || Date.now() - shownAt.current < 700)}
 												dragging={dragId === row.id}
 												drag={drag}
 											/>
@@ -359,8 +444,10 @@ export function CalendarMode({
 		search: search || undefined,
 		limit: 500,
 	});
+	const rawRows = q.data?.items ?? EMPTY_ROWS;
+	const { rows, begin, finish } = useOptimisticField(rawRows, dateField);
 	const byDay = new Map<string, RecordRow[]>();
-	for (const r of q.data?.items ?? []) {
+	for (const r of rows) {
 		const v = r[dateField];
 		if (typeof v !== 'string') continue;
 		const k = field?.type === 'datetime' ? localIso(v) : v.slice(0, 10);
@@ -380,7 +467,7 @@ export function CalendarMode({
 	const canMove = rt.operations.update && field && !field.readOnly && field.updateable;
 
 	const move = async (id: string, day: string) => {
-		const row = q.data?.items.find((r) => r.id === id);
+		const row = rows.find((r) => r.id === id);
 		if (!row || !field) return;
 		const old = String(row[dateField] ?? '');
 		let value: string = day;
@@ -390,10 +477,16 @@ export function CalendarMode({
 			value = new Date(y, m - 1, d, t.getHours(), t.getMinutes()).toISOString();
 		}
 		if ((field.type === 'date' ? old.slice(0, 10) : localIso(old)) === day) return;
-		await editor.save(row, { [dateField]: value }, undefined, {
-			undoable: true,
-			label: `Moved ${recordTitle(rt, row)} to ${new Date(`${day}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}`,
-		});
+		const token = begin(row.id, value);
+		let r: Awaited<ReturnType<typeof editor.save>> | undefined;
+		try {
+			r = await editor.save(row, { [dateField]: value }, undefined, {
+				undoable: true,
+				label: `Moved ${recordTitle(rt, row)} to ${new Date(`${day}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}`,
+			});
+		} finally {
+			finish(row.id, token, r?.ok ? r.row : undefined);
+		}
 	};
 	const add = async (day: string) => {
 		if (!rt.operations.create || !field) return;
@@ -412,7 +505,7 @@ export function CalendarMode({
 		span === 'month'
 			? anchor.toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' })
 			: `${days[0].toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })} – ${days[6].toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}`;
-	const dragging = q.data?.items.find((r) => r.id === dragId);
+	const dragging = rows.find((r) => r.id === dragId);
 	const phone = usePhone();
 
 	// Phones: the days with something on, as a list (a month grid is unreadable at 390 px).
