@@ -107,6 +107,16 @@ export function mapViewFields(
 						},
 					}
 				: {}),
+			...(view.timeline
+				? {
+						timeline: {
+							startField: map(view.timeline.startField),
+							endField: map(view.timeline.endField),
+							...(view.timeline.groupField ? { groupField: map(view.timeline.groupField) } : {}),
+						},
+					}
+				: {}),
+			...(view.tree ? { tree: { parentField: map(view.tree.parentField) } } : {}),
 		};
 	}
 	const sections = view.sections.map((s) => {

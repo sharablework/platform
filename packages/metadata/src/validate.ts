@@ -701,6 +701,38 @@ export function validateView(view: ViewDef, ctx: DefinitionContext): PathError[]
 				}
 			}
 		}
+		if (view.modes.includes('timeline')) {
+			if (!view.timeline)
+				errors.push({ path: 'timeline', code: 'missing', message: 'A timeline needs start and end date fields.' });
+			else {
+				for (const key of ['startField', 'endField'] as const) {
+					const n = view.timeline[key];
+					need(`timeline.${key}`, n);
+					const f = byName.get(n);
+					if (f && !['date', 'datetime'].includes(f.type)) {
+						errors.push({ path: `timeline.${key}`, code: 'invalid', message: `'${f.label}' is not a date.` });
+					}
+				}
+				if (view.timeline.groupField) need('timeline.groupField', view.timeline.groupField);
+			}
+		}
+		if (view.modes.includes('tree')) {
+			if (!view.tree) errors.push({ path: 'tree', code: 'missing', message: 'A tree view needs a parent link field.' });
+			else {
+				need('tree.parentField', view.tree.parentField);
+				const f = byName.get(view.tree.parentField);
+				if (
+					f &&
+					(f.type !== 'reference' || f.reference?.cardinality !== 'one' || !f.reference.targets.includes(rt.table))
+				) {
+					errors.push({
+						path: 'tree.parentField',
+						code: 'invalid',
+						message: `'${f.label}' must be a single link back to '${table.pluralLabel}'.`,
+					});
+				}
+			}
+		}
 		for (const key of ['detailView', 'formView'] as const) {
 			const n = view.open?.[key];
 			if (n && !ctx.view(n))
@@ -1058,6 +1090,26 @@ export function validatePage(page: PageDef, ctx: DefinitionContext): PathError[]
 			}
 		}
 		if (b.kind === 'table') query(b.query, `${at}.query`);
+		if (b.kind === 'pivot') {
+			const q = query(b.query, `${at}.query`);
+			if (q) {
+				const cols = columnsOf(q);
+				if (!cols.has(b.rows))
+					errors.push({ path: `${at}.rows`, code: 'unknown_column', message: `The query has no column '${b.rows}'.` });
+				if (!cols.has(b.columns))
+					errors.push({
+						path: `${at}.columns`,
+						code: 'unknown_column',
+						message: `The query has no column '${b.columns}'.`,
+					});
+				if (!measuresOf(q).has(b.measure))
+					errors.push({
+						path: `${at}.measure`,
+						code: 'unknown_measure',
+						message: `The query has no measure '${b.measure}'.`,
+					});
+			}
+		}
 		if (b.kind === 'component' && ctx.components) {
 			const bad = slotProblem(ctx.components, b.component, ['block', 'page'], 'a block on a page');
 			if (bad) errors.push({ path: `${at}.component`, ...bad });

@@ -5,6 +5,7 @@
 
 import {
 	type DisplaySegment,
+	type DisplayValue,
 	dateFormat,
 	type FieldType,
 	formatValue,
@@ -14,10 +15,10 @@ import {
 import { recordTypeForTable } from '@sharablework/renderer';
 import { Avatar, Chip, cn, Progress, relativeDay, Tooltip } from '@sharablework/ui';
 import { IconCheck, IconFile, IconLock, IconMail, IconPhone } from '@tabler/icons-react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { useRuntimeEnv } from '../env.tsx';
 import { PeekLink, parsePeek } from '../peek.tsx';
-import { useRendered } from './renderers.ts';
 
 function stripMarkdown(text: string): string {
 	return text
@@ -84,12 +85,29 @@ export function FieldValue({
 }) {
 	const env = useRuntimeEnv();
 	const script = field.renderer ? env.runtime.renderers?.[field.renderer] : undefined;
-	const custom = useRendered(script, {
-		value,
-		record,
-		field: { name: field.name, label: field.label, type: field.type },
-		timeZone: env.runtime.timeZone,
-	});
+	const [custom, setCustom] = useState<DisplayValue | undefined>(undefined);
+	const renderKey = script ? JSON.stringify([script.hash, field.name, value, record?.id, record?.version]) : undefined;
+	useEffect(() => {
+		let live = true;
+		setCustom(undefined);
+		if (script && typeof Worker !== 'undefined') {
+			void import('./renderers.ts')
+				.then(({ renderWith }) =>
+					renderWith(script, {
+						value,
+						record: record ?? {},
+						field: { name: field.name, label: field.label, type: field.type },
+						timeZone: env.runtime.timeZone,
+					}),
+				)
+				.then((r) => {
+					if (live) setCustom(r);
+				});
+		}
+		return () => {
+			live = false;
+		};
+	}, [renderKey]);
 	const d =
 		custom && !field.mask
 			? custom

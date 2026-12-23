@@ -8,6 +8,7 @@ export { Button, type ButtonProps, buttonVariants } from './components/button.ts
 export { Callout, type CalloutProps, type CalloutVariant } from './components/callout.tsx';
 export { Combobox, type ComboOption } from './components/combobox.tsx';
 export { type CommandGroup, CommandMenu } from './components/command.tsx';
+export { DataTable, type DataTableColumn } from './components/data-table.tsx';
 export { DateInput, formatDateValue } from './components/date-input.tsx';
 export {
 	DATE_RANGE_PRESETS,
@@ -32,6 +33,17 @@ export {
 	Text,
 	Timeline,
 } from './components/display.tsx';
+export { Drawer, DrawerClose, DrawerContent, DrawerFooter, DrawerTrigger } from './components/drawer.tsx';
+export {
+	AvatarGroup,
+	Badge,
+	type BadgeTone,
+	type BreadcrumbItem,
+	Breadcrumbs,
+	CopyButton,
+	Pagination,
+	Stat,
+} from './components/extras.tsx';
 export {
 	type FileItem,
 	FileUpload,
@@ -79,7 +91,11 @@ export {
 	TabsTrigger,
 	Tooltip,
 } from './components/overlay.tsx';
+export { RadioGroup, type RadioOption } from './components/radio-group.tsx';
+export { Rating } from './components/rating.tsx';
 export { RichTextEditor, type RichTextEditorProps } from './components/rich-text.tsx';
+export { RangeSlider, Slider } from './components/slider.tsx';
+export { SignaturePad, TagInput } from './components/specialty-inputs.tsx';
 export { StagePath, type StageStatus, type StageStep } from './components/stepper.tsx';
 export { type NotifyOptions, notify, notifyUndo } from './components/toast.tsx';
 export { type ParsedDate, parseDate, relativeDay, ymd } from './dates.ts';

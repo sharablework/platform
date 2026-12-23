@@ -20,6 +20,7 @@ import { PageForm } from '../record/Form.tsx';
 import { AccordionBlock, ActionsBlock, CalloutBlock, RecordDetailBlock, TabsBlock } from './BlocksExtra.tsx';
 import { filterFor, PageFilters, usePageFilter } from './filters.tsx';
 import { Markdown } from './Markdown.tsx';
+import { EmbedBlock, PivotTable } from './PivotAndEmbed.tsx';
 import { compact, fieldOf, textOf } from './query-text.ts';
 
 const Chart = lazy(() => import('./Chart.tsx'));
@@ -119,7 +120,7 @@ export function PageView({ page }: { page: PageDef }) {
 function blockInspectRef(block: Block): { ref?: string; label: string } {
 	if (block.kind === 'view') return { ref: `view:${block.view}`, label: block.title ?? block.view };
 	if (block.kind === 'form') return { ref: `view:${block.formView}`, label: block.title ?? block.formView };
-	if (block.kind === 'metric' || block.kind === 'chart' || block.kind === 'table')
+	if (block.kind === 'metric' || block.kind === 'chart' || block.kind === 'table' || block.kind === 'pivot')
 		return { ref: `query:${block.query}`, label: block.title ?? block.query };
 	if (block.kind === 'component') return { ref: `component:${block.component}`, label: block.title ?? block.component };
 	if (block.kind === 'detail') return { ref: `recordType:${block.recordType}`, label: block.title ?? block.recordType };
@@ -201,8 +202,14 @@ function BlockBody({ block, page, at }: { block: Block; page: PageDef; at: [numb
 			</Frame>
 		);
 	}
-	if (block.kind === 'metric' || block.kind === 'chart' || block.kind === 'table')
+	if (block.kind === 'metric' || block.kind === 'chart' || block.kind === 'table' || block.kind === 'pivot')
 		return <QueryBlock block={block} page={page} />;
+	if (block.kind === 'embed')
+		return (
+			<Frame title={block.title} plain={!block.title}>
+				<EmbedBlock block={block} />
+			</Frame>
+		);
 	if (block.kind === 'component')
 		return (
 			<Frame title={block.title} plain={!block.title}>
@@ -290,7 +297,7 @@ function Frame({ title, plain, children }: { title?: string; plain?: boolean; ch
 	);
 }
 
-type QueryBlockDef = Extract<Block, { kind: 'metric' | 'chart' | 'table' }>;
+type QueryBlockDef = Extract<Block, { kind: 'metric' | 'chart' | 'table' | 'pivot' }>;
 
 function QueryBlock({ block, page }: { block: QueryBlockDef; page: PageDef }) {
 	const env = useRuntimeEnv();
@@ -336,6 +343,7 @@ function QueryBlock({ block, page }: { block: QueryBlockDef; page: PageDef }) {
 				/>
 			);
 		if (block.kind === 'table') return <QueryTable result={result} rt={rt} />;
+		if (block.kind === 'pivot') return <PivotTable result={result} rt={rt} block={block} />;
 		return (
 			<>
 				{sp && selectedValue && (

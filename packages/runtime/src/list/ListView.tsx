@@ -21,11 +21,12 @@ import {
 	IconLayoutCards,
 	IconLayoutKanban,
 	IconPlus,
+	IconSitemap,
 	IconTable,
+	IconTimeline,
 } from '@tabler/icons-react';
 import { lazy, type ReactNode, Suspense, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { ExportButton } from '../actions/ExportButton.tsx';
 import { formatSort, parseSort, sameSort, useAddress } from '../address.ts';
 import { DesignHandle, InspectHandle } from '../DesignHandle.tsx';
 import { useRuntimeEnv } from '../env.tsx';
@@ -35,16 +36,21 @@ import { Grid } from './Grid.tsx';
 import { usePhone } from './phone.ts';
 import { DisplayMenu, FilterChips, FilterMenu } from './toolbar.tsx';
 
+const ExportButton = lazy(() => import('../actions/ExportButton.tsx').then((m) => ({ default: m.ExportButton })));
 const CardsMode = lazy(() => import('./cards.tsx').then((m) => ({ default: m.CardsMode })));
 const PhoneList = lazy(() => import('./cards.tsx').then((m) => ({ default: m.PhoneList })));
 const BoardMode = lazy(() => import('./dnd.tsx').then((m) => ({ default: m.BoardMode })));
 const CalendarMode = lazy(() => import('./dnd.tsx').then((m) => ({ default: m.CalendarMode })));
+const TimelineMode = lazy(() => import('./TimelineView.tsx').then((m) => ({ default: m.TimelineMode })));
+const TreeMode = lazy(() => import('./TreeView.tsx').then((m) => ({ default: m.TreeMode })));
 
 const MODE_ICONS: Record<string, ReactNode> = {
 	table: <IconTable />,
 	cards: <IconLayoutCards />,
 	board: <IconLayoutKanban />,
 	calendar: <IconCalendar />,
+	timeline: <IconTimeline />,
+	tree: <IconSitemap />,
 };
 
 function useDebounced<T>(value: T, ms: number): T {
@@ -222,7 +228,9 @@ export function ListView({
 						}}
 					/>
 					{!env.source.base.startsWith('/api/admin/') && !phone && (
-						<ExportButton base={env.source.base} recordType={rt.name} filter={filter} search={search} sort={sort} />
+						<Suspense fallback={null}>
+							<ExportButton base={env.source.base} recordType={rt.name} filter={filter} search={search} sort={sort} />
+						</Suspense>
 					)}
 					{rt.operations.create &&
 						(() => {
@@ -311,6 +319,29 @@ export function ListView({
 						address={address}
 						filter={filter}
 						search={search}
+						highlight={highlight}
+					/>
+				)}
+				{mode === 'timeline' && view.timeline && (
+					<TimelineMode
+						rt={rt}
+						startField={view.timeline.startField}
+						endField={view.timeline.endField}
+						groupField={view.timeline.groupField}
+						address={address}
+						filter={filter}
+						search={search}
+						highlight={highlight}
+					/>
+				)}
+				{mode === 'tree' && view.tree && (
+					<TreeMode
+						rt={rt}
+						parentField={view.tree.parentField}
+						columns={columnState.visible}
+						filter={filter}
+						search={search}
+						sort={sort}
 						highlight={highlight}
 					/>
 				)}

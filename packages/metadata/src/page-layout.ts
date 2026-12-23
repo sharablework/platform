@@ -112,6 +112,10 @@ export function blockLabel(b: Block | undefined): string {
 			return 'A chart';
 		case 'table':
 			return 'A table of totals';
+		case 'pivot':
+			return 'A pivot table';
+		case 'embed':
+			return 'An embed';
 		case 'view':
 			return 'A list';
 		case 'markdown':

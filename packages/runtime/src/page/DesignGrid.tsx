@@ -259,17 +259,19 @@ function blockKeys(cells: { block?: Block }[]): string[] {
 						? `f:${b.formView}`
 						: b.kind === 'image'
 							? `i:${b.file}`
-							: b.kind === 'component'
-								? `c:${b.component}`
-								: b.kind === 'detail'
-									? `d:${b.recordType}:${b.param}`
-									: b.kind === 'actions'
-										? `a:${b.items.map((x) => x.label).join(',')}`
-										: b.kind === 'tabs'
-											? `t:${b.tabs.map((x) => x.id).join(',')}`
-											: b.kind === 'accordion'
-												? `acc:${b.items.map((x) => x.id).join(',')}`
-												: `m:${b.content}`;
+							: b.kind === 'embed'
+								? `e:${b.url}`
+								: b.kind === 'component'
+									? `c:${b.component}`
+									: b.kind === 'detail'
+										? `d:${b.recordType}:${b.param}`
+										: b.kind === 'actions'
+											? `a:${b.items.map((x) => x.label).join(',')}`
+											: b.kind === 'tabs'
+												? `t:${b.tabs.map((x) => x.id).join(',')}`
+												: b.kind === 'accordion'
+													? `acc:${b.items.map((x) => x.id).join(',')}`
+													: `m:${b.content}`;
 		const n = seen.get(id) ?? 0;
 		seen.set(id, n + 1);
 		return `${id}#${n}`;

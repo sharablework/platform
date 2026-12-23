@@ -19,13 +19,14 @@ import {
 } from '@sharablework/ui';
 import { IconPencil, IconTrash, IconX } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { useRuntimeEnv } from '../env.tsx';
 import { FieldEditor, referenceIds } from '../fields/FieldEditor.tsx';
-import { ActionButtons } from './ActionButtons.tsx';
 import { anyBulk, bulkEditable, bulkOptions } from './bulk-options.ts';
 
 export { anyBulk, bulkOptions };
+
+const ActionButtons = lazy(() => import('./ActionButtons.tsx').then((m) => ({ default: m.ActionButtons })));
 
 export function BulkBar({
 	rt,
@@ -106,13 +107,17 @@ export function BulkBar({
 						<IconPencil className="size-4" /> Change…
 					</Button>
 				)}
-				<ActionButtons
-					recordType={rt.name}
-					ids={rows.map((r) => r.id)}
-					only={options.actions}
-					onDone={onClear}
-					size="sm"
-				/>
+				{options.actions.length > 0 && (
+					<Suspense fallback={null}>
+						<ActionButtons
+							recordType={rt.name}
+							ids={rows.map((r) => r.id)}
+							only={options.actions}
+							onDone={onClear}
+							size="sm"
+						/>
+					</Suspense>
+				)}
 				{options.delete && (
 					<Button
 						size="sm"

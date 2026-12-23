@@ -40,6 +40,8 @@ export const MODE_LABELS: Record<string, string> = {
 	cards: 'Cards',
 	board: 'Board',
 	calendar: 'Calendar',
+	timeline: 'Timeline',
+	tree: 'Tree',
 };
 
 /** Words for list totals. */
