@@ -4,8 +4,10 @@
  */
 import {
 	Alert,
+	Badge,
 	Button,
 	Group,
+	Loader,
 	NumberInput,
 	Paper,
 	Select,
@@ -29,10 +31,14 @@ import {
 	templateFields,
 	templateToFormula,
 } from '@sharablework/metadata';
-import { api } from '@sharablework/renderer';
-import { IconPlus, IconSparkles, IconX } from '@tabler/icons-react';
+import { api, useRecords } from '@sharablework/renderer';
+import { IconArrowRight, IconPlus, IconSparkles, IconTable, IconX } from '@tabler/icons-react';
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
+import { FieldValue } from '../fields/FieldValue.tsx';
+import { useRuntimeEnv } from '../fields/RuntimeContext.tsx';
 import { CelCondition } from './ConditionBuilder.tsx';
+import { Floor2IdentityBanner } from './Floor2ConfigShell.tsx';
 import { RelationalFieldEditor } from './RelationalFieldModal.tsx';
 import { problemText, useRefreshDraft } from './useDefinition.ts';
 
@@ -520,6 +526,140 @@ function JoinEditor({
 					Add words
 				</Button>
 			</Group>
+		</Stack>
+	);
+}
+
+/**
+ * Floor 2 Direct Live Calculator:
+ * Opens directly on the clicked Formula, Lookup, or Rollup field with a visual equation/bridge/funnel bar
+ * and a live preview evaluated on a real sample record from the app.
+ */
+export function DirectCalculatorPanel({
+	ws,
+	app,
+	rt,
+	fieldName,
+	onShowAllFields,
+}: {
+	ws: string;
+	app: string;
+	rt: ResolvedRecordType;
+	fieldName: string;
+	onShowAllFields: () => void;
+}) {
+	const env = useRuntimeEnv();
+	const tableQuery = useQuery({
+		queryKey: [`draft:${ws}`, 'table', rt.table.name],
+		queryFn: () => api.get<{ definition: TableDef }>(`/api/admin/v1/w/${ws}/tables/${rt.table.name}`),
+	});
+	const sampleQuery = useRecords(env.source, rt.name, { limit: 5 });
+	const [sampleIdx, setSampleIdx] = useState(0);
+
+	if (tableQuery.isPending) return <Loader size="sm" />;
+	const fieldDef = tableQuery.data?.definition.fields.find((f) => f.name === fieldName);
+	const resolvedField = rt.fields.find((f) => f.name === fieldName);
+	if (!fieldDef || !resolvedField) {
+		return (
+			<Stack gap="sm">
+				<Text size="sm" c="dimmed">
+					Couldn't find that calculated field on {rt.pluralLabel}.
+				</Text>
+				<Button size="xs" variant="light" onClick={onShowAllFields} style={{ alignSelf: 'flex-start' }}>
+					Browse all fields
+				</Button>
+			</Stack>
+		);
+	}
+
+	const rows = sampleQuery.data?.items ?? [];
+	const safeIdx = rows.length ? sampleIdx % rows.length : 0;
+	const sampleRow = rows[safeIdx];
+	const titleField = rt.fields.find((f) => f.role === 'title') ?? rt.fields[0];
+	const sampleLabel = sampleRow && titleField ? String(sampleRow[titleField.name] ?? sampleRow.id) : undefined;
+
+	const kindLabel = fieldDef.lookup ? 'Lookup' : fieldDef.rollup ? 'Rollup' : 'Formula';
+	const refField = fieldDef.lookup ? rt.fields.find((f) => f.name === fieldDef.lookup?.reference) : undefined;
+	const visualSummary = fieldDef.lookup
+		? `Pulls "${fieldDef.lookup.field.replace(/_/g, ' ')}" from linked ${refField?.label ?? fieldDef.lookup.reference}`
+		: fieldDef.rollup
+			? `${fieldDef.rollup.fn.toUpperCase()} across linked ${fieldDef.rollup.table.replace(/_/g, ' ')}${fieldDef.rollup.field ? ` (${fieldDef.rollup.field.replace(/_/g, ' ')})` : ''}`
+			: fieldDef.formulaTemplate
+				? describeTemplate(fieldDef.formulaTemplate as FormulaTemplate, rt.fields)
+				: fieldDef.description || 'Calculated automatically on every record';
+
+	return (
+		<Stack gap="sm">
+			<Floor2IdentityBanner
+				archetype="formula"
+				eyebrowSuffix={`${rt.pluralLabel} · ${kindLabel}`}
+				title={fieldDef.label}
+				summary={
+					<>
+						<b>Updates automatically</b> — {visualSummary}.
+					</>
+				}
+				actions={
+					<Button size="xs" variant="default" leftSection={<IconTable size={14} />} onClick={onShowAllFields}>
+						All fields
+					</Button>
+				}
+			/>
+
+			{/* Visual Live Equation / Bridge / Funnel Bar with Real Sample Record */}
+			<Paper
+				withBorder
+				radius="md"
+				p="sm"
+				style={{
+					borderColor: 'color-mix(in srgb, var(--mantine-color-yellow-6) 35%, var(--mantine-color-default-border))',
+					background: 'color-mix(in srgb, var(--mantine-color-yellow-6) 6%, var(--mantine-color-body))',
+				}}
+			>
+				<Stack gap="xs">
+					<Group gap="xs" wrap="wrap" align="center" justify="space-between">
+						<Group gap="xs" wrap="wrap" align="center">
+							<Badge size="sm" variant="light" color="yellow">
+								{kindLabel}
+							</Badge>
+							<Text size="sm" fw={600}>
+								{visualSummary}
+							</Text>
+							{sampleRow && (
+								<>
+									<IconArrowRight size={14} color="var(--mantine-color-dimmed)" />
+									<Badge size="md" variant="light" color="teal">
+										<FieldValue field={resolvedField} value={sampleRow[resolvedField.name]} />
+									</Badge>
+								</>
+							)}
+						</Group>
+						{rows.length > 1 && (
+							<Button
+								size="compact-xs"
+								variant="subtle"
+								color="gray"
+								onClick={() => setSampleIdx((i) => (i + 1) % rows.length)}
+							>
+								Try another record
+							</Button>
+						)}
+					</Group>
+					{sampleRow ? (
+						<Text size="xs" c="dimmed">
+							Live value on <b>“{sampleLabel}”</b>
+						</Text>
+					) : (
+						<Text size="xs" c="dimmed">
+							Add a {rt.label.toLowerCase()} in the preview to see live sample results here.
+						</Text>
+					)}
+				</Stack>
+			</Paper>
+
+			<Paper withBorder radius="md" p="sm">
+				<CalculatedEditor ws={ws} app={app} rt={rt} field={fieldDef} onDone={() => {}} onCancel={onShowAllFields} />
+			</Paper>
 		</Stack>
 	);
 }

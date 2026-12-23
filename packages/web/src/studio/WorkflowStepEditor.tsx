@@ -1,10 +1,12 @@
 /**
- * Recursive visual step builder for Declarative Workflows & Actions (Phase 10b, E3).
+ * Visual step builder for Declarative Workflows & Actions (Floor 2 Engine Room).
  *
- * Edits all 8 `WorkflowStep` kinds (`updateRecord`, `createRecord`, `deleteRecord`, `findRecords`,
- * `forEach`, `if` with nested `do` / `otherwise`, `sendNotification`, `respond`), includes a compact
- * 5-mode `StepValue` picker (`literal`, `ref`, `context`, `template`, `cel`), trigger conditions
- * (`when` + `changedFields`), and automatically derives `capabilities.data` via `deriveWorkflowCapabilities`.
+ * Designed for non-technical builders:
+ * - Read-first visual flow spine (`WHEN → IF → DO`) with collapsed 1-line summary cards; click any step to edit.
+ * - Side-by-side `IF` branch fork (`✓ Yes — Then do` | `✕ No — Otherwise`) so branching is immediately visible.
+ * - Single smart value input with a `{+}` token menu (replacing the 5-button mode bar on every field).
+ * - 80/20 progressive disclosure: rare/technical options (`Save result as`, `Specific record ID`, `Sort`, `Max records`,
+ *   `Body & link`, raw `Formula`) stay tucked under `+ More options` chips unless already configured.
  */
 import {
 	ActionIcon,
@@ -19,14 +21,17 @@ import {
 	Paper,
 	SegmentedControl,
 	Select,
+	SimpleGrid,
 	Stack,
 	Text,
 	TextInput,
 	Tooltip,
+	UnstyledButton,
 } from '@mantine/core';
 import {
 	type ActionInput,
 	deriveWorkflowCapabilities,
+	describeCondition,
 	describeWorkflowSteps,
 	type Filter,
 	type FunctionDef,
@@ -41,8 +46,13 @@ import {
 	IconArrowDown,
 	IconArrowUp,
 	IconBell,
+	IconBolt,
+	IconCheck,
 	IconChevronDown,
 	IconChevronRight,
+	IconClick,
+	IconClock,
+	IconCode,
 	IconEdit,
 	IconGitBranch,
 	IconMessage,
@@ -50,15 +60,21 @@ import {
 	IconRepeat,
 	IconSearch,
 	IconTrash,
+	IconVariable,
+	IconWebhook,
+	IconX,
 } from '@tabler/icons-react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { ConditionBuilder } from '../design/ConditionBuilder.tsx';
+import { FlowConnector, MoreOptionsRow } from '../design/Floor2ConfigShell.tsx';
 
 export interface WorkflowStepEditorProps {
 	fn: FunctionDef;
 	recordTypes: Record<string, ResolvedRecordType>;
 	saving: boolean;
 	error?: string;
+	/** Hide the trigger card when shown inside Act 3 of the Action Button storyboard. */
+	hideTrigger?: boolean;
 	onSave: (patch: {
 		steps: WorkflowStep[];
 		capabilities: FunctionDef['capabilities'];
@@ -100,10 +116,16 @@ const STEP_META: Record<StepKind, { label: string; color: string; icon: ReactNod
 	createRecord: { label: 'Create a record', color: 'teal', icon: <IconPlus size={14} /> },
 	deleteRecord: { label: 'Delete a record', color: 'red', icon: <IconTrash size={14} /> },
 	findRecords: { label: 'Find records', color: 'indigo', icon: <IconSearch size={14} /> },
-	if: { label: 'If condition matches', color: 'violet', icon: <IconGitBranch size={14} /> },
-	forEach: { label: 'For each item', color: 'grape', icon: <IconRepeat size={14} /> },
+	if: { label: 'If condition matches', color: 'grape', icon: <IconGitBranch size={14} /> },
+	forEach: { label: 'For each item', color: 'violet', icon: <IconRepeat size={14} /> },
 	sendNotification: { label: 'Send a notification', color: 'orange', icon: <IconBell size={14} /> },
 	respond: { label: 'Show a message', color: 'cyan', icon: <IconMessage size={14} /> },
+};
+
+const CONTEXT_LABELS: Record<'currentUser' | 'today' | 'now', string> = {
+	currentUser: 'Current user',
+	today: "Today's date",
+	now: 'Current date & time',
 };
 
 function moveItem<T>(list: T[], index: number, delta: -1 | 1): T[] {
@@ -170,6 +192,78 @@ function collectActionInputs(fn: FunctionDef): ActionInput[] {
 	return fn.inputs ?? [];
 }
 
+/** Short plain-English preview of a StepValue for collapsed summary cards. */
+function previewStepValue(v: StepValue | undefined, ctx: StepContext, field?: ResolvedField): string {
+	const mode = getValueMode(v);
+	if (mode === 'context') return CONTEXT_LABELS[readContext(v)];
+	if (mode === 'ref') {
+		const r = readRef(v);
+		if (r.startsWith('record.')) {
+			const name = r.slice(7);
+			const f = ctx.primaryRecordType?.fields.find((x) => x.name === name);
+			return f ? `${ctx.primaryRecordType?.label}'s ${f.label}` : r;
+		}
+		if (r.startsWith('input.')) {
+			const name = r.slice(6);
+			const inp = ctx.actionInputs.find((x) => x.name === name);
+			return inp ? `Answer: ${inp.label}` : r;
+		}
+		if (r.startsWith('item.')) {
+			const name = r.slice(5);
+			const f = ctx.loopRecordType?.fields.find((x) => x.name === name);
+			return f ? `Item's ${f.label}` : r;
+		}
+		return r;
+	}
+	if (mode === 'template') return `“${readTemplate(v) || '…'}”`;
+	if (mode === 'cel') return `fx ${readCel(v)}`;
+	if (typeof v === 'boolean') return v ? 'Yes' : 'No';
+	if (field?.type === 'select' && typeof v === 'string') {
+		return field.options?.find((o) => o.value === v)?.label ?? v;
+	}
+	if (Array.isArray(v)) return v.join(', ') || 'None';
+	if (v === '' || v === undefined || v === null) return 'empty';
+	return String(v);
+}
+
+/** Readable 1-line summary for a collapsed StepCard. */
+function summarizeStep(step: WorkflowStep, ctx: StepContext): string {
+	const rtLabel = (name: string) => ctx.recordTypes[name]?.label ?? name.replace(/_/g, ' ');
+	switch (step.step) {
+		case 'updateRecord':
+		case 'createRecord': {
+			const rt = ctx.recordTypes[step.recordType];
+			const pairs = Object.entries(step.values)
+				.slice(0, 3)
+				.map(([k, val]) => {
+					const f = rt?.fields.find((x) => x.name === k);
+					return `${f?.label ?? k} → ${previewStepValue(val, ctx, f)}`;
+				});
+			const more = Object.keys(step.values).length > 3 ? ` +${Object.keys(step.values).length - 3} more` : '';
+			const verb = step.step === 'updateRecord' ? 'Update' : 'Create';
+			return `${verb} ${rtLabel(step.recordType)}${pairs.length ? ` · ${pairs.join(', ')}${more}` : ''}`;
+		}
+		case 'deleteRecord':
+			return `Delete ${rtLabel(step.recordType)}`;
+		case 'findRecords': {
+			const rt = ctx.recordTypes[step.recordType];
+			const cond = step.filter && rt ? describeCondition(step.filter, rt.fields) : 'all matching';
+			return `Find ${rt?.pluralLabel ?? rtLabel(step.recordType)} (${cond})`;
+		}
+		case 'forEach':
+			return `Repeat ${step.steps.length} ${step.steps.length === 1 ? 'step' : 'steps'} over ${previewStepValue(step.over, ctx)}`;
+		case 'if': {
+			const subj = ctx.loopRecordType ?? ctx.primaryRecordType;
+			const cond = step.when && subj ? describeCondition(step.when, subj.fields) : step.cel || 'condition';
+			return `If ${cond}`;
+		}
+		case 'sendNotification':
+			return `Notify ${previewStepValue(step.to, ctx)} · ${previewStepValue(step.title, ctx)}`;
+		case 'respond':
+			return `Show ${previewStepValue(step.message, ctx)}`;
+	}
+}
+
 function makeStarterStep(kind: StepKind, ctx: StepContext): WorkflowStep {
 	const defaultRt = ctx.loopRecordType ?? ctx.primaryRecordType ?? Object.values(ctx.recordTypes)[0];
 	const rtName = defaultRt?.name ?? '';
@@ -193,11 +287,7 @@ function makeStarterStep(kind: StepKind, ctx: StepContext): WorkflowStep {
 		}
 		case 'forEach': {
 			const lastFind = [...ctx.priorSteps].reverse().find((s) => s.kind === 'find');
-			const over: StepValue = lastFind
-				? { ref: `steps.${lastFind.id}.items` }
-				: ctx.isBulk
-					? { ref: 'records' }
-					: { ref: 'records' };
+			const over: StepValue = lastFind ? { ref: `steps.${lastFind.id}.items` } : { ref: 'records' };
 			return {
 				step: 'forEach',
 				over,
@@ -317,13 +407,65 @@ function cleanStep(s: WorkflowStep): WorkflowStep {
 	}
 }
 
-export function WorkflowStepEditor({ fn, recordTypes, saving, error, onSave }: WorkflowStepEditorProps) {
+function triggerHeadline(
+	fn: FunctionDef,
+	primaryRt?: ResolvedRecordType,
+): {
+	badge: string;
+	color: string;
+	icon: ReactNode;
+	text: string;
+} {
+	if (fn.trigger.kind === 'event') {
+		const events = fn.trigger.events.map((e) =>
+			e === 'record.created' ? 'added' : e === 'record.updated' ? 'changed' : e === 'record.deleted' ? 'deleted' : e,
+		);
+		const what = primaryRt ? `a ${primaryRt.label.toLowerCase()}` : 'a record';
+		return {
+			badge: 'WHEN',
+			color: 'cyan',
+			icon: <IconBolt size={14} />,
+			text: `${what.charAt(0).toUpperCase()}${what.slice(1)} is ${events.join(' or ')}`,
+		};
+	}
+	if (fn.trigger.kind === 'action') {
+		return {
+			badge: 'WHEN CLICKED',
+			color: 'sharable',
+			icon: <IconClick size={14} />,
+			text: primaryRt ? `Someone clicks “${fn.label}” on a ${primaryRt.label}` : `Someone clicks “${fn.label}”`,
+		};
+	}
+	if (fn.trigger.kind === 'schedule') {
+		return {
+			badge: 'ON SCHEDULE',
+			color: 'cyan',
+			icon: <IconClock size={14} />,
+			text: `Runs automatically (${fn.trigger.cron})`,
+		};
+	}
+	return {
+		badge: 'WHEN CALLED',
+		color: 'indigo',
+		icon: <IconWebhook size={14} />,
+		text: 'An external system calls this web endpoint',
+	};
+}
+
+export function WorkflowStepEditor({
+	fn,
+	recordTypes,
+	saving,
+	error,
+	hideTrigger = false,
+	onSave,
+}: WorkflowStepEditorProps) {
 	const [steps, setSteps] = useState<WorkflowStep[]>(() => fn.steps ?? []);
 	const [when, setWhen] = useState<Filter | undefined>(() => fn.when);
 	const [changedFields, setChangedFields] = useState<string[]>(() =>
 		fn.trigger.kind === 'event' ? (fn.trigger.changedFields ?? []) : [],
 	);
-	const [actionWhenOpen, setActionWhenOpen] = useState(Boolean(fn.when));
+	const [triggerEditOpen, setTriggerEditOpen] = useState(false);
 
 	const fnSignature = useMemo(
 		() =>
@@ -339,7 +481,6 @@ export function WorkflowStepEditor({ fn, recordTypes, saving, error, onSave }: W
 		setSteps(fn.steps ?? []);
 		setWhen(fn.when);
 		setChangedFields(fn.trigger.kind === 'event' ? (fn.trigger.changedFields ?? []) : []);
-		if (fn.when) setActionWhenOpen(true);
 	}, [fnSignature]);
 
 	const triggerRts = useMemo(() => triggerRecordTypeNames(fn), [fn]);
@@ -390,110 +531,103 @@ export function WorkflowStepEditor({ fn, recordTypes, saving, error, onSave }: W
 		depth: 0,
 	};
 
-	const isEvent = fn.trigger.kind === 'event';
 	const hasRecordUpdatedEvent = fn.trigger.kind === 'event' && fn.trigger.events.includes('record.updated');
+	const trig = triggerHeadline(fn, primaryRt);
+	const canEditTriggerFilters = Boolean(primaryRt && (fn.trigger.kind === 'event' || fn.trigger.kind === 'action'));
+	const changedFieldLabels = changedFields.map((name) => primaryRt?.fields.find((f) => f.name === name)?.label ?? name);
 
 	return (
-		<Stack gap="md">
-			{isEvent && primaryRt && (
-				<Paper withBorder p="sm">
-					<Stack gap="xs">
-						<Text size="sm" fw={600}>
-							When to run ({primaryRt.pluralLabel})
-						</Text>
-						{hasRecordUpdatedEvent && (
-							<MultiSelect
-								size="xs"
-								label="Only when one of these fields changes (optional)"
-								placeholder="Any field changes"
-								searchable
-								data={primaryRt.fields.map((f) => ({ value: f.name, label: f.label }))}
-								value={changedFields}
-								onChange={setChangedFields}
-							/>
-						)}
-						<div>
-							<Text size="xs" fw={500} mb={4}>
-								Only when the {primaryRt.label.toLowerCase()} matches
-							</Text>
-							<ConditionBuilder
-								fields={primaryRt.fields}
-								value={when}
-								onChange={setWhen}
-								allowCurrentUser
-								emptyText="Runs on every matching event."
-								addLabel="Add trigger condition"
-							/>
-						</div>
-					</Stack>
-				</Paper>
-			)}
+		<Stack gap="sm">
+			{/* Visual Flow Spine: Trigger → Steps */}
+			<div>
+				{!hideTrigger && (
+					<>
+						<Paper
+							withBorder
+							radius="md"
+							p="sm"
+							style={{
+								borderLeft: `4px solid var(--mantine-color-${trig.color}-6)`,
+								background: 'var(--mantine-color-body)',
+							}}
+						>
+							<Stack gap="xs">
+								<Group justify="space-between" align="center" wrap="wrap" gap="xs">
+									<Group gap="xs" wrap="wrap" align="center">
+										<Badge size="sm" variant="light" color={trig.color} leftSection={trig.icon}>
+											{trig.badge}
+										</Badge>
+										<Text size="sm" fw={600}>
+											{trig.text}
+										</Text>
+									</Group>
+									{canEditTriggerFilters && (
+										<Button
+											size="compact-xs"
+											variant="subtle"
+											color={when || changedFields.length ? trig.color : 'gray'}
+											rightSection={triggerEditOpen ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
+											onClick={() => setTriggerEditOpen((o) => !o)}
+										>
+											{triggerEditOpen ? 'Done' : when || changedFields.length ? 'Edit filter' : '+ Only run when…'}
+										</Button>
+									)}
+								</Group>
 
-			{!isEvent && primaryRt && (
-				<Paper withBorder p="xs">
-					<Stack gap="xs">
-						<Group justify="space-between" align="center">
-							<Button
-								size="compact-xs"
-								variant="subtle"
-								color={when ? 'indigo' : 'gray'}
-								leftSection={actionWhenOpen ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
-								onClick={() => setActionWhenOpen((o) => !o)}
-							>
-								Only run when {primaryRt.label.toLowerCase()} matches{when ? ' (active)' : ' (optional)'}
-							</Button>
-							{when && (
-								<Button size="compact-xs" variant="subtle" color="gray" onClick={() => setWhen(undefined)}>
-									Clear
-								</Button>
-							)}
-						</Group>
-						<Collapse expanded={actionWhenOpen}>
-							<ConditionBuilder
-								fields={primaryRt.fields}
-								value={when}
-								onChange={setWhen}
-								allowCurrentUser
-								emptyText={`Runs on any ${primaryRt.label.toLowerCase()}.`}
-								addLabel="Add condition"
-							/>
-						</Collapse>
-					</Stack>
-				</Paper>
-			)}
+								{/* Active trigger filter pills shown cleanly when collapsed */}
+								{!triggerEditOpen && (changedFieldLabels.length > 0 || (when && primaryRt)) && (
+									<Group gap={6} wrap="wrap">
+										{changedFieldLabels.length > 0 && (
+											<Badge size="xs" variant="light" color="gray">
+												Only if {changedFieldLabels.join(' or ')} changes
+											</Badge>
+										)}
+										{when && primaryRt && (
+											<Badge size="xs" variant="light" color="grape">
+												Matches: {describeCondition(when, primaryRt.fields)}
+											</Badge>
+										)}
+									</Group>
+								)}
 
-			<Paper withBorder p="sm" bg="var(--mantine-color-default-hover)">
-				<Stack gap={6}>
-					<Text size="xs" fw={600} c="dimmed" tt="uppercase">
-						What this automation does
-					</Text>
-					{summaryLines.length > 0 ? (
-						<Text size="xs">{summaryLines.map((line, idx) => `${idx + 1}. ${line}`).join(' → ')}</Text>
-					) : (
-						<Text size="xs" c="dimmed">
-							No steps yet. Add a step below.
-						</Text>
-					)}
-					<Group gap={6} wrap="wrap">
-						<Text size="xs" c="dimmed">
-							Auto-derived data access:
-						</Text>
-						{Object.keys(derivedCaps).length === 0 ? (
-							<Badge size="xs" variant="light" color="gray">
-								None
-							</Badge>
-						) : (
-							Object.entries(derivedCaps).map(([rt, ops]) => (
-								<Badge key={rt} size="xs" variant="light" color="teal">
-									{ops.map((o) => OPS_WORDS[o] ?? o).join(', ')} {labelOf(rt)}
-								</Badge>
-							))
-						)}
-					</Group>
-				</Stack>
-			</Paper>
+								{canEditTriggerFilters && primaryRt && (
+									<Collapse expanded={triggerEditOpen}>
+										<Stack gap="xs" pt="xs" style={{ borderTop: '1px dashed var(--mantine-color-default-border)' }}>
+											{hasRecordUpdatedEvent && (
+												<MultiSelect
+													size="xs"
+													label="Only when one of these fields changes"
+													placeholder="Any field changes"
+													searchable
+													data={primaryRt.fields.map((f) => ({ value: f.name, label: f.label }))}
+													value={changedFields}
+													onChange={setChangedFields}
+												/>
+											)}
+											<div>
+												<Text size="xs" fw={500} mb={4}>
+													Only when the {primaryRt.label.toLowerCase()} matches
+												</Text>
+												<ConditionBuilder
+													fields={primaryRt.fields}
+													value={when}
+													onChange={setWhen}
+													allowCurrentUser
+													emptyText={`Runs on every matching ${primaryRt.label.toLowerCase()}.`}
+													addLabel="Add condition"
+												/>
+											</div>
+										</Stack>
+									</Collapse>
+								)}
+							</Stack>
+						</Paper>
+						<FlowConnector />
+					</>
+				)}
 
-			<StepListEditor steps={steps} ctx={rootCtx} onChange={setSteps} allowEmpty={false} />
+				<StepListEditor steps={steps} ctx={rootCtx} onChange={setSteps} allowEmpty={false} showConnectors />
+			</div>
 
 			{error && (
 				<Alert color="red" icon={<IconAlertCircle size={16} />} title="Couldn't save steps">
@@ -501,38 +635,52 @@ export function WorkflowStepEditor({ fn, recordTypes, saving, error, onSave }: W
 				</Alert>
 			)}
 
-			<Group justify="space-between" align="center" pt="xs">
-				<Text size="xs" c="dimmed">
-					{dirty ? 'You have unsaved changes.' : 'All changes saved.'}
-				</Text>
-				<Group gap="xs">
-					{dirty && (
-						<Button size="xs" variant="subtle" color="gray" onClick={resetDraft} disabled={saving}>
-							Discard changes
+			{/* Quiet footer: derived access + Save bar */}
+			<Paper withBorder radius="md" p="xs" bg="var(--mantine-color-default-hover)">
+				<Group justify="space-between" align="center" wrap="wrap" gap="xs">
+					<Group gap={6} wrap="wrap">
+						<Text size="xs" c="dimmed">
+							{summaryLines.length} {summaryLines.length === 1 ? 'step' : 'steps'}
+							{Object.keys(derivedCaps).length > 0 ? ' · Touches:' : ''}
+						</Text>
+						{Object.entries(derivedCaps).map(([rt, ops]) => (
+							<Badge key={rt} size="xs" variant="light" color="teal">
+								{ops.map((o) => OPS_WORDS[o] ?? o).join(', ')} {labelOf(rt)}
+							</Badge>
+						))}
+					</Group>
+					<Group gap="xs">
+						{dirty && (
+							<Button size="xs" variant="subtle" color="gray" onClick={resetDraft} disabled={saving}>
+								Discard
+							</Button>
+						)}
+						<Button size="xs" loading={saving} disabled={!dirty || steps.length === 0} onClick={handleSave}>
+							{dirty ? 'Save steps' : 'Saved'}
 						</Button>
-					)}
-					<Button size="xs" loading={saving} disabled={!dirty || steps.length === 0} onClick={handleSave}>
-						Save steps
-					</Button>
+					</Group>
 				</Group>
-			</Group>
+			</Paper>
 		</Stack>
 	);
 }
 
-/** Recursive list of steps with reorder, delete, and "+ Add step" menu. */
+/** Recursive list of steps with read-first visual cards, vertical connectors, reorder, delete, and "+ Add step" menu. */
 function StepListEditor({
 	steps,
 	ctx,
 	onChange,
 	allowEmpty,
+	showConnectors = false,
 }: {
 	steps: WorkflowStep[];
 	ctx: StepContext;
 	onChange: (next: WorkflowStep[]) => void;
 	allowEmpty: boolean;
+	showConnectors?: boolean;
 }) {
 	const canNest = ctx.depth < MAX_NESTING_DEPTH;
+	const [expandedIdx, setExpandedIdx] = useState<number | null>(null);
 
 	// Accumulate preceding step ids so each step knows about earlier findRecords / createRecord / updateRecord steps.
 	const runningPriors: PriorStepInfo[][] = [];
@@ -548,29 +696,60 @@ function StepListEditor({
 
 	const addStep = (kind: StepKind) => {
 		const stepCtx: StepContext = { ...ctx, priorSteps: acc };
+		const nextIdx = steps.length;
 		onChange([...steps, makeStarterStep(kind, stepCtx)]);
+		setExpandedIdx(nextIdx);
 	};
 
 	return (
-		<Stack gap="xs">
+		<Stack gap={0}>
 			{steps.map((step, i) => (
-				<StepCard
-					key={`${i}-${step.step}`}
-					step={step}
-					index={i}
-					total={steps.length}
-					ctx={{ ...ctx, priorSteps: runningPriors[i] }}
-					canDelete={allowEmpty || steps.length > 1}
-					onChange={(next) => onChange(steps.map((x, idx) => (idx === i ? next : x)))}
-					onMove={(delta) => onChange(moveItem(steps, i, delta))}
-					onRemove={() => onChange(steps.filter((_, idx) => idx !== i))}
-				/>
+				<div key={`${i}-${step.step}`}>
+					{i > 0 && (showConnectors ? <FlowConnector /> : <div style={{ height: 8 }} />)}
+					{step.step === 'if' ? (
+						<IfForkCard
+							step={step}
+							index={i}
+							total={steps.length}
+							ctx={{ ...ctx, priorSteps: runningPriors[i] }}
+							canDelete={allowEmpty || steps.length > 1}
+							onChange={(next) => onChange(steps.map((x, idx) => (idx === i ? next : x)))}
+							onMove={(delta) => {
+								onChange(moveItem(steps, i, delta));
+								setExpandedIdx(null);
+							}}
+							onRemove={() => {
+								onChange(steps.filter((_, idx) => idx !== i));
+								setExpandedIdx(null);
+							}}
+						/>
+					) : (
+						<StepCard
+							step={step}
+							index={i}
+							total={steps.length}
+							ctx={{ ...ctx, priorSteps: runningPriors[i] }}
+							expanded={expandedIdx === i || step.step === 'forEach'}
+							onToggleExpand={() => setExpandedIdx((cur) => (cur === i ? null : i))}
+							canDelete={allowEmpty || steps.length > 1}
+							onChange={(next) => onChange(steps.map((x, idx) => (idx === i ? next : x)))}
+							onMove={(delta) => {
+								onChange(moveItem(steps, i, delta));
+								setExpandedIdx((cur) => (cur === i ? i + delta : cur));
+							}}
+							onRemove={() => {
+								onChange(steps.filter((_, idx) => idx !== i));
+								setExpandedIdx(null);
+							}}
+						/>
+					)}
+				</div>
 			))}
 
-			<Group>
-				<Menu shadow="md" width={230} withinPortal>
+			<Group justify={showConnectors ? 'center' : 'flex-start'} mt={steps.length > 0 ? 10 : 0}>
+				<Menu shadow="md" width={235} withinPortal>
 					<Menu.Target>
-						<Button size="xs" variant="light" leftSection={<IconPlus size={14} />}>
+						<Button size="xs" variant="light" radius="xl" leftSection={<IconPlus size={14} />}>
 							Add step
 						</Button>
 					</Menu.Target>
@@ -594,7 +773,7 @@ function StepListEditor({
 								<Menu.Divider />
 								<Menu.Label>Flow control</Menu.Label>
 								<Menu.Item leftSection={<IconGitBranch size={14} />} onClick={() => addStep('if')}>
-									If condition matches
+									If / Otherwise branch
 								</Menu.Item>
 								<Menu.Item leftSection={<IconRepeat size={14} />} onClick={() => addStep('forEach')}>
 									For each item (loop)
@@ -603,7 +782,7 @@ function StepListEditor({
 						)}
 
 						<Menu.Divider />
-						<Menu.Label>People & feedback</Menu.Label>
+						<Menu.Label>People &amp; feedback</Menu.Label>
 						<Menu.Item leftSection={<IconBell size={14} />} onClick={() => addStep('sendNotification')}>
 							Send a notification
 						</Menu.Item>
@@ -617,8 +796,11 @@ function StepListEditor({
 	);
 }
 
-/** Single WorkflowStep card dispatching to the right form for its `step` kind. */
-function StepCard({
+/**
+ * Visual Side-by-Side `IF` Fork Card:
+ * Shows the condition clearly at the top and splits `✓ Yes — Then do` and `✕ No — Otherwise` into two columns.
+ */
+function IfForkCard({
 	step,
 	index,
 	total,
@@ -628,10 +810,260 @@ function StepCard({
 	onMove,
 	onRemove,
 }: {
+	step: Extract<WorkflowStep, { step: 'if' }>;
+	index: number;
+	total: number;
+	ctx: StepContext;
+	canDelete: boolean;
+	onChange: (next: WorkflowStep) => void;
+	onMove: (delta: -1 | 1) => void;
+	onRemove: () => void;
+}) {
+	const subjectRt = ctx.loopRecordType ?? ctx.primaryRecordType;
+	const useCel = Boolean(step.cel && !step.when) || !subjectRt;
+	const [condOpen, setCondOpen] = useState(false);
+	const hasOtherwise = Boolean(step.otherwise && step.otherwise.length > 0);
+
+	const conditionSummary =
+		!useCel && step.when && subjectRt
+			? describeCondition(step.when, subjectRt.fields)
+			: step.cel?.trim() || 'Click to set condition';
+
+	return (
+		<Paper
+			withBorder
+			radius="md"
+			p="sm"
+			style={{
+				background: 'color-mix(in srgb, var(--mantine-color-grape-6) 5%, var(--mantine-color-body))',
+				borderColor: 'color-mix(in srgb, var(--mantine-color-grape-6) 28%, var(--mantine-color-default-border))',
+			}}
+		>
+			<Stack gap="sm">
+				{/* Condition Header */}
+				<Group justify="space-between" align="center" wrap="wrap" gap="xs">
+					<UnstyledButton onClick={() => setCondOpen((o) => !o)} style={{ flex: 1, minWidth: 180 }}>
+						<Group gap="xs" wrap="wrap" align="center">
+							<Badge size="sm" variant="light" color="grape" leftSection={<IconGitBranch size={13} />}>
+								{index + 1}. IF
+							</Badge>
+							<Text size="sm" fw={600}>
+								{conditionSummary}
+							</Text>
+							<Text size="xs" c="dimmed">
+								{condOpen ? '▾' : '· Edit condition'}
+							</Text>
+						</Group>
+					</UnstyledButton>
+					<StepActions index={index} total={total} canDelete={canDelete} onMove={onMove} onRemove={onRemove} />
+				</Group>
+
+				<Collapse expanded={condOpen}>
+					<Paper withBorder radius="sm" p="xs" bg="var(--mantine-color-body)">
+						<Stack gap="xs">
+							{useCel ? (
+								<TextInput
+									size="xs"
+									label="Condition formula"
+									placeholder="e.g. steps.open_tasks.count > 0 || input.escalate == true"
+									value={step.cel ?? ''}
+									onChange={(e) => onChange({ ...step, when: undefined, cel: e.currentTarget.value })}
+								/>
+							) : (
+								<ConditionBuilder
+									fields={subjectRt.fields}
+									value={step.when}
+									onChange={(when) => onChange({ ...step, cel: undefined, when })}
+									allowCurrentUser
+									emptyText={`Add conditions on the ${subjectRt.label.toLowerCase()}.`}
+									addLabel="Add condition"
+								/>
+							)}
+							{subjectRt && (
+								<Group justify="flex-end">
+									<Button
+										size="compact-xs"
+										variant="subtle"
+										color="gray"
+										leftSection={<IconCode size={12} />}
+										onClick={() => {
+											if (useCel) onChange({ ...step, cel: undefined, when: step.when });
+											else onChange({ ...step, when: undefined, cel: step.cel || 'true' });
+										}}
+									>
+										{useCel ? 'Switch to simple conditions' : 'Advanced: use formula'}
+									</Button>
+								</Group>
+							)}
+						</Stack>
+					</Paper>
+				</Collapse>
+
+				{/* Side-by-Side Visual Fork */}
+				<SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+					<Paper
+						withBorder
+						radius="md"
+						p="xs"
+						bg="var(--mantine-color-body)"
+						style={{ borderTop: '3px solid var(--mantine-color-teal-6)' }}
+					>
+						<Group gap={6} mb="xs">
+							<IconCheck size={14} color="var(--mantine-color-teal-6)" />
+							<Text size="xs" fw={700} tt="uppercase" c="teal">
+								Yes — Then do
+							</Text>
+						</Group>
+						<StepListEditor
+							steps={step.do}
+							ctx={{ ...ctx, depth: ctx.depth + 1 }}
+							onChange={(nextDo) => onChange({ ...step, do: nextDo })}
+							allowEmpty={false}
+						/>
+					</Paper>
+
+					<Paper
+						withBorder
+						radius="md"
+						p="xs"
+						bg="var(--mantine-color-body)"
+						style={{ borderTop: '3px solid var(--mantine-color-gray-5)' }}
+					>
+						<Group justify="space-between" align="center" mb="xs">
+							<Group gap={6}>
+								<IconX size={14} color="var(--mantine-color-dimmed)" />
+								<Text size="xs" fw={700} tt="uppercase" c="dimmed">
+									No — Otherwise
+								</Text>
+							</Group>
+							{hasOtherwise && (
+								<Button
+									size="compact-xs"
+									variant="subtle"
+									color="gray"
+									onClick={() => onChange({ ...step, otherwise: undefined })}
+								>
+									Clear
+								</Button>
+							)}
+						</Group>
+						{hasOtherwise ? (
+							<StepListEditor
+								steps={step.otherwise ?? []}
+								ctx={{ ...ctx, depth: ctx.depth + 1 }}
+								onChange={(nextElse) => onChange({ ...step, otherwise: nextElse.length ? nextElse : undefined })}
+								allowEmpty
+							/>
+						) : (
+							<Stack gap="xs" align="flex-start" py={4}>
+								<Text size="xs" c="dimmed">
+									Do nothing and continue.
+								</Text>
+								<Button
+									size="compact-xs"
+									variant="light"
+									color="gray"
+									radius="xl"
+									leftSection={<IconPlus size={12} />}
+									onClick={() =>
+										onChange({
+											...step,
+											otherwise: [makeStarterStep('respond', { ...ctx, depth: ctx.depth + 1 })],
+										})
+									}
+								>
+									Add “Otherwise” step
+								</Button>
+							</Stack>
+						)}
+					</Paper>
+				</SimpleGrid>
+			</Stack>
+		</Paper>
+	);
+}
+
+function StepActions({
+	index,
+	total,
+	canDelete,
+	onMove,
+	onRemove,
+}: {
+	index: number;
+	total: number;
+	canDelete: boolean;
+	onMove: (delta: -1 | 1) => void;
+	onRemove: () => void;
+}) {
+	return (
+		<Group gap={2} wrap="nowrap">
+			<Tooltip label="Move up">
+				<ActionIcon
+					size="xs"
+					variant="subtle"
+					color="gray"
+					disabled={index === 0}
+					onClick={(e) => {
+						e.stopPropagation();
+						onMove(-1);
+					}}
+				>
+					<IconArrowUp size={13} />
+				</ActionIcon>
+			</Tooltip>
+			<Tooltip label="Move down">
+				<ActionIcon
+					size="xs"
+					variant="subtle"
+					color="gray"
+					disabled={index === total - 1}
+					onClick={(e) => {
+						e.stopPropagation();
+						onMove(1);
+					}}
+				>
+					<IconArrowDown size={13} />
+				</ActionIcon>
+			</Tooltip>
+			<Tooltip label="Delete step">
+				<ActionIcon
+					size="xs"
+					variant="subtle"
+					color="red"
+					disabled={!canDelete}
+					onClick={(e) => {
+						e.stopPropagation();
+						onRemove();
+					}}
+					aria-label="Delete step"
+				>
+					<IconTrash size={13} />
+				</ActionIcon>
+			</Tooltip>
+		</Group>
+	);
+}
+
+/** Single read-first WorkflowStep card: collapsed 1-line summary by default, click to expand. */
+function StepCard({
+	step,
+	index,
+	total,
+	ctx,
+	expanded,
+	onToggleExpand,
+	canDelete,
+	onChange,
+	onMove,
+	onRemove,
+}: {
 	step: WorkflowStep;
 	index: number;
 	total: number;
 	ctx: StepContext;
+	expanded: boolean;
+	onToggleExpand: () => void;
 	canDelete: boolean;
 	onChange: (next: WorkflowStep) => void;
 	onMove: (delta: -1 | 1) => void;
@@ -642,115 +1074,112 @@ function StepCard({
 		() =>
 			Object.values(ctx.recordTypes).map((rt) => ({
 				value: rt.name,
-				label: `${rt.pluralLabel} (${rt.name})`,
+				label: rt.pluralLabel,
 			})),
 		[ctx.recordTypes],
 	);
 
+	const summary = summarizeStep(step, ctx);
+
 	return (
-		<Paper withBorder p="sm" radius="md">
+		<Paper
+			withBorder
+			p="sm"
+			radius="md"
+			style={{
+				borderColor: expanded
+					? `color-mix(in srgb, var(--mantine-color-${meta.color}-6) 45%, var(--mantine-color-default-border))`
+					: undefined,
+				background: 'var(--mantine-color-body)',
+			}}
+		>
 			<Stack gap="xs">
-				<Group justify="space-between" align="center">
-					<Group gap="xs">
-						<Badge size="xs" variant="light" color={meta.color} leftSection={meta.icon}>
-							{index + 1}. {meta.label}
-						</Badge>
-						{'id' in step && step.id && (
-							<Badge size="xs" variant="outline" color="gray">
-								as {step.id}
+				<Group justify="space-between" align="center" wrap="nowrap" gap="xs">
+					<UnstyledButton onClick={onToggleExpand} style={{ flex: 1, minWidth: 0 }}>
+						<Group gap="xs" wrap="nowrap" align="center">
+							{expanded ? (
+								<IconChevronDown size={14} color="var(--mantine-color-dimmed)" style={{ flexShrink: 0 }} />
+							) : (
+								<IconChevronRight size={14} color="var(--mantine-color-dimmed)" style={{ flexShrink: 0 }} />
+							)}
+							<Badge size="xs" variant="light" color={meta.color} leftSection={meta.icon} style={{ flexShrink: 0 }}>
+								{index + 1}. {meta.label}
 							</Badge>
-						)}
-					</Group>
-					<Group gap={4}>
-						<Tooltip label="Move up">
-							<ActionIcon size="xs" variant="subtle" color="gray" disabled={index === 0} onClick={() => onMove(-1)}>
-								<IconArrowUp size={13} />
-							</ActionIcon>
-						</Tooltip>
-						<Tooltip label="Move down">
-							<ActionIcon
-								size="xs"
-								variant="subtle"
-								color="gray"
-								disabled={index === total - 1}
-								onClick={() => onMove(1)}
-							>
-								<IconArrowDown size={13} />
-							</ActionIcon>
-						</Tooltip>
-						<Tooltip label="Delete step">
-							<ActionIcon
-								size="xs"
-								variant="subtle"
-								color="red"
-								disabled={!canDelete}
-								onClick={onRemove}
-								aria-label="Delete step"
-							>
-								<IconTrash size={13} />
-							</ActionIcon>
-						</Tooltip>
-					</Group>
+							{!expanded && (
+								<Text size="xs" c="dimmed" truncate>
+									{summary}
+								</Text>
+							)}
+							{'id' in step && step.id && (
+								<Badge size="xs" variant="outline" color="gray" style={{ flexShrink: 0 }}>
+									as {step.id}
+								</Badge>
+							)}
+						</Group>
+					</UnstyledButton>
+					<StepActions index={index} total={total} canDelete={canDelete} onMove={onMove} onRemove={onRemove} />
 				</Group>
 
-				{step.step === 'updateRecord' && (
-					<RecordMutationStepForm
-						kind="updateRecord"
-						recordType={step.recordType}
-						recordId={step.recordId}
-						stepId={step.id}
-						values={step.values}
-						recordTypeOptions={recordTypeOptions}
-						ctx={ctx}
-						onChange={(patch) => onChange({ ...step, ...patch })}
-					/>
-				)}
+				<Collapse expanded={expanded}>
+					<Stack gap="xs" pt="xs" style={{ borderTop: '1px solid var(--mantine-color-default-border)' }}>
+						{step.step === 'updateRecord' && (
+							<RecordMutationStepForm
+								kind="updateRecord"
+								recordType={step.recordType}
+								recordId={step.recordId}
+								stepId={step.id}
+								values={step.values}
+								recordTypeOptions={recordTypeOptions}
+								ctx={ctx}
+								onChange={(patch) => onChange({ ...step, ...patch })}
+							/>
+						)}
 
-				{step.step === 'createRecord' && (
-					<RecordMutationStepForm
-						kind="createRecord"
-						recordType={step.recordType}
-						stepId={step.id}
-						values={step.values}
-						recordTypeOptions={recordTypeOptions}
-						ctx={ctx}
-						onChange={(patch) => onChange({ ...step, ...patch })}
-					/>
-				)}
+						{step.step === 'createRecord' && (
+							<RecordMutationStepForm
+								kind="createRecord"
+								recordType={step.recordType}
+								stepId={step.id}
+								values={step.values}
+								recordTypeOptions={recordTypeOptions}
+								ctx={ctx}
+								onChange={(patch) => onChange({ ...step, ...patch })}
+							/>
+						)}
 
-				{step.step === 'deleteRecord' && (
-					<DeleteRecordStepForm step={step} recordTypeOptions={recordTypeOptions} ctx={ctx} onChange={onChange} />
-				)}
+						{step.step === 'deleteRecord' && (
+							<DeleteRecordStepForm step={step} recordTypeOptions={recordTypeOptions} ctx={ctx} onChange={onChange} />
+						)}
 
-				{step.step === 'findRecords' && (
-					<FindRecordsStepForm step={step} recordTypeOptions={recordTypeOptions} ctx={ctx} onChange={onChange} />
-				)}
+						{step.step === 'findRecords' && (
+							<FindRecordsStepForm step={step} recordTypeOptions={recordTypeOptions} ctx={ctx} onChange={onChange} />
+						)}
 
-				{step.step === 'forEach' && <ForEachStepForm step={step} ctx={ctx} onChange={onChange} />}
+						{step.step === 'forEach' && <ForEachStepForm step={step} ctx={ctx} onChange={onChange} />}
 
-				{step.step === 'if' && <IfStepForm step={step} ctx={ctx} onChange={onChange} />}
+						{step.step === 'sendNotification' && <SendNotificationStepForm step={step} ctx={ctx} onChange={onChange} />}
 
-				{step.step === 'sendNotification' && <SendNotificationStepForm step={step} ctx={ctx} onChange={onChange} />}
-
-				{step.step === 'respond' && (
-					<Stack gap={4}>
-						<Text size="xs" fw={500}>
-							Confirmation message shown to the user
-						</Text>
-						<StepValuePicker
-							value={step.message}
-							onChange={(message) => onChange({ ...step, message })}
-							ctx={ctx}
-							placeholder="e.g. Updated {{ record.title }}."
-						/>
+						{step.step === 'respond' && (
+							<Stack gap={4}>
+								<Text size="xs" fw={500}>
+									Confirmation message shown to the user
+								</Text>
+								<StepValuePicker
+									value={step.message}
+									onChange={(message) => onChange({ ...step, message })}
+									ctx={ctx}
+									placeholder="e.g. Updated {{ record.title }}."
+								/>
+							</Stack>
+						)}
 					</Stack>
-				)}
+				</Collapse>
 			</Stack>
 		</Paper>
 	);
 }
 
-/** Form for `updateRecord` and `createRecord`. */
+/** Form for `updateRecord` and `createRecord` with progressive disclosure for step ID & custom record ID. */
 function RecordMutationStepForm({
 	kind,
 	recordType,
@@ -781,6 +1210,9 @@ function RecordMutationStepForm({
 	const entries = Object.entries(values);
 	const customRecordId = recordId !== undefined;
 
+	const [showTargetId, setShowTargetId] = useState(customRecordId);
+	const [showStepId, setShowStepId] = useState(Boolean(stepId));
+
 	const setEntries = (next: [string, StepValue][]) => {
 		onChange({ values: Object.fromEntries(next) });
 	};
@@ -789,63 +1221,23 @@ function RecordMutationStepForm({
 
 	return (
 		<Stack gap="xs">
-			<Group grow align="flex-start" gap="xs">
-				<Select
-					size="xs"
-					label="Data type"
-					searchable
-					allowDeselect={false}
-					data={recordTypeOptions}
-					value={recordType || null}
-					onChange={(val) => {
-						if (!val) return;
-						const nextRt = ctx.recordTypes[val];
-						const first = writableFields(nextRt)[0];
-						onChange({
-							recordType: val,
-							values: first ? { [first.name]: defaultLiteralForField(first) } : {},
-						});
-					}}
-				/>
-				<TextInput
-					size="xs"
-					label="Save result as (optional)"
-					placeholder={kind === 'createRecord' ? 'e.g. new_task' : 'e.g. updated_deal'}
-					value={stepId ?? ''}
-					onChange={(e) => onChange({ id: e.currentTarget.value || undefined })}
-				/>
-			</Group>
-
-			{kind === 'updateRecord' && (
-				<Stack gap={4}>
-					<Group justify="space-between" align="center">
-						<Text size="xs" fw={500}>
-							Which record to update
-						</Text>
-						<SegmentedControl
-							size="xs"
-							value={customRecordId ? 'custom' : 'current'}
-							onChange={(m) =>
-								onChange({
-									recordId: m === 'current' ? undefined : { ref: 'record.id' },
-								})
-							}
-							data={[
-								{ value: 'current', label: ctx.loopRecordType ? 'Current loop item' : 'Current record' },
-								{ value: 'custom', label: 'Specific record ID' },
-							]}
-						/>
-					</Group>
-					{customRecordId && (
-						<StepValuePicker
-							value={recordId ?? { ref: 'record.id' }}
-							onChange={(v) => onChange({ recordId: v })}
-							ctx={ctx}
-							placeholder="Record ID"
-						/>
-					)}
-				</Stack>
-			)}
+			<Select
+				size="xs"
+				label={kind === 'createRecord' ? 'Create a new record in' : 'Update record in'}
+				searchable
+				allowDeselect={false}
+				data={recordTypeOptions}
+				value={recordType || null}
+				onChange={(val) => {
+					if (!val) return;
+					const nextRt = ctx.recordTypes[val];
+					const first = writableFields(nextRt)[0];
+					onChange({
+						recordType: val,
+						values: first ? { [first.name]: defaultLiteralForField(first) } : {},
+					});
+				}}
+			/>
 
 			<Stack gap={6}>
 				<Text size="xs" fw={500}>
@@ -860,45 +1252,44 @@ function RecordMutationStepForm({
 						fieldOptions.unshift({ value: fieldName, label: fieldName });
 					}
 					return (
-						<Paper key={`${idx}-${fieldName}`} withBorder p="xs" bg="var(--mantine-color-default-hover)">
-							<Stack gap={6}>
-								<Group justify="space-between" align="center" gap="xs">
-									<Select
-										size="xs"
-										style={{ flex: 1 }}
-										searchable
-										allowDeselect={false}
-										data={fieldOptions}
-										value={fieldName}
-										onChange={(nextName) => {
-											if (!nextName) return;
-											const nextDef = fieldByName.get(nextName);
-											const nextEntries: [string, StepValue][] = entries.map(([k, v], i) =>
-												i === idx ? [nextName, defaultLiteralForField(nextDef)] : [k, v],
-											);
-											setEntries(nextEntries);
-										}}
-										aria-label="Field to set"
-									/>
-									<ActionIcon
-										size="xs"
-										variant="subtle"
-										color="gray"
-										disabled={entries.length <= 1}
-										onClick={() => setEntries(entries.filter((_, i) => i !== idx))}
-										aria-label="Remove field"
-									>
-										<IconTrash size={13} />
-									</ActionIcon>
-								</Group>
+						<Group key={`${idx}-${fieldName}`} gap="xs" align="flex-start" wrap="wrap">
+							<Select
+								size="xs"
+								style={{ width: 170, flexShrink: 0 }}
+								searchable
+								allowDeselect={false}
+								data={fieldOptions}
+								value={fieldName}
+								onChange={(nextName) => {
+									if (!nextName) return;
+									const nextDef = fieldByName.get(nextName);
+									const nextEntries: [string, StepValue][] = entries.map(([k, v], i) =>
+										i === idx ? [nextName, defaultLiteralForField(nextDef)] : [k, v],
+									);
+									setEntries(nextEntries);
+								}}
+								aria-label="Field to set"
+							/>
+							<div style={{ flex: 1, minWidth: 200 }}>
 								<StepValuePicker
 									value={val}
 									field={fieldDef}
 									ctx={ctx}
 									onChange={(nextVal) => setEntries(entries.map(([k, v], i) => (i === idx ? [k, nextVal] : [k, v])))}
 								/>
-							</Stack>
-						</Paper>
+							</div>
+							<ActionIcon
+								size="sm"
+								variant="subtle"
+								color="gray"
+								mt={2}
+								disabled={entries.length <= 1}
+								onClick={() => setEntries(entries.filter((_, i) => i !== idx))}
+								aria-label="Remove field"
+							>
+								<IconTrash size={13} />
+							</ActionIcon>
+						</Group>
 					);
 				})}
 				<Group>
@@ -916,11 +1307,79 @@ function RecordMutationStepForm({
 					</Button>
 				</Group>
 			</Stack>
+
+			<MoreOptionsRow
+				items={[
+					...(kind === 'updateRecord'
+						? [
+								{
+									key: 'target',
+									label: customRecordId ? 'Specific record ID' : 'Target a different record',
+									active: customRecordId,
+									open: showTargetId,
+									onToggle: () => setShowTargetId((o) => !o),
+								},
+							]
+						: []),
+					{
+						key: 'stepId',
+						label: stepId ? `Saved as "${stepId}"` : 'Reuse result in later steps',
+						active: Boolean(stepId),
+						open: showStepId,
+						onToggle: () => setShowStepId((o) => !o),
+					},
+				]}
+			/>
+
+			{kind === 'updateRecord' && (
+				<Collapse expanded={showTargetId}>
+					<Paper withBorder p="xs" radius="sm" bg="var(--mantine-color-default-hover)">
+						<Stack gap="xs">
+							<Group justify="space-between" align="center" wrap="wrap">
+								<Text size="xs" fw={500}>
+									Which record to update
+								</Text>
+								<SegmentedControl
+									size="xs"
+									value={customRecordId ? 'custom' : 'current'}
+									onChange={(m) =>
+										onChange({
+											recordId: m === 'current' ? undefined : { ref: 'record.id' },
+										})
+									}
+									data={[
+										{ value: 'current', label: ctx.loopRecordType ? 'Current loop item' : 'Current record' },
+										{ value: 'custom', label: 'Specific record ID' },
+									]}
+								/>
+							</Group>
+							{customRecordId && (
+								<StepValuePicker
+									value={recordId ?? { ref: 'record.id' }}
+									onChange={(v) => onChange({ recordId: v })}
+									ctx={ctx}
+									placeholder="Record ID"
+								/>
+							)}
+						</Stack>
+					</Paper>
+				</Collapse>
+			)}
+
+			<Collapse expanded={showStepId}>
+				<TextInput
+					size="xs"
+					label="Name this result for later steps"
+					placeholder={kind === 'createRecord' ? 'e.g. new_task' : 'e.g. updated_deal'}
+					value={stepId ?? ''}
+					onChange={(e) => onChange({ id: e.currentTarget.value || undefined })}
+				/>
+			</Collapse>
 		</Stack>
 	);
 }
 
-/** Form for `deleteRecord`. */
+/** Form for `deleteRecord` with progressive disclosure for custom record ID. */
 function DeleteRecordStepForm({
 	step,
 	recordTypeOptions,
@@ -933,11 +1392,13 @@ function DeleteRecordStepForm({
 	onChange: (next: WorkflowStep) => void;
 }) {
 	const customRecordId = step.recordId !== undefined;
+	const [showTarget, setShowTarget] = useState(customRecordId);
+
 	return (
 		<Stack gap="xs">
 			<Select
 				size="xs"
-				label="Data type"
+				label="Record type to delete"
 				searchable
 				allowDeselect={false}
 				data={recordTypeOptions}
@@ -946,38 +1407,48 @@ function DeleteRecordStepForm({
 					if (val) onChange({ ...step, recordType: val });
 				}}
 			/>
-			<Group justify="space-between" align="center">
-				<Text size="xs" fw={500}>
-					Which record to delete
-				</Text>
-				<SegmentedControl
-					size="xs"
-					value={customRecordId ? 'custom' : 'current'}
-					onChange={(m) =>
-						onChange({
-							...step,
-							recordId: m === 'current' ? undefined : { ref: 'record.id' },
-						})
-					}
-					data={[
-						{ value: 'current', label: ctx.loopRecordType ? 'Current loop item' : 'Current record' },
-						{ value: 'custom', label: 'Specific record ID' },
-					]}
-				/>
-			</Group>
-			{customRecordId && (
-				<StepValuePicker
-					value={step.recordId ?? { ref: 'record.id' }}
-					onChange={(recordId) => onChange({ ...step, recordId })}
-					ctx={ctx}
-					placeholder="Record ID"
-				/>
-			)}
+			<MoreOptionsRow
+				items={[
+					{
+						key: 'target',
+						label: customRecordId ? 'Specific record ID' : 'Target a specific record ID',
+						active: customRecordId,
+						open: showTarget,
+						onToggle: () => setShowTarget((o) => !o),
+					},
+				]}
+			/>
+			<Collapse expanded={showTarget}>
+				<Stack gap="xs">
+					<SegmentedControl
+						size="xs"
+						value={customRecordId ? 'custom' : 'current'}
+						onChange={(m) =>
+							onChange({
+								...step,
+								recordId: m === 'current' ? undefined : { ref: 'record.id' },
+							})
+						}
+						data={[
+							{ value: 'current', label: ctx.loopRecordType ? 'Current loop item' : 'Current record' },
+							{ value: 'custom', label: 'Specific record ID' },
+						]}
+					/>
+					{customRecordId && (
+						<StepValuePicker
+							value={step.recordId ?? { ref: 'record.id' }}
+							onChange={(recordId) => onChange({ ...step, recordId })}
+							ctx={ctx}
+							placeholder="Record ID"
+						/>
+					)}
+				</Stack>
+			</Collapse>
 		</Stack>
 	);
 }
 
-/** Form for `findRecords`. */
+/** Form for `findRecords` with progressive disclosure for sort, max limit, and step id. */
 function FindRecordsStepForm({
 	step,
 	recordTypeOptions,
@@ -995,87 +1466,111 @@ function FindRecordsStepForm({
 		[rt],
 	);
 	const firstSort = step.sort?.[0];
+	const [showSortLimit, setShowSortLimit] = useState(Boolean(firstSort || (step.limit && step.limit !== 100)));
+	const [showStepId, setShowStepId] = useState(false);
 
 	return (
 		<Stack gap="xs">
-			<Group grow align="flex-start" gap="xs">
-				<TextInput
-					size="xs"
-					label="Result name (step id)"
-					placeholder="e.g. open_tasks"
-					value={step.id}
-					onChange={(e) => onChange({ ...step, id: e.currentTarget.value })}
-				/>
-				<Select
-					size="xs"
-					label="Data type to search"
-					searchable
-					allowDeselect={false}
-					data={recordTypeOptions}
-					value={step.recordType || null}
-					onChange={(val) => {
-						if (val) onChange({ ...step, recordType: val, filter: undefined, sort: undefined });
-					}}
-				/>
-			</Group>
+			<Select
+				size="xs"
+				label="Find records in"
+				searchable
+				allowDeselect={false}
+				data={recordTypeOptions}
+				value={step.recordType || null}
+				onChange={(val) => {
+					if (val) onChange({ ...step, recordType: val, filter: undefined, sort: undefined });
+				}}
+			/>
 
 			{rt && (
 				<div>
 					<Text size="xs" fw={500} mb={4}>
-						Filter matching {rt.pluralLabel.toLowerCase()}
+						Only include {rt.pluralLabel.toLowerCase()} matching
 					</Text>
 					<ConditionBuilder
 						fields={rt.fields}
 						value={step.filter}
 						onChange={(filter) => onChange({ ...step, filter })}
 						allowCurrentUser
-						emptyText={`Match all ${rt.pluralLabel.toLowerCase()}.`}
+						emptyText={`Matches all ${rt.pluralLabel.toLowerCase()}.`}
 						addLabel="Add filter"
 					/>
 				</div>
 			)}
 
-			<Group grow align="flex-end" gap="xs">
-				<Select
-					size="xs"
-					label="Sort by (optional)"
-					placeholder="Default order"
-					clearable
-					searchable
-					data={sortableFields}
-					value={firstSort?.field ?? null}
-					onChange={(field) =>
-						onChange({
-							...step,
-							sort: field ? [{ field, direction: firstSort?.direction ?? 'asc' }] : undefined,
-						})
-					}
-				/>
-				{firstSort && (
-					<SegmentedControl
+			<MoreOptionsRow
+				items={[
+					{
+						key: 'sort',
+						label: firstSort ? `Sorted · max ${step.limit ?? 100}` : 'Sort order & max records',
+						active: Boolean(firstSort || (step.limit && step.limit !== 100)),
+						open: showSortLimit,
+						onToggle: () => setShowSortLimit((o) => !o),
+					},
+					{
+						key: 'id',
+						label: `Result name: ${step.id}`,
+						active: false,
+						open: showStepId,
+						onToggle: () => setShowStepId((o) => !o),
+					},
+				]}
+			/>
+
+			<Collapse expanded={showSortLimit}>
+				<Group grow align="flex-end" gap="xs">
+					<Select
 						size="xs"
-						value={firstSort.direction}
-						onChange={(dir) =>
+						label="Sort by"
+						placeholder="Default order"
+						clearable
+						searchable
+						data={sortableFields}
+						value={firstSort?.field ?? null}
+						onChange={(field) =>
 							onChange({
 								...step,
-								sort: [{ field: firstSort.field, direction: dir as 'asc' | 'desc' }],
+								sort: field ? [{ field, direction: firstSort?.direction ?? 'asc' }] : undefined,
 							})
 						}
-						data={[
-							{ value: 'asc', label: 'A → Z / Low → High' },
-							{ value: 'desc', label: 'Z → A / High → Low' },
-						]}
 					/>
-				)}
-				<NumberInput
+					{firstSort && (
+						<SegmentedControl
+							size="xs"
+							value={firstSort.direction}
+							onChange={(dir) =>
+								onChange({
+									...step,
+									sort: [{ field: firstSort.field, direction: dir as 'asc' | 'desc' }],
+								})
+							}
+							data={[
+								{ value: 'asc', label: 'A → Z' },
+								{ value: 'desc', label: 'Z → A' },
+							]}
+						/>
+					)}
+					<NumberInput
+						size="xs"
+						label="Max records"
+						min={1}
+						max={200}
+						value={step.limit ?? 100}
+						onChange={(n) => onChange({ ...step, limit: typeof n === 'number' ? n : 100 })}
+					/>
+				</Group>
+			</Collapse>
+
+			<Collapse expanded={showStepId}>
+				<TextInput
 					size="xs"
-					label="Max records"
-					min={1}
-					max={200}
-					value={step.limit ?? 100}
-					onChange={(n) => onChange({ ...step, limit: typeof n === 'number' ? n : 100 })}
+					label="Result name (used in later steps)"
+					placeholder="e.g. open_tasks"
+					value={step.id}
+					onChange={(e) => onChange({ ...step, id: e.currentTarget.value })}
 				/>
-			</Group>
+			</Collapse>
 		</Stack>
 	);
 }
@@ -1121,14 +1616,14 @@ function ForEachStepForm({
 
 	const selectData = [
 		...quickSources.map((q) => ({ value: q.value, label: q.label })),
-		{ value: '__custom__', label: 'Custom list expression…' },
+		{ value: '__custom__', label: 'Custom list…' },
 	];
 
 	return (
 		<Stack gap="xs">
 			<Select
 				size="xs"
-				label="List to repeat over"
+				label="Repeat for each item in"
 				allowDeselect={false}
 				data={selectData}
 				value={matchedQuick ? matchedQuick.value : '__custom__'}
@@ -1148,13 +1643,13 @@ function ForEachStepForm({
 
 			<div
 				style={{
-					borderLeft: '3px solid var(--mantine-color-grape-5)',
+					borderLeft: '3px solid var(--mantine-color-violet-5)',
 					paddingLeft: 12,
 					marginTop: 4,
 				}}
 			>
 				<Text size="xs" fw={600} c="dimmed" mb={6}>
-					For each item, do these steps:
+					For each item, do:
 				</Text>
 				<StepListEditor
 					steps={step.steps}
@@ -1167,133 +1662,7 @@ function ForEachStepForm({
 	);
 }
 
-/** Form for `if` branch with recursive `do` and optional `otherwise` branches. */
-function IfStepForm({
-	step,
-	ctx,
-	onChange,
-}: {
-	step: Extract<WorkflowStep, { step: 'if' }>;
-	ctx: StepContext;
-	onChange: (next: WorkflowStep) => void;
-}) {
-	const subjectRt = ctx.loopRecordType ?? ctx.primaryRecordType;
-	const useCel = Boolean(step.cel && !step.when) || !subjectRt;
-	const hasOtherwise = Boolean(step.otherwise && step.otherwise.length > 0);
-
-	return (
-		<Stack gap="xs">
-			<Group justify="space-between" align="center">
-				<Text size="xs" fw={500}>
-					Condition
-				</Text>
-				{subjectRt && (
-					<SegmentedControl
-						size="xs"
-						value={useCel ? 'cel' : 'when'}
-						onChange={(m) => {
-							if (m === 'cel') {
-								onChange({ ...step, when: undefined, cel: step.cel || 'true' });
-							} else {
-								onChange({ ...step, cel: undefined, when: step.when });
-							}
-						}}
-						data={[
-							{ value: 'when', label: 'Simple conditions' },
-							{ value: 'cel', label: 'Formula' },
-						]}
-					/>
-				)}
-			</Group>
-
-			{useCel ? (
-				<TextInput
-					size="xs"
-					placeholder="e.g. steps.open_tasks.count > 0 || input.escalate == true"
-					value={step.cel ?? ''}
-					onChange={(e) => onChange({ ...step, when: undefined, cel: e.currentTarget.value })}
-					aria-label="Condition formula"
-				/>
-			) : (
-				<ConditionBuilder
-					fields={subjectRt.fields}
-					value={step.when}
-					onChange={(when) => onChange({ ...step, cel: undefined, when })}
-					allowCurrentUser
-					emptyText={`Add conditions on the ${subjectRt.label.toLowerCase()}.`}
-					addLabel="Add condition"
-				/>
-			)}
-
-			<div
-				style={{
-					borderLeft: '3px solid var(--mantine-color-violet-5)',
-					paddingLeft: 12,
-					marginTop: 4,
-				}}
-			>
-				<Text size="xs" fw={600} c="violet" mb={6}>
-					Then do:
-				</Text>
-				<StepListEditor
-					steps={step.do}
-					ctx={{ ...ctx, depth: ctx.depth + 1 }}
-					onChange={(nextDo) => onChange({ ...step, do: nextDo })}
-					allowEmpty={false}
-				/>
-			</div>
-
-			{hasOtherwise ? (
-				<div
-					style={{
-						borderLeft: '3px solid var(--mantine-color-gray-5)',
-						paddingLeft: 12,
-						marginTop: 4,
-					}}
-				>
-					<Group justify="space-between" align="center" mb={6}>
-						<Text size="xs" fw={600} c="dimmed">
-							Otherwise do:
-						</Text>
-						<Button
-							size="compact-xs"
-							variant="subtle"
-							color="gray"
-							onClick={() => onChange({ ...step, otherwise: undefined })}
-						>
-							Remove Otherwise
-						</Button>
-					</Group>
-					<StepListEditor
-						steps={step.otherwise ?? []}
-						ctx={{ ...ctx, depth: ctx.depth + 1 }}
-						onChange={(nextElse) => onChange({ ...step, otherwise: nextElse.length ? nextElse : undefined })}
-						allowEmpty
-					/>
-				</div>
-			) : (
-				<Group>
-					<Button
-						size="compact-xs"
-						variant="subtle"
-						color="gray"
-						leftSection={<IconPlus size={13} />}
-						onClick={() =>
-							onChange({
-								...step,
-								otherwise: [makeStarterStep('respond', { ...ctx, depth: ctx.depth + 1 })],
-							})
-						}
-					>
-						Add "Otherwise" branch
-					</Button>
-				</Group>
-			)}
-		</Stack>
-	);
-}
-
-/** Form for `sendNotification` with smart recipient quick-picks. */
+/** Form for `sendNotification` with smart recipient quick-picks & `+ More options` disclosure. */
 function SendNotificationStepForm({
 	step,
 	ctx,
@@ -1303,7 +1672,8 @@ function SendNotificationStepForm({
 	ctx: StepContext;
 	onChange: (next: WorkflowStep) => void;
 }) {
-	const [moreOpen, setMoreOpen] = useState(Boolean(step.body !== undefined || step.path !== undefined));
+	const [bodyOpen, setBodyOpen] = useState(Boolean(step.body !== undefined));
+	const [linkOpen, setLinkOpen] = useState(Boolean(step.path !== undefined));
 
 	const recipientOptions = useMemo(() => {
 		const opts: { value: string; label: string; stepValue: StepValue }[] = [
@@ -1349,7 +1719,7 @@ function SendNotificationStepForm({
 				allowDeselect={false}
 				data={[
 					...recipientOptions.map((o) => ({ value: o.value, label: o.label })),
-					{ value: '__custom__', label: 'Custom person value…' },
+					{ value: '__custom__', label: 'Custom person…' },
 				]}
 				value={matchedRecipient ? matchedRecipient.value : '__custom__'}
 				onChange={(val) => {
@@ -1368,7 +1738,7 @@ function SendNotificationStepForm({
 
 			<div>
 				<Text size="xs" fw={500} mb={4}>
-					Title
+					Headline
 				</Text>
 				<StepValuePicker
 					value={step.title}
@@ -1378,50 +1748,59 @@ function SendNotificationStepForm({
 				/>
 			</div>
 
-			<div>
-				<Button
-					size="compact-xs"
-					variant="subtle"
-					color="gray"
-					leftSection={moreOpen ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
-					onClick={() => setMoreOpen((o) => !o)}
-				>
-					Message body & link (optional)
-				</Button>
-				<Collapse expanded={moreOpen}>
-					<Stack gap="xs" mt="xs">
-						<div>
-							<Text size="xs" fw={500} mb={4}>
-								Body (optional)
-							</Text>
-							<StepValuePicker
-								value={step.body ?? ''}
-								onChange={(body) => onChange({ ...step, body: body === '' ? undefined : body })}
-								ctx={ctx}
-								placeholder="Optional details shown inside the notification"
-							/>
-						</div>
-						<div>
-							<Text size="xs" fw={500} mb={4}>
-								Link path (optional)
-							</Text>
-							<StepValuePicker
-								value={step.path ?? ''}
-								onChange={(path) => onChange({ ...step, path: path === '' ? undefined : path })}
-								ctx={ctx}
-								placeholder="Defaults to this app"
-							/>
-						</div>
-					</Stack>
-				</Collapse>
-			</div>
+			<MoreOptionsRow
+				items={[
+					{
+						key: 'body',
+						label: 'Message body',
+						active: Boolean(step.body),
+						open: bodyOpen,
+						onToggle: () => setBodyOpen((o) => !o),
+					},
+					{
+						key: 'link',
+						label: 'Link destination',
+						active: Boolean(step.path),
+						open: linkOpen,
+						onToggle: () => setLinkOpen((o) => !o),
+					},
+				]}
+			/>
+
+			<Collapse expanded={bodyOpen}>
+				<Stack gap={4}>
+					<Text size="xs" fw={500}>
+						Message body
+					</Text>
+					<StepValuePicker
+						value={step.body ?? ''}
+						onChange={(body) => onChange({ ...step, body: body === '' ? undefined : body })}
+						ctx={ctx}
+						placeholder="Optional details shown inside the notification"
+					/>
+				</Stack>
+			</Collapse>
+
+			<Collapse expanded={linkOpen}>
+				<Stack gap={4}>
+					<Text size="xs" fw={500}>
+						Open-in-app link (defaults to this app)
+					</Text>
+					<StepValuePicker
+						value={step.path ?? ''}
+						onChange={(path) => onChange({ ...step, path: path === '' ? undefined : path })}
+						ctx={ctx}
+						placeholder="Defaults to this app"
+					/>
+				</Stack>
+			</Collapse>
 		</Stack>
 	);
 }
 
 /**
- * Compact 5-mode `StepValue` picker:
- * `Fixed value` | `From record / input` (`{ ref }`) | `Context` (`{ context }`) | `Text template` (`{ template }`) | `Formula` (`{ cel }`).
+ * Smart Single-Control `StepValue` picker:
+ * Replaces the 5-button SegmentedControl with one clean input + a `{+}` dynamic token menu.
  */
 function StepValuePicker({
 	value,
@@ -1444,11 +1823,11 @@ function StepValuePicker({
 			groups.push({
 				group: `Triggering ${ctx.primaryRecordType.label}`,
 				items: [
-					{ value: 'record.id', label: `${ctx.primaryRecordType.label} ID (record.id)` },
-					...ctx.primaryRecordType.fields.map((f) => ({
+					...ctx.primaryRecordType.fields.slice(0, 12).map((f) => ({
 						value: `record.${f.name}`,
-						label: `${f.label} (record.${f.name})`,
+						label: `${ctx.primaryRecordType?.label}'s ${f.label}`,
 					})),
+					{ value: 'record.id', label: `${ctx.primaryRecordType.label} ID` },
 				],
 			});
 		}
@@ -1456,11 +1835,11 @@ function StepValuePicker({
 			groups.push({
 				group: `Current loop item (${ctx.loopRecordType.label})`,
 				items: [
-					{ value: 'item.id', label: `${ctx.loopRecordType.label} ID (item.id)` },
-					...ctx.loopRecordType.fields.map((f) => ({
+					...ctx.loopRecordType.fields.slice(0, 10).map((f) => ({
 						value: `item.${f.name}`,
-						label: `${f.label} (item.${f.name})`,
+						label: `Item's ${f.label}`,
 					})),
+					{ value: 'item.id', label: 'Item ID' },
 				],
 			});
 		}
@@ -1469,7 +1848,7 @@ function StepValuePicker({
 				group: 'Action answers',
 				items: ctx.actionInputs.map((inp) => ({
 					value: `input.${inp.name}`,
-					label: `${inp.label} (input.${inp.name})`,
+					label: `Answer: ${inp.label}`,
 				})),
 			});
 		}
@@ -1491,7 +1870,13 @@ function StepValuePicker({
 		return groups;
 	}, [ctx.primaryRecordType, ctx.loopRecordType, ctx.actionInputs, ctx.priorSteps]);
 
-	const allKnownRefs = useMemo(() => new Set(refGroups.flatMap((g) => g.items.map((i) => i.value))), [refGroups]);
+	const labelForRef = (path: string) => {
+		for (const g of refGroups) {
+			const hit = g.items.find((i) => i.value === path);
+			if (hit) return hit.label;
+		}
+		return path;
+	};
 
 	const templateTokens = useMemo(() => {
 		const out: { label: string; expr: string }[] = [];
@@ -1504,137 +1889,173 @@ function StepValuePicker({
 		return out;
 	}, [ctx.primaryRecordType, ctx.actionInputs]);
 
-	const switchMode = (nextMode: string) => {
-		const m = nextMode as ValueMode;
-		if (m === mode) return;
-		switch (m) {
-			case 'literal':
-				onChange(defaultLiteralForField(field));
-				break;
-			case 'ref': {
-				const firstRef = refGroups[0]?.items[0]?.value ?? 'record.id';
-				onChange({ ref: firstRef });
-				break;
-			}
-			case 'context':
-				onChange({
-					context: field?.type === 'date' ? 'today' : field?.type === 'datetime' ? 'now' : 'currentUser',
-				});
-				break;
-			case 'template':
-				onChange({ template: typeof value === 'string' ? value : '' });
-				break;
-			case 'cel':
-				onChange({ cel: '' });
-				break;
-		}
-	};
+	const tokenMenu = (
+		<Menu shadow="md" width={250} withinPortal position="bottom-end">
+			<Menu.Target>
+				<Tooltip label="Use a dynamic value (record field, person, date, or formula)">
+					<ActionIcon
+						size="sm"
+						variant={mode === 'literal' ? 'light' : 'filled'}
+						color={mode === 'literal' ? 'grape' : 'sharable'}
+						aria-label="Insert dynamic value"
+					>
+						<IconVariable size={14} />
+					</ActionIcon>
+				</Tooltip>
+			</Menu.Target>
+			<Menu.Dropdown style={{ maxHeight: 320, overflowY: 'auto' }}>
+				{mode !== 'literal' && (
+					<>
+						<Menu.Item onClick={() => onChange(defaultLiteralForField(field))}>Type a fixed value instead</Menu.Item>
+						<Menu.Divider />
+					</>
+				)}
+				<Menu.Label>Context</Menu.Label>
+				<Menu.Item onClick={() => onChange({ context: 'currentUser' })}>Current user</Menu.Item>
+				<Menu.Item onClick={() => onChange({ context: 'today' })}>Today's date</Menu.Item>
+				<Menu.Item onClick={() => onChange({ context: 'now' })}>Current date &amp; time</Menu.Item>
 
-	const refValue = mode === 'ref' ? readRef(value) : '';
-	const isKnownRef = allKnownRefs.has(refValue);
+				{refGroups.map((g) => (
+					<div key={g.group}>
+						<Menu.Divider />
+						<Menu.Label>{g.group}</Menu.Label>
+						{g.items.map((item) => (
+							<Menu.Item
+								key={item.value}
+								onClick={() => {
+									if (mode === 'template') {
+										onChange({ template: `${readTemplate(value)}{{ ${item.value} }}` });
+									} else {
+										onChange({ ref: item.value });
+									}
+								}}
+							>
+								{item.label}
+							</Menu.Item>
+						))}
+					</div>
+				))}
 
-	return (
-		<Stack gap={6}>
-			<SegmentedControl
-				size="xs"
-				value={mode}
-				onChange={switchMode}
-				data={[
-					{ value: 'literal', label: 'Fixed value' },
-					{ value: 'ref', label: 'From record / input' },
-					{ value: 'context', label: 'Context' },
-					{ value: 'template', label: 'Text template' },
-					{ value: 'cel', label: 'Formula' },
-				]}
-			/>
+				<Menu.Divider />
+				<Menu.Label>Advanced</Menu.Label>
+				<Menu.Item
+					onClick={() =>
+						onChange({
+							template: mode === 'template' ? readTemplate(value) : typeof value === 'string' ? value : '',
+						})
+					}
+				>
+					Mix text &amp; fields (Template)
+				</Menu.Item>
+				<Menu.Item leftSection={<IconCode size={13} />} onClick={() => onChange({ cel: readCel(value) })}>
+					Custom formula (CEL)
+				</Menu.Item>
+			</Menu.Dropdown>
+		</Menu>
+	);
 
-			{mode === 'literal' && <LiteralInput value={value} field={field} placeholder={placeholder} onChange={onChange} />}
-
-			{mode === 'ref' && (
-				<Stack gap={4}>
-					{refGroups.length > 0 && (
-						<Select
-							size="xs"
-							searchable
-							allowDeselect={false}
-							placeholder="Choose a field or answer"
-							data={[...refGroups, { group: 'Other', items: [{ value: '__custom__', label: 'Type a custom path…' }] }]}
-							value={isKnownRef ? refValue : '__custom__'}
-							onChange={(v) => {
-								if (!v || v === '__custom__') return;
-								onChange({ ref: v });
-							}}
-							aria-label="Reference source"
-						/>
-					)}
-					{(!isKnownRef || refGroups.length === 0) && (
-						<TextInput
-							size="xs"
-							placeholder="e.g. record.company.id or input.reason"
-							value={refValue}
-							onChange={(e) => onChange({ ref: e.currentTarget.value })}
-							aria-label="Custom reference path"
-						/>
-					)}
-				</Stack>
-			)}
-
-			{mode === 'context' && (
-				<Select
-					size="xs"
-					allowDeselect={false}
-					data={[
-						{ value: 'currentUser', label: 'Current user' },
-						{ value: 'today', label: "Today's date" },
-						{ value: 'now', label: 'Current date & time' },
-					]}
-					value={readContext(value)}
-					onChange={(c) => {
-						if (c === 'currentUser' || c === 'today' || c === 'now') onChange({ context: c });
+	if (mode === 'ref' || mode === 'context') {
+		const pillText = mode === 'context' ? CONTEXT_LABELS[readContext(value)] : labelForRef(readRef(value));
+		return (
+			<Group gap={6} wrap="nowrap" align="center">
+				<Paper
+					withBorder
+					px={8}
+					py={4}
+					radius="sm"
+					style={{
+						flex: 1,
+						minWidth: 0,
+						background: 'color-mix(in srgb, var(--mantine-color-grape-6) 8%, var(--mantine-color-body))',
+						borderColor: 'color-mix(in srgb, var(--mantine-color-grape-6) 28%, var(--mantine-color-default-border))',
 					}}
-					aria-label="Context value"
-				/>
-			)}
+				>
+					<Group justify="space-between" align="center" wrap="nowrap" gap={6}>
+						<Text size="xs" fw={600} truncate>
+							{pillText}
+						</Text>
+						<ActionIcon
+							size="xs"
+							variant="subtle"
+							color="gray"
+							onClick={() => onChange(defaultLiteralForField(field))}
+							aria-label="Clear dynamic value"
+						>
+							<IconX size={12} />
+						</ActionIcon>
+					</Group>
+				</Paper>
+				{tokenMenu}
+			</Group>
+		);
+	}
 
-			{mode === 'template' && (
-				<Stack gap={4}>
+	if (mode === 'template') {
+		return (
+			<Stack gap={4}>
+				<Group gap={6} wrap="nowrap" align="center">
 					<TextInput
 						size="xs"
+						style={{ flex: 1 }}
 						placeholder={placeholder ?? 'e.g. Follow up on {{ record.title }}'}
 						value={readTemplate(value)}
 						onChange={(e) => onChange({ template: e.currentTarget.value })}
 						aria-label="Text template"
 					/>
-					{templateTokens.length > 0 && (
-						<Group gap={4} wrap="wrap">
-							<Text size="xs" c="dimmed">
-								Insert:
-							</Text>
-							{templateTokens.map((t) => (
-								<Button
-									key={t.expr}
-									size="compact-xs"
-									variant="default"
-									onClick={() => onChange({ template: `${readTemplate(value)}${t.expr}` })}
-								>
-									{t.label}
-								</Button>
-							))}
-						</Group>
-					)}
-				</Stack>
-			)}
+					{tokenMenu}
+				</Group>
+				{templateTokens.length > 0 && (
+					<Group gap={4} wrap="wrap">
+						<Text size="xs" c="dimmed">
+							Insert:
+						</Text>
+						{templateTokens.map((t) => (
+							<Button
+								key={t.expr}
+								size="compact-xs"
+								variant="default"
+								radius="xl"
+								onClick={() => onChange({ template: `${readTemplate(value)}${t.expr}` })}
+							>
+								+ {t.label}
+							</Button>
+						))}
+					</Group>
+				)}
+			</Stack>
+		);
+	}
 
-			{mode === 'cel' && (
+	if (mode === 'cel') {
+		return (
+			<Group gap={6} wrap="nowrap" align="center">
 				<TextInput
 					size="xs"
+					style={{ flex: 1 }}
+					leftSection={
+						<Badge size="xs" variant="light" color="grape">
+							fx
+						</Badge>
+					}
+					leftSectionWidth={34}
 					placeholder="e.g. record.amount * 0.1"
 					value={readCel(value)}
 					onChange={(e) => onChange({ cel: e.currentTarget.value })}
 					aria-label="Formula expression"
 				/>
-			)}
-		</Stack>
+				{tokenMenu}
+			</Group>
+		);
+	}
+
+	// Literal mode: clean native input + {+} button
+	return (
+		<Group gap={6} wrap="nowrap" align="center">
+			<div style={{ flex: 1, minWidth: 0 }}>
+				<LiteralInput value={value} field={field} placeholder={placeholder} onChange={onChange} />
+			</div>
+			{tokenMenu}
+		</Group>
 	);
 }
 
@@ -1701,7 +2122,7 @@ function LiteralInput({
 	return (
 		<TextInput
 			size="xs"
-			placeholder={placeholder ?? 'Value'}
+			placeholder={placeholder ?? 'Type a value…'}
 			value={typeof value === 'string' ? value : value === null || value === undefined ? '' : String(value)}
 			onChange={(e) => onChange(e.currentTarget.value)}
 			aria-label="Fixed value"
