@@ -93,8 +93,12 @@ const FNS = [
 
 const CHARTS = [
 	{ value: 'bar', label: 'Bars' },
+	{ value: 'horizontalBar', label: 'Horizontal' },
+	{ value: 'stackedBar', label: 'Stacked' },
 	{ value: 'line', label: 'Line' },
 	{ value: 'area', label: 'Area' },
+	{ value: 'combo', label: 'Combo' },
+	{ value: 'funnel', label: 'Funnel' },
 	{ value: 'pie', label: 'Pie' },
 	{ value: 'donut', label: 'Donut' },
 ];

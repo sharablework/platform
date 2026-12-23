@@ -68,6 +68,8 @@ describe('address helpers', () => {
 const LOCAL_STATE: Record<string, string> = {
 	'ComponentFrame.tsx:height': 'measured size of a custom component',
 	'page/Chart.tsx:hot': 'the bar under the pointer',
+	'page/BlocksExtra.tsx:asking': 'an action’s input modal or screen flow open from an actions/callout block',
+	'page/BlocksExtra.tsx:busy': 'a page action running',
 	'record/Detail.tsx:open': 'a folded section is one person’s screen',
 	'record/Detail.tsx:editing': 'a field being edited',
 	'record/Detail.tsx:error': 'a save error on a field',

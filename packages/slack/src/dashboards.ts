@@ -222,12 +222,16 @@ export async function evaluateDashboard(opts: {
 					name: clampLabel(q.columns.find((c) => c.name === sc)?.label ?? sc, 20),
 					values: entries.map(([, vals]) => vals[i]),
 				}));
+				const slackChartType: SnapshotChart['chartType'] =
+					b.chart === 'horizontalBar' || b.chart === 'stackedBar' || b.chart === 'combo' || b.chart === 'funnel'
+						? 'bar'
+						: b.chart;
 				return {
 					kind: 'chart' as const,
 					item: {
 						title: b.title ?? b.query,
 						blockTitle: b.title ?? b.query,
-						chartType: b.chart,
+						chartType: slackChartType,
 						categories,
 						series,
 					},

@@ -5,9 +5,9 @@
  * summary and their data as a table for screen readers (§7.9.7).
  */
 
-import type { Block, PageDef, ResolvedRecordType } from '@sharablework/metadata';
+import type { Block, LeafBlock, PageDef, ResolvedRecordType } from '@sharablework/metadata';
 import { type QueryResult, useQueryResult } from '@sharablework/renderer';
-import { CountUp, cn, EmptyState, Reveal, Skeleton } from '@sharablework/ui';
+import { CountUp, cn, EmptyState, Progress, Reveal, Skeleton } from '@sharablework/ui';
 import { IconArrowDownRight, IconArrowUpRight, IconChartBar, IconMinus } from '@tabler/icons-react';
 import { lazy, type ReactNode, Suspense, useEffect } from 'react';
 import { useSearchParams } from 'react-router';
@@ -17,6 +17,7 @@ import { useRuntimeEnv } from '../env.tsx';
 import { ListView } from '../list/ListView.tsx';
 import { CrossFilterProvider } from '../peek.tsx';
 import { PageForm } from '../record/Form.tsx';
+import { AccordionBlock, ActionsBlock, CalloutBlock, RecordDetailBlock, TabsBlock } from './BlocksExtra.tsx';
 import { filterFor, PageFilters, usePageFilter } from './filters.tsx';
 import { Markdown } from './Markdown.tsx';
 import { compact, fieldOf, textOf } from './query-text.ts';
@@ -121,6 +122,7 @@ function blockInspectRef(block: Block): { ref?: string; label: string } {
 	if (block.kind === 'metric' || block.kind === 'chart' || block.kind === 'table')
 		return { ref: `query:${block.query}`, label: block.title ?? block.query };
 	if (block.kind === 'component') return { ref: `component:${block.component}`, label: block.title ?? block.component };
+	if (block.kind === 'detail') return { ref: `recordType:${block.recordType}`, label: block.title ?? block.recordType };
 	return { label: block.kind };
 }
 
@@ -224,6 +226,46 @@ function BlockBody({ block, page, at }: { block: Block; page: PageDef; at: [numb
 				<PageForm page={page.name} formView={block.formView} title={block.title} />
 			</Frame>
 		);
+	if (block.kind === 'callout')
+		return (
+			<Frame plain>
+				<CalloutBlock block={block} />
+			</Frame>
+		);
+	if (block.kind === 'actions')
+		return (
+			<Frame title={block.title} plain={!block.title}>
+				<ActionsBlock block={block} />
+			</Frame>
+		);
+	if (block.kind === 'detail')
+		return (
+			<Frame title={block.title}>
+				<RecordDetailBlock block={block} scope={`d${at[0]}-${at[1]}`} />
+			</Frame>
+		);
+	if (block.kind === 'tabs')
+		return (
+			<Frame title={block.title} plain={!block.title}>
+				<TabsBlock
+					block={block}
+					page={page}
+					at={at}
+					renderLeaf={(leaf: LeafBlock, pg, pos) => <BlockView block={leaf} page={pg} at={pos} />}
+				/>
+			</Frame>
+		);
+	if (block.kind === 'accordion')
+		return (
+			<Frame title={block.title} plain={!block.title}>
+				<AccordionBlock
+					block={block}
+					page={page}
+					at={at}
+					renderLeaf={(leaf: LeafBlock, pg, pos) => <BlockView block={leaf} page={pg} at={pos} />}
+				/>
+			</Frame>
+		);
 	return (
 		<Frame>
 			<p className="text-sm text-muted">This kind of block doesn't show here yet.</p>
@@ -289,6 +331,7 @@ function QueryBlock({ block, page }: { block: QueryBlockDef; page: PageDef }) {
 					rt={rt}
 					measure={block.measure}
 					format={block.format}
+					target={block.target}
 					previous={compare && prev.data ? total(prev.data, compare.measure) : undefined}
 				/>
 			);
@@ -326,12 +369,14 @@ function Metric({
 	rt,
 	measure,
 	format,
+	target,
 	previous,
 }: {
 	result: QueryResult;
 	rt: ResolvedRecordType | undefined;
 	measure: string;
 	format?: 'number' | 'currency' | 'percent';
+	target?: number;
 	previous?: number | null;
 }) {
 	const value = total(result, measure);
@@ -348,11 +393,20 @@ function Metric({
 		return compact(n);
 	};
 	const change = value !== null && previous ? ((value - previous) / Math.abs(previous)) * 100 : undefined;
+	const goalPct = value !== null && target && target > 0 ? Math.max(0, Math.round((value / target) * 100)) : undefined;
 	return (
 		<div className="flex flex-col gap-1.5">
 			<span className="text-[clamp(1.6rem,2.4vw,2.25rem)] leading-none font-semibold tracking-tight">
 				{value === null ? '—' : <CountUp value={value} format={fmt} />}
 			</span>
+			{goalPct !== undefined && target !== undefined && (
+				<div className="mt-1 flex flex-col gap-1">
+					<Progress value={Math.min(100, goalPct)} label={`${goalPct}% of ${fmt(target)} target`} />
+					<span className="text-xs tabular text-muted">
+						{goalPct}% of {fmt(target)} target
+					</span>
+				</div>
+			)}
 			{change !== undefined && Number.isFinite(change) && (
 				<span
 					className={cn(

@@ -2,11 +2,22 @@
  * The Sharable UI kit (§7.6). The App Runtime renders with it, and customer code imports it as `@sharablework/ui`.
  */
 export { cn } from './cn.ts';
+export { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from './components/accordion.tsx';
 export { Alert, type AlertTone } from './components/alert.tsx';
 export { Button, type ButtonProps, buttonVariants } from './components/button.tsx';
+export { Callout, type CalloutProps, type CalloutVariant } from './components/callout.tsx';
 export { Combobox, type ComboOption } from './components/combobox.tsx';
 export { type CommandGroup, CommandMenu } from './components/command.tsx';
 export { DateInput, formatDateValue } from './components/date-input.tsx';
+export {
+	DATE_RANGE_PRESETS,
+	DateRangeInput,
+	type DateRangePreset,
+	type DateRangeValue,
+	describeDateRange,
+	formatDateRangeToken,
+	parseDateRangeToken,
+} from './components/date-range.tsx';
 export {
 	Avatar,
 	Card,

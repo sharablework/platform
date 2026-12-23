@@ -120,6 +120,16 @@ export function blockLabel(b: Block | undefined): string {
 			return 'A form';
 		case 'image':
 			return b.alt ? `Image: ${b.alt}` : 'An image';
+		case 'callout':
+			return b.content.slice(0, 60) || 'A callout';
+		case 'actions':
+			return 'Quick actions';
+		case 'detail':
+			return 'Record details';
+		case 'tabs':
+			return 'Tabbed section';
+		case 'accordion':
+			return 'Collapsible sections';
 		default:
 			return b.kind;
 	}

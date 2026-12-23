@@ -14,10 +14,12 @@ import {
 	CartesianGrid,
 	Cell,
 	Tooltip as ChartTooltip,
+	ComposedChart,
 	Line,
 	LineChart,
 	Pie,
 	PieChart,
+	ReferenceLine,
 	ResponsiveContainer,
 	Scatter,
 	ScatterChart,
@@ -53,7 +55,10 @@ export default function Chart({
 	const colors = seriesColors(
 		theme,
 		scheme,
-		Math.max(block.series.length, block.chart === 'pie' || block.chart === 'donut' ? data.length : 1),
+		Math.max(
+			block.series.length,
+			block.chart === 'pie' || block.chart === 'donut' || block.chart === 'funnel' ? data.length : 1,
+		),
 	);
 	const format = (v: number) => textOf(result, rt, block.series[0], v);
 	// `draw` (§7.9.3): series draw in, and move to their new values when a filter changes.
@@ -88,7 +93,54 @@ export default function Chart({
 		.map((d) => `${d.__x} ${format(Number(d[block.series[0]]))}`)
 		.join(', ')}${data.length > 6 ? `, and ${data.length - 6} more` : ''}.`;
 	let chart: ReactNode;
-	if (block.chart === 'pie' || block.chart === 'donut') {
+	if (block.chart === 'funnel') {
+		const steps = data.map((d) => ({
+			name: String(d.__x),
+			raw: String(d.__raw),
+			value: Number(d[block.series[0]] ?? 0),
+		}));
+		const maxVal = Math.max(...steps.map((s) => s.value), 1);
+		chart = (
+			<ol className="flex flex-col gap-2 py-1">
+				{steps.map((step, i) => {
+					const pct = Math.max(4, Math.round((step.value / maxVal) * 100));
+					const prev = i > 0 ? steps[i - 1].value : undefined;
+					const conv = prev && prev > 0 ? Math.round((step.value / prev) * 100) : undefined;
+					const dim = (hot !== null && hot !== i) || (selectedValue && step.raw !== selectedValue);
+					return (
+						<li
+							key={step.name}
+							className={cn('flex flex-col gap-1 transition-opacity', dim && 'opacity-45')}
+							onMouseEnter={() => setHot(i)}
+							onMouseLeave={() => setHot(null)}
+						>
+							<div className="flex items-baseline justify-between gap-2 text-xs">
+								<span className="truncate font-medium text-fg">{step.name}</span>
+								<span className="flex shrink-0 items-baseline gap-2 tabular">
+									<span className="font-semibold text-fg">{format(step.value)}</span>
+									{conv !== undefined && <span className="text-[11px] text-muted">{conv}%</span>}
+								</span>
+							</div>
+							<button
+								type="button"
+								disabled={!onSelect}
+								onClick={() => onSelect && step.raw && onSelect(step.raw)}
+								className={cn(
+									'h-6 w-full overflow-hidden rounded-control bg-subtle text-left',
+									onSelect && 'cursor-pointer',
+								)}
+							>
+								<span
+									className="block h-full rounded-control transition-[width] duration-300"
+									style={{ width: `${pct}%`, background: colors[i % colors.length] }}
+								/>
+							</button>
+						</li>
+					);
+				})}
+			</ol>
+		);
+	} else if (block.chart === 'pie' || block.chart === 'donut') {
 		const pie = data.map((d) => ({
 			name: String(d.__x),
 			raw: String(d.__raw),
@@ -169,12 +221,26 @@ export default function Chart({
 		const grid = <CartesianGrid vertical={false} stroke="var(--ui-border)" strokeDasharray="3 3" />;
 		const x = <XAxis dataKey="__x" {...axis} tickMargin={8} minTickGap={16} />;
 		const y = <YAxis {...axis} width={48} allowDecimals={!counts} tickFormatter={(v) => compact(Number(v))} />;
+		const refLine = block.referenceLine ? (
+			<ReferenceLine
+				y={block.chart === 'horizontalBar' ? undefined : block.referenceLine.value}
+				x={block.chart === 'horizontalBar' ? block.referenceLine.value : undefined}
+				stroke="var(--ui-muted-fg)"
+				strokeDasharray="4 4"
+				label={
+					block.referenceLine.label
+						? { value: block.referenceLine.label, fill: 'var(--ui-muted-fg)', fontSize: 11, position: 'insideTopRight' }
+						: undefined
+				}
+			/>
+		) : null;
 		chart =
 			block.chart === 'line' ? (
 				<LineChart accessibilityLayer={false} {...common}>
 					{grid}
 					{x}
 					{y}
+					{refLine}
 					{tooltip}
 					{block.series.map((s, i) => (
 						<Line
@@ -203,6 +269,7 @@ export default function Chart({
 					{grid}
 					{x}
 					{y}
+					{refLine}
 					{tooltip}
 					{block.series.map((s, i) => (
 						<Area
@@ -227,11 +294,47 @@ export default function Chart({
 						<Scatter key={s} dataKey={s} name={s} fill={colors[i]} {...anim} />
 					))}
 				</ScatterChart>
-			) : (
-				<BarChart accessibilityLayer={false} {...common} barCategoryGap="22%">
+			) : block.chart === 'combo' ? (
+				<ComposedChart accessibilityLayer={false} {...common} barCategoryGap="22%">
 					{grid}
 					{x}
 					{y}
+					{refLine}
+					{tooltip}
+					{block.series.map((s, i) =>
+						i === 0 ? (
+							<Bar
+								key={s}
+								dataKey={s}
+								name={s}
+								fill={colors[i]}
+								radius={[4, 4, 0, 0]}
+								maxBarSize={44}
+								onClick={onSelect ? (_d, idx) => data[idx]?.__raw && onSelect(String(data[idx].__raw)) : undefined}
+								style={onSelect ? { cursor: 'pointer' } : undefined}
+								{...anim}
+							/>
+						) : (
+							<Line
+								key={s}
+								type="monotone"
+								dataKey={s}
+								name={s}
+								stroke={colors[i]}
+								strokeWidth={2.25}
+								dot={{ r: 3 }}
+								activeDot={{ r: 5 }}
+								{...anim}
+							/>
+						),
+					)}
+				</ComposedChart>
+			) : block.chart === 'horizontalBar' ? (
+				<BarChart accessibilityLayer={false} {...common} layout="vertical" barCategoryGap="20%">
+					<CartesianGrid horizontal={false} stroke="var(--ui-border)" strokeDasharray="3 3" />
+					<XAxis type="number" {...axis} allowDecimals={!counts} tickFormatter={(v) => compact(Number(v))} />
+					<YAxis type="category" dataKey="__x" {...axis} width={96} tickMargin={6} />
+					{refLine}
 					{tooltip}
 					{block.series.map((s, i) => (
 						<Bar
@@ -239,7 +342,44 @@ export default function Chart({
 							dataKey={s}
 							name={s}
 							fill={colors[i]}
-							radius={[4, 4, 0, 0]}
+							radius={[0, 4, 4, 0]}
+							maxBarSize={32}
+							onClick={onSelect ? (_d, idx) => data[idx]?.__raw && onSelect(String(data[idx].__raw)) : undefined}
+							style={onSelect ? { cursor: 'pointer' } : undefined}
+							{...anim}
+						>
+							{onSelect &&
+								data.map((d) => (
+									<Cell
+										key={String(d.__raw || d.__x)}
+										fill={colors[i]}
+										fillOpacity={selectedValue && String(d.__raw) !== selectedValue ? 0.35 : 1}
+									/>
+								))}
+						</Bar>
+					))}
+				</BarChart>
+			) : (
+				<BarChart accessibilityLayer={false} {...common} barCategoryGap="22%">
+					{grid}
+					{x}
+					{y}
+					{refLine}
+					{tooltip}
+					{block.series.map((s, i) => (
+						<Bar
+							key={s}
+							dataKey={s}
+							name={s}
+							stackId={block.chart === 'stackedBar' ? 'stack' : undefined}
+							fill={colors[i]}
+							radius={
+								block.chart === 'stackedBar'
+									? i === block.series.length - 1
+										? [4, 4, 0, 0]
+										: [0, 0, 0, 0]
+									: [4, 4, 0, 0]
+							}
 							maxBarSize={48}
 							onClick={onSelect ? (_d, idx) => data[idx]?.__raw && onSelect(String(data[idx].__raw)) : undefined}
 							style={onSelect ? { cursor: 'pointer' } : undefined}
@@ -266,7 +406,7 @@ export default function Chart({
 	return (
 		<figure aria-label={summary}>
 			<div aria-hidden>{chart}</div>
-			{block.series.length > 1 && block.chart !== 'pie' && block.chart !== 'donut' && (
+			{block.series.length > 1 && block.chart !== 'pie' && block.chart !== 'donut' && block.chart !== 'funnel' && (
 				<ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted" aria-hidden>
 					{block.series.map((s, i) => (
 						<li key={s} className="flex items-center gap-1.5">
