@@ -88,6 +88,8 @@ export const FieldConstraints = z
 		jsonSchema: z.record(z.string(), z.unknown()).optional(),
 		maxSize: z.number().int().positive().optional(),
 		accept: z.array(z.string()).optional(),
+		/** Mobile camera hint for `file` fields: `"environment"` (rear camera) or `"user"` (front camera). */
+		capture: z.enum(['environment', 'user']).optional(),
 	})
 	.strict();
 export type FieldConstraints = z.infer<typeof FieldConstraints>;

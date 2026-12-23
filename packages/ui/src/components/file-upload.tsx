@@ -2,7 +2,16 @@
  * File attachment uploader & card: drag-and-drop or browse, client-side accept & maxSize checks, image thumbnail
  * preview, download link, and replace/remove actions.
  */
-import { IconDownload, IconEye, IconFile, IconFileTypePdf, IconPhoto, IconUpload, IconX } from '@tabler/icons-react';
+import {
+	IconCamera,
+	IconDownload,
+	IconEye,
+	IconFile,
+	IconFileTypePdf,
+	IconPhoto,
+	IconUpload,
+	IconX,
+} from '@tabler/icons-react';
 import { type DragEvent, useRef, useState } from 'react';
 import { cn } from '../cn.ts';
 import { Button } from './button.tsx';
@@ -31,10 +40,25 @@ export function isPdfFile(mime?: string, name?: string): boolean {
 	return mime === 'application/pdf' || Boolean(name && /\.pdf$/i.test(name));
 }
 
+function isHeicOrHeif(file: File): boolean {
+	const mime = file.type.toLowerCase();
+	return mime === 'image/heic' || mime === 'image/heif' || /\.(heic|heif)$/i.test(file.name);
+}
+
+function acceptsImages(accept?: string[]): boolean {
+	if (!accept?.length) return true;
+	return accept.some((rule) => {
+		const r = rule.trim().toLowerCase();
+		return r === 'image/*' || r.startsWith('image/') || /^\.(jpe?g|png|webp|gif|heic|heif)$/i.test(r);
+	});
+}
+
 function matchesAccept(file: File, accept?: string[]): boolean {
 	if (!accept?.length) return true;
 	const mime = file.type.toLowerCase();
 	const name = file.name.toLowerCase();
+	// Allow iPhone HEIC/HEIF photos through when images are accepted so `prepareFile` can convert them to JPEG.
+	if (isHeicOrHeif(file) && acceptsImages(accept)) return true;
 	return accept.some((rule) => {
 		const r = rule.trim().toLowerCase();
 		if (!r) return true;
@@ -47,11 +71,15 @@ function matchesAccept(file: File, accept?: string[]): boolean {
 export interface FileUploadProps {
 	value: FileItem | null;
 	onUpload: (file: File) => Promise<void>;
+	/** Optional client-side transform (e.g. HEIC→JPEG & downscaling) run before size validation and upload. */
+	prepareFile?: (file: File) => Promise<File>;
 	onRemove?: () => void;
 	/** URL to display an image thumbnail or download the current file. */
 	fileUrl?: string;
 	onPreview?: () => void;
 	accept?: string[];
+	/** Mobile camera hint: `"environment"` (rear camera) or `"user"` (front camera). Adds a dedicated "Take photo" button. */
+	capture?: 'environment' | 'user';
 	maxSize?: number;
 	uploading?: boolean;
 	error?: string;
@@ -65,10 +93,12 @@ export interface FileUploadProps {
 export function FileUpload({
 	value,
 	onUpload,
+	prepareFile,
 	onRemove,
 	fileUrl,
 	onPreview,
 	accept,
+	capture,
 	maxSize,
 	uploading,
 	error,
@@ -79,15 +109,30 @@ export function FileUpload({
 	className,
 }: FileUploadProps) {
 	const inputRef = useRef<HTMLInputElement>(null);
+	const cameraRef = useRef<HTMLInputElement>(null);
 	const [dragOver, setDragOver] = useState(false);
+	const [preparing, setPreparing] = useState(false);
 	const [localError, setLocalError] = useState<string>();
 
-	const handleFile = async (file: File | undefined) => {
-		if (!file || disabled || uploading) return;
+	const busy = Boolean(uploading || preparing);
+
+	const handleFile = async (raw: File | undefined) => {
+		if (!raw || disabled || busy) return;
 		setLocalError(undefined);
-		if (!matchesAccept(file, accept)) {
+		if (!matchesAccept(raw, accept)) {
 			setLocalError(`Allowed file types: ${accept?.join(', ')}`);
 			return;
+		}
+		let file = raw;
+		if (prepareFile) {
+			setPreparing(true);
+			try {
+				file = await prepareFile(raw);
+			} catch {
+				file = raw;
+			} finally {
+				setPreparing(false);
+			}
 		}
 		if (maxSize && file.size > maxSize) {
 			setLocalError(`File exceeds the ${formatBytes(maxSize)} limit.`);
@@ -110,6 +155,7 @@ export function FileUpload({
 	const acceptAttr = accept?.join(',');
 	const isImg = value ? isPreviewableImage(value.mime, value.name) : false;
 	const isPdf = value ? isPdfFile(value.mime, value.name) : false;
+	const busyLabel = preparing ? 'Optimizing photo…' : 'Uploading…';
 
 	return (
 		<div className={cn('flex flex-col gap-1.5', className)}>
@@ -118,7 +164,7 @@ export function FileUpload({
 				id={id}
 				type="file"
 				accept={acceptAttr}
-				disabled={disabled || uploading}
+				disabled={disabled || busy}
 				aria-invalid={Boolean(invalid || shownError) || undefined}
 				aria-describedby={describedBy}
 				className="sr-only"
@@ -128,6 +174,23 @@ export function FileUpload({
 					void handleFile(file);
 				}}
 			/>
+			{capture && (
+				<input
+					ref={cameraRef}
+					type="file"
+					accept="image/*"
+					capture={capture}
+					disabled={disabled || busy}
+					className="sr-only"
+					tabIndex={-1}
+					aria-hidden="true"
+					onChange={(e) => {
+						const file = e.target.files?.[0];
+						e.target.value = '';
+						void handleFile(file);
+					}}
+				/>
+			)}
 
 			{value ? (
 				// biome-ignore lint/a11y/noStaticElementInteractions: drop target for replacing an uploaded file
@@ -186,12 +249,24 @@ export function FileUpload({
 								</a>
 							</Button>
 						)}
+						{!disabled && capture && (
+							<Button
+								type="button"
+								variant="ghost"
+								size="icon-sm"
+								aria-label="Retake photo"
+								disabled={busy}
+								onClick={() => cameraRef.current?.click()}
+							>
+								<IconCamera className="size-4" />
+							</Button>
+						)}
 						{!disabled && (
 							<Button
 								type="button"
 								variant="secondary"
 								size="sm"
-								loading={uploading}
+								loading={busy}
 								onClick={() => inputRef.current?.click()}
 							>
 								Replace
@@ -203,7 +278,7 @@ export function FileUpload({
 								variant="ghost"
 								size="icon-sm"
 								aria-label="Remove file"
-								disabled={uploading}
+								disabled={busy}
 								onClick={onRemove}
 							>
 								<IconX className="size-4" />
@@ -211,10 +286,64 @@ export function FileUpload({
 						)}
 					</div>
 				</div>
+			) : capture ? (
+				// biome-ignore lint/a11y/noStaticElementInteractions: drag-and-drop container with explicit camera & browse buttons
+				<div
+					onDragOver={(e) => {
+						if (!disabled) {
+							e.preventDefault();
+							setDragOver(true);
+						}
+					}}
+					onDragLeave={() => setDragOver(false)}
+					onDrop={onDrop}
+					className={cn(
+						'flex w-full flex-col items-center justify-center gap-2.5 rounded-control border border-dashed border-input bg-subtle/40 px-4 py-5 text-center transition-colors',
+						dragOver && 'border-ring bg-soft/50',
+						(invalid || shownError) && 'border-danger',
+					)}
+				>
+					{busy ? (
+						<div className="flex flex-col items-center gap-1.5 py-1">
+							<Spinner className="size-5 text-accent" />
+							<div className="text-sm font-medium text-fg">{busyLabel}</div>
+						</div>
+					) : (
+						<>
+							<div className="flex flex-wrap items-center justify-center gap-2">
+								<Button
+									type="button"
+									variant="primary"
+									size="sm"
+									disabled={disabled}
+									onClick={() => cameraRef.current?.click()}
+								>
+									<IconCamera className="size-4" />
+									Take photo
+								</Button>
+								<Button
+									type="button"
+									variant="secondary"
+									size="sm"
+									disabled={disabled}
+									onClick={() => inputRef.current?.click()}
+								>
+									<IconUpload className="size-4" />
+									Choose file
+								</Button>
+							</div>
+							<div className="text-xs text-muted">
+								{['Snap with your camera or drop a file here', maxSize ? `Up to ${formatBytes(maxSize)}` : null]
+									.filter(Boolean)
+									.join(' · ')}
+							</div>
+						</>
+					)}
+				</div>
 			) : (
 				<button
 					type="button"
-					disabled={disabled || uploading}
+					disabled={disabled || busy}
 					onDragOver={(e) => {
 						if (!disabled) {
 							e.preventDefault();
@@ -230,14 +359,8 @@ export function FileUpload({
 						(invalid || shownError) && 'border-danger',
 					)}
 				>
-					{uploading ? (
-						<Spinner className="size-5 text-accent" />
-					) : (
-						<IconUpload className="size-5 text-muted" aria-hidden />
-					)}
-					<div className="text-sm font-medium text-fg">
-						{uploading ? 'Uploading…' : 'Drop a file here, or click to browse'}
-					</div>
+					{busy ? <Spinner className="size-5 text-accent" /> : <IconUpload className="size-5 text-muted" aria-hidden />}
+					<div className="text-sm font-medium text-fg">{busy ? busyLabel : 'Drop a file here, or click to browse'}</div>
 					{(accept?.length || maxSize) && (
 						<div className="text-xs text-muted">
 							{[accept?.length ? accept.join(', ') : null, maxSize ? `Up to ${formatBytes(maxSize)}` : null]

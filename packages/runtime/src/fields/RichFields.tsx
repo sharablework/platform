@@ -20,6 +20,7 @@ import {
 import { IconDownload, IconEye, IconFile, IconFileTypePdf, IconPhoto } from '@tabler/icons-react';
 import { type KeyboardEvent, useEffect, useState } from 'react';
 import { useRuntimeEnv } from '../env.tsx';
+import { prepareImageForUpload } from './image-prepare.ts';
 
 export function asFileItem(value: unknown): FileItem | null {
 	if (!value || typeof value !== 'object') return null;
@@ -100,7 +101,9 @@ export function FileFieldEditor({
 				value={item}
 				fileUrl={fileUrl}
 				accept={field.constraints.accept}
+				capture={field.constraints.capture}
 				maxSize={field.constraints.maxSize}
+				prepareFile={prepareImageForUpload}
 				uploading={uploading}
 				error={uploadError}
 				onUpload={handleUpload}
