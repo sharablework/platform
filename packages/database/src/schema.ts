@@ -423,6 +423,18 @@ export interface PageFilesTable {
 	created_at: Generated<Timestamp>;
 }
 
+export interface RecordFilesTable {
+	workspace_id: string;
+	id: string;
+	app_id: string;
+	hash: string;
+	name: string;
+	size: number;
+	mime: string;
+	created_by: string;
+	created_at: Generated<Timestamp>;
+}
+
 export interface SecretsTable {
 	workspace_id: string;
 	environment: string;
@@ -933,6 +945,7 @@ export interface Database {
 	github_states: GithubStatesTable;
 	github_links: GithubLinksTable;
 	page_files: PageFilesTable;
+	record_files: RecordFilesTable;
 	streams: StreamsTable;
 	admin_requests: AdminRequestsTable;
 	secrets: SecretsTable;

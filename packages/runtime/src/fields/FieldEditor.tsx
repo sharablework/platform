@@ -4,11 +4,29 @@
  */
 import type { ResolvedField } from '@sharablework/metadata';
 import { recordTypeForTable, useRecords } from '@sharablework/renderer';
-import { Checkbox, Combobox, cn, DateInput, Field, Input, NumberInput, Switch, Textarea } from '@sharablework/ui';
-import { type KeyboardEvent, useMemo, useState } from 'react';
+import {
+	Checkbox,
+	Combobox,
+	cn,
+	DateInput,
+	Field,
+	Input,
+	NumberInput,
+	Skeleton,
+	Switch,
+	Textarea,
+} from '@sharablework/ui';
+import { type KeyboardEvent, lazy, Suspense, useMemo, useState } from 'react';
 import { ComponentFrame } from '../ComponentFrame.tsx';
 import { useOptionalRuntimeEnv, useRuntimeEnv } from '../env.tsx';
 import { optionColor } from './FieldValue.tsx';
+import { referenceIds, referenceLabels } from './ref-utils.ts';
+
+export { referenceIds, referenceLabels };
+
+const FileFieldEditor = lazy(() => import('./RichFields.tsx').then((m) => ({ default: m.FileFieldEditor })));
+const RichTextFieldEditor = lazy(() => import('./RichFields.tsx').then((m) => ({ default: m.RichTextFieldEditor })));
+const JsonFieldEditor = lazy(() => import('./RichFields.tsx').then((m) => ({ default: m.JsonFieldEditor })));
 
 export type DoneHow = 'enter' | 'tab' | 'shift-tab' | 'escape' | 'blur' | 'picked';
 
@@ -31,23 +49,6 @@ export interface FieldEditorProps {
 	/** Text typed into a cell to start editing it: replaces the value. */
 	initialText?: string;
 	className?: string;
-}
-
-/** Labels for a record's enriched link values ({id, display}). */
-export function referenceLabels(value: unknown): Record<string, string> {
-	const out: Record<string, string> = {};
-	for (const v of Array.isArray(value) ? value : [value]) {
-		if (v && typeof v === 'object' && 'id' in v)
-			out[(v as { id: string }).id] = (v as { display?: string }).display ?? (v as { id: string }).id;
-	}
-	return out;
-}
-
-/** A link value as ids, whatever form it arrived in. */
-export function referenceIds(value: unknown): string[] {
-	return (Array.isArray(value) ? value : value ? [value] : []).map((v) =>
-		v && typeof v === 'object' ? (v as { id: string }).id : String(v),
-	);
 }
 
 export function FieldEditor(props: FieldEditorProps) {
@@ -162,8 +163,7 @@ function Editor({
 					onBlur={blur}
 				/>
 			);
-		case 'longText':
-		case 'richText': {
+		case 'longText': {
 			const text = value && typeof value === 'object' ? (value as { value: string }).value : str(value);
 			return (
 				<Textarea
@@ -175,6 +175,37 @@ function Editor({
 					onKeyDown={(e) => keys(e, true)}
 					onBlur={blur}
 				/>
+			);
+		}
+		case 'richText': {
+			const text = value && typeof value === 'object' ? (value as { value: string }).value : str(value);
+			if (bare) {
+				return (
+					<Textarea
+						{...common}
+						rows={3}
+						className="min-h-24 rounded-none border-0 shadow-ui-lg focus:ring-0"
+						defaultValue={initialText ?? text}
+						onChange={(e) => onChange(textOrNull(e.target.value))}
+						onKeyDown={(e) => keys(e, true)}
+						onBlur={blur}
+					/>
+				);
+			}
+			return (
+				<Suspense fallback={<Skeleton className="h-32 w-full" />}>
+					<RichTextFieldEditor
+						id={ids.id}
+						describedBy={ids.describedBy}
+						invalid={ids.invalid}
+						disabled={disabled}
+						autoFocus={focus}
+						inline={inline}
+						value={initialText ?? text}
+						onChange={(v) => onChange(v)}
+						onDone={(how) => onDone?.(how)}
+					/>
+				</Suspense>
 			);
 		}
 		case 'number':
@@ -295,6 +326,37 @@ function Editor({
 					required={required}
 					ids={ids}
 				/>
+			);
+		case 'file':
+			return (
+				<Suspense fallback={<Skeleton className="h-20 w-full" />}>
+					<FileFieldEditor
+						field={f}
+						value={value}
+						onChange={onChange}
+						onDone={(how) => onDone?.(how)}
+						disabled={disabled}
+						invalid={ids.invalid}
+						id={ids.id}
+						describedBy={ids.describedBy}
+					/>
+				</Suspense>
+			);
+		case 'json':
+			return (
+				<Suspense fallback={<Skeleton className="h-28 w-full" />}>
+					<JsonFieldEditor
+						id={ids.id}
+						describedBy={ids.describedBy}
+						invalid={ids.invalid}
+						disabled={disabled}
+						autoFocus={focus}
+						inline={inline}
+						value={value}
+						onChange={(v) => onChange(v)}
+						onDone={(how) => onDone?.(how)}
+					/>
+				</Suspense>
 			);
 		default:
 			return (

@@ -60,12 +60,15 @@ export function cardFieldsOf(rt: { fields: ResolvedField[]; display: { cardField
 }
 
 /** An image field on the data type, for card covers. */
-export function coverOf(rt: { fields: ResolvedField[] }, row: RecordRow): string | undefined {
+export function coverOf(rt: { fields: ResolvedField[] }, row: RecordRow, base?: string): string | undefined {
 	for (const f of rt.fields) {
 		if (f.type !== 'file') continue;
-		const v = row[f.name] as { url?: string; contentType?: string; name?: string } | null;
-		if (v?.url && (v.contentType?.startsWith('image/') || /\.(png|jpe?g|gif|webp|avif)$/i.test(v.name ?? '')))
-			return v.url;
+		const v = row[f.name] as { id?: string; url?: string; contentType?: string; mime?: string; name?: string } | null;
+		const mime = v?.mime ?? v?.contentType;
+		const isImg = Boolean(mime?.startsWith('image/') || /\.(png|jpe?g|gif|webp|avif)$/i.test(v?.name ?? ''));
+		if (!isImg) continue;
+		if (v?.url) return v.url;
+		if (v?.id && base) return `${base}/_files/${encodeURIComponent(v.id)}`;
 	}
 	return undefined;
 }

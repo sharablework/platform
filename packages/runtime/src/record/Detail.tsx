@@ -18,9 +18,12 @@ import {
 	IconTrash,
 } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { ActionButtons } from '../actions/ActionButtons.tsx';
+
+const LifecycleBar = lazy(() => import('./LifecycleBar.tsx').then((m) => ({ default: m.LifecycleBar })));
+
 import { ComponentFrame } from '../ComponentFrame.tsx';
 import { DesignHandle, InspectHandle } from '../DesignHandle.tsx';
 import { useRuntimeEnv } from '../env.tsx';
@@ -184,6 +187,11 @@ export function RecordBody({
 					)}
 				</div>
 			</header>
+			{rt.lifecycle && !deleted && (
+				<Suspense fallback={<Skeleton className="h-16 w-full" />}>
+					<LifecycleBar rt={rt} row={row} lifecycle={rt.lifecycle} />
+				</Suspense>
+			)}
 			{fieldsSections(view?.sections, rt).map((s, i) => (
 				<div
 					key={`${s.kind}-${i}`}

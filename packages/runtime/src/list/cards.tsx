@@ -3,6 +3,7 @@ import type { Filter, ResolvedField, ResolvedRecordType, SortSpec } from '@shara
 import type { RecordRow } from '@sharablework/renderer';
 import { cn, Skeleton } from '@sharablework/ui';
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef } from 'react';
+import { useRuntimeEnv } from '../env.tsx';
 import { FieldValue } from '../fields/FieldValue.tsx';
 import { isFresh } from '../mutations.ts';
 import { usePeek, usePeekSequence } from '../peek.tsx';
@@ -60,8 +61,9 @@ export function RecordCard({
 	/** On a board: the card itself is what's dragged (one control, not a control inside another). */
 	drag?: { ref: (el: HTMLElement | null) => void; props: Record<string, unknown> };
 }) {
+	const env = useRuntimeEnv();
 	const peek = usePeek();
-	const cover = coverOf(rt, row);
+	const cover = coverOf(rt, row, env.source.base);
 	const isOpen = peek.current?.id === row.id;
 	return (
 		<button

@@ -63,6 +63,7 @@ const loadDetail = () => import('../record/Detail.tsx');
 const loadForm = () => import('../record/Form.tsx');
 const loadPeek = () => import('../record/Peek.tsx');
 const loadShare = () => import('../actions/Share.tsx');
+const loadFieldEditor = () => import('../fields/FieldEditor.tsx');
 const PageView = lazy(() => loadPage().then((m) => ({ default: m.PageView })));
 const DetailView = lazy(() => loadDetail().then((m) => ({ default: m.DetailView })));
 const FormView = lazy(() => loadForm().then((m) => ({ default: m.FormView })));
@@ -77,6 +78,7 @@ function usePrefetchWhenIdle() {
 			void loadForm();
 			void loadPage();
 			void loadShare();
+			void loadFieldEditor();
 		};
 		const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number };
 		if (w.requestIdleCallback) w.requestIdleCallback(go, { timeout: 4000 });

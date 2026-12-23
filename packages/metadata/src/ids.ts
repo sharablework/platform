@@ -16,6 +16,7 @@ export type IdPrefix =
 	| 'rgr' // record grant (§11.6.3)
 	| 'cmt' // record comment (Phase 11a)
 	| 'apr' // record approval (Phase 10c)
+	| 'fil' // record file attachment
 	| 'ntf' // notification (§11.6.7)
 	| 'inv' // invitation (§11.6)
 	| 'req' // access request (§11.6)

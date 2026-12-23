@@ -294,6 +294,7 @@ export function ListView({
 					<CalendarMode
 						rt={rt}
 						dateField={view.calendar.startField}
+						endField={view.calendar.endField}
 						address={address}
 						filter={filter}
 						search={search}

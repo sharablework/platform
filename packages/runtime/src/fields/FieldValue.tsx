@@ -12,12 +12,38 @@ import {
 	type Tone,
 } from '@sharablework/metadata';
 import { recordTypeForTable } from '@sharablework/renderer';
-import { Avatar, Chip, cn, Progress, relativeDay, Tooltip } from '@sharablework/ui';
+import { Avatar, Chip, cn, Progress, relativeDay, Skeleton, Tooltip } from '@sharablework/ui';
 import { IconCheck, IconFile, IconLock, IconMail, IconPhone } from '@tabler/icons-react';
+import { lazy, Suspense } from 'react';
 import { Link } from 'react-router';
 import { useRuntimeEnv } from '../env.tsx';
 import { PeekLink, parsePeek } from '../peek.tsx';
 import { useRendered } from './renderers.ts';
+
+const FileFieldDetail = lazy(() => import('./RichFields.tsx').then((m) => ({ default: m.FileFieldDetail })));
+const RichTextFieldDetail = lazy(() => import('./RichFields.tsx').then((m) => ({ default: m.RichTextFieldDetail })));
+const JsonFieldDetail = lazy(() => import('./RichFields.tsx').then((m) => ({ default: m.JsonFieldDetail })));
+
+function stripMarkdown(text: string): string {
+	return text
+		.replace(/```[\s\S]*?```/g, ' ')
+		.replace(/`([^`]+)`/g, '$1')
+		.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+		.replace(/^#{1,6}\s+/gm, '')
+		.replace(/^\s*(?:>|[-*+]|\d+[.)])\s+/gm, '')
+		.replace(/(\*\*|__|\*|_)/g, '')
+		.replace(/\s+/g, ' ')
+		.trim();
+}
+
+function compactJson(value: unknown): string {
+	if (Array.isArray(value)) return `[${value.length} ${value.length === 1 ? 'item' : 'items'}]`;
+	if (value && typeof value === 'object') {
+		const n = Object.keys(value as Record<string, unknown>).length;
+		return `{${n} ${n === 1 ? 'key' : 'keys'}}`;
+	}
+	return String(value);
+}
 
 const TONE: Record<Tone, string> = {
 	neutral: 'slate',
@@ -83,6 +109,65 @@ export function FieldValue({
 					},
 				});
 	if (d.isEmpty) return <span className={cn('text-muted/70', className)}>—</span>;
+	// Rich field types in detail & compact modes (unless overridden by a custom render function or masked).
+	if (!custom && !field.mask) {
+		if (field.type === 'file' && value && typeof value === 'object' && 'id' in (value as object)) {
+			const file = value as { id: string; name?: string };
+			if (!compact) {
+				return (
+					<div className={cn('min-w-0', className)}>
+						<Suspense fallback={<Skeleton className="h-12 w-48" />}>
+							<FileFieldDetail value={value} />
+						</Suspense>
+					</div>
+				);
+			}
+			const href = `${env.source.base}/_files/${encodeURIComponent(file.id)}?download=1`;
+			return (
+				<a
+					href={href}
+					download={file.name ?? 'file'}
+					onClick={(e) => e.stopPropagation()}
+					className={cn('inline-flex max-w-full items-center hover:opacity-85', className)}
+				>
+					<Chip color="slate">
+						<IconFile className="mr-1 inline size-3" />
+						{file.name ?? 'File'}
+					</Chip>
+				</a>
+			);
+		}
+		if (field.type === 'richText') {
+			const raw =
+				typeof value === 'object' && value && 'value' in value
+					? String((value as { value: unknown }).value)
+					: String(value);
+			if (!compact) {
+				return (
+					<div className={cn('min-w-0', className)}>
+						<Suspense fallback={<Skeleton className="h-10 w-full" />}>
+							<RichTextFieldDetail text={raw} />
+						</Suspense>
+					</div>
+				);
+			}
+			return <span className={cn('min-w-0 truncate', className)}>{stripMarkdown(raw)}</span>;
+		}
+		if (field.type === 'json') {
+			if (!compact) {
+				return (
+					<div className={cn('min-w-0 w-full', className)}>
+						<Suspense fallback={<Skeleton className="h-12 w-full" />}>
+							<JsonFieldDetail value={value} />
+						</Suspense>
+					</div>
+				);
+			}
+			return (
+				<span className={cn('min-w-0 truncate font-mono text-xs text-muted', className)}>{compactJson(value)}</span>
+			);
+		}
+	}
 	// Dates near today read relatively; the exact date is on hover.
 	if (!custom && (field.type === 'date' || field.type === 'datetime') && typeof value === 'string') {
 		const exact = d.segments[0]?.text ?? '';
@@ -222,6 +307,13 @@ function Segment({ field, seg, compact }: { field: ResolvedField; seg: DisplaySe
 						{seg.text}
 					</span>
 				</Tooltip>
+			);
+		case 'progress':
+			return (
+				<span className="flex min-w-0 items-center gap-2">
+					<Progress value={seg.value ?? 0} className="w-16" label={seg.text || field.label} />
+					{seg.text && <span className="truncate text-xs tabular text-muted">{seg.text}</span>}
+				</span>
 			);
 		default:
 			if (field.type === 'percent' && seg.value !== undefined)

@@ -402,15 +402,65 @@ function QuickAdd({
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
-/** A month or week of records by their date; drag an event to another day, click an empty day to add one there. */
+export type CalendarSpan = 'single' | 'start' | 'middle' | 'end';
+
+export interface CalendarPlacement {
+	day: string;
+	span: CalendarSpan;
+	isWeekStart?: boolean;
+}
+
+function dayToUtcMs(day: string): number {
+	const [y, m, d] = day.split('-').map(Number);
+	return Date.UTC(y, m - 1, d);
+}
+
+function shiftIsoDay(value: string, deltaDays: number, isDateTime: boolean): string {
+	if (!isDateTime) {
+		const ms = dayToUtcMs(value.slice(0, 10)) + deltaDays * 86_400_000;
+		return iso(new Date(ms));
+	}
+	const d = new Date(value);
+	if (Number.isNaN(d.getTime())) return value;
+	return new Date(d.getTime() + deltaDays * 86_400_000).toISOString();
+}
+
+/** Expand a single or multi-day record into per-day placements clipped to `[winStart, winEnd]`. */
+export function expandCalendarSpan(
+	startDay: string,
+	endDay: string | undefined,
+	winStart: string,
+	winEnd: string,
+): CalendarPlacement[] {
+	if (!endDay || endDay <= startDay) {
+		if (startDay < winStart || startDay > winEnd) return [];
+		return [{ day: startDay, span: 'single' }];
+	}
+	const from = startDay > winStart ? startDay : winStart;
+	const to = endDay < winEnd ? endDay : winEnd;
+	if (from > to) return [];
+	const out: CalendarPlacement[] = [];
+	const startMs = dayToUtcMs(from);
+	const endMs = dayToUtcMs(to);
+	for (let ms = startMs; ms <= endMs; ms += 86_400_000) {
+		const d = new Date(ms);
+		const day = iso(d);
+		const span: CalendarSpan = day === startDay ? 'start' : day === endDay ? 'end' : 'middle';
+		out.push({ day, span, isWeekStart: d.getUTCDay() === 1 });
+	}
+	return out;
+}
+
+/** A month or week of records by their date (supporting multi-day spans via `endField`); drag to reschedule. */
 export function CalendarMode({
 	rt,
 	dateField,
+	endField,
 	filter,
 	search,
 	highlight,
 	address,
-}: Omit<ModeProps, 'empty' | 'sort'> & { dateField: string; address: Address }) {
+}: Omit<ModeProps, 'empty' | 'sort'> & { dateField: string; endField?: string; address: Address }) {
 	const env = useRuntimeEnv();
 	const editor = useRecordEditor(rt);
 	const peek = usePeek();
@@ -429,16 +479,38 @@ export function CalendarMode({
 	const [dragId, setDragId] = useState<string | null>(null);
 	const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 	const field = rt.fields.find((f) => f.name === dateField);
+	const endFieldDef = endField ? rt.fields.find((f) => f.name === endField) : undefined;
 	// Weeks start on Monday.
 	const start = new Date(anchor);
 	if (span === 'month') start.setUTCDate(1);
 	start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7));
 	const length = span === 'month' ? 42 : 7;
 	const days = Array.from({ length }, (_, i) => new Date(start.getTime() + i * 86_400_000));
-	const range: Filter =
-		field?.type === 'date'
-			? { field: dateField, op: 'between', value: [iso(days[0]), iso(days[length - 1])] }
-			: { field: dateField, op: 'between', value: [iso(days[0]), `${iso(days[length - 1])}T23:59:59Z`] };
+	const winStartDay = iso(days[0]);
+	const winEndDay = iso(days[length - 1]);
+	const startEndVal = field?.type === 'date' ? winEndDay : `${winEndDay}T23:59:59Z`;
+	const startBeginVal = field?.type === 'date' ? winStartDay : `${winStartDay}T00:00:00Z`;
+	const endBeginVal = endFieldDef?.type === 'date' ? winStartDay : `${winStartDay}T00:00:00Z`;
+	const range: Filter = endFieldDef
+		? {
+				and: [
+					{ field: dateField, op: 'lte', value: startEndVal },
+					{
+						or: [
+							{ field: endFieldDef.name, op: 'gte', value: endBeginVal },
+							{
+								and: [
+									{ field: endFieldDef.name, op: 'isEmpty' },
+									{ field: dateField, op: 'gte', value: startBeginVal },
+								],
+							},
+						],
+					},
+				],
+			}
+		: field?.type === 'date'
+			? { field: dateField, op: 'between', value: [winStartDay, winEndDay] }
+			: { field: dateField, op: 'between', value: [winStartDay, `${winEndDay}T23:59:59Z`] };
 	const q = useRecords(env.source, rt.name, {
 		filter: andFilters(filter, range),
 		search: search || undefined,
@@ -446,14 +518,24 @@ export function CalendarMode({
 	});
 	const rawRows = q.data?.items ?? EMPTY_ROWS;
 	const { rows, begin, finish } = useOptimisticField(rawRows, dateField);
-	const byDay = new Map<string, RecordRow[]>();
+	const byDay = new Map<string, { row: RecordRow; span: CalendarSpan; isWeekStart?: boolean }[]>();
 	for (const r of rows) {
 		const v = r[dateField];
 		if (typeof v !== 'string') continue;
-		const k = field?.type === 'datetime' ? localIso(v) : v.slice(0, 10);
-		byDay.set(k, [...(byDay.get(k) ?? []), r]);
+		const startDay = field?.type === 'datetime' ? localIso(v) : v.slice(0, 10);
+		const rawEnd = endFieldDef ? r[endFieldDef.name] : undefined;
+		const endDay =
+			typeof rawEnd === 'string' && rawEnd
+				? endFieldDef?.type === 'datetime'
+					? localIso(rawEnd)
+					: rawEnd.slice(0, 10)
+				: undefined;
+		for (const p of expandCalendarSpan(startDay, endDay, winStartDay, winEndDay)) {
+			byDay.set(p.day, [...(byDay.get(p.day) ?? []), { row: r, span: p.span, isWeekStart: p.isWeekStart }]);
+		}
 	}
-	for (const list of byDay.values()) list.sort((x, y) => String(x[dateField]).localeCompare(String(y[dateField])));
+	for (const list of byDay.values())
+		list.sort((x, y) => String(x.row[dateField]).localeCompare(String(y.row[dateField])));
 	const today = localIso(new Date().toISOString());
 	const [moved, setMoved] = useState(0);
 	const shift = (n: number) => {
@@ -470,17 +552,29 @@ export function CalendarMode({
 		const row = rows.find((r) => r.id === id);
 		if (!row || !field) return;
 		const old = String(row[dateField] ?? '');
+		const oldDay = field.type === 'date' ? old.slice(0, 10) : localIso(old);
+		if (oldDay === day) return;
+		const deltaDays = Math.round((dayToUtcMs(day) - dayToUtcMs(oldDay)) / 86_400_000);
 		let value: string = day;
 		if (field.type === 'datetime' && old) {
 			const t = new Date(old);
 			const [y, m, d] = day.split('-').map(Number);
 			value = new Date(y, m - 1, d, t.getHours(), t.getMinutes()).toISOString();
 		}
-		if ((field.type === 'date' ? old.slice(0, 10) : localIso(old)) === day) return;
+		const patch: Record<string, unknown> = { [dateField]: value };
+		if (
+			endFieldDef &&
+			!endFieldDef.readOnly &&
+			endFieldDef.updateable &&
+			typeof row[endFieldDef.name] === 'string' &&
+			row[endFieldDef.name]
+		) {
+			patch[endFieldDef.name] = shiftIsoDay(String(row[endFieldDef.name]), deltaDays, endFieldDef.type === 'datetime');
+		}
 		const token = begin(row.id, value);
 		let r: Awaited<ReturnType<typeof editor.save>> | undefined;
 		try {
-			r = await editor.save(row, { [dateField]: value }, undefined, {
+			r = await editor.save(row, patch, undefined, {
 				undoable: true,
 				label: `Moved ${recordTitle(rt, row)} to ${new Date(`${day}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}`,
 			});
@@ -548,14 +642,17 @@ export function CalendarMode({
 									})}
 								</h4>
 								<ul className="flex flex-col gap-1.5">
-									{(byDay.get(k) ?? []).map((r) => (
-										<li key={r.id}>
+									{(byDay.get(k) ?? []).map(({ row: r, span: seg }) => (
+										<li key={`${r.id}-${seg}`}>
 											<CalendarEvent
 												row={r}
 												rt={rt}
 												color={highlight(r)}
 												disabled
-												timeField={field?.type === 'datetime' ? dateField : undefined}
+												timeField={
+													field?.type === 'datetime' && (seg === 'single' || seg === 'start') ? dateField : undefined
+												}
+												span={seg}
 												large
 											/>
 										</li>
@@ -663,14 +760,18 @@ export function CalendarMode({
 											</Tooltip>
 										)}
 									</div>
-									{items.slice(0, max).map((r) => (
+									{items.slice(0, max).map(({ row: r, span: seg, isWeekStart }) => (
 										<CalendarEvent
-											key={r.id}
+											key={`${r.id}-${k}`}
 											row={r}
 											rt={rt}
 											color={highlight(r)}
-											disabled={!canMove}
-											timeField={field?.type === 'datetime' ? dateField : undefined}
+											disabled={!canMove || seg === 'middle' || seg === 'end'}
+											timeField={
+												field?.type === 'datetime' && (seg === 'single' || seg === 'start') ? dateField : undefined
+											}
+											span={seg}
+											isWeekStart={isWeekStart}
 										/>
 									))}
 									{items.length > max && (
@@ -732,6 +833,8 @@ function CalendarEvent({
 	color,
 	disabled,
 	timeField,
+	span = 'single',
+	isWeekStart,
 	large,
 }: {
 	row: RecordRow;
@@ -739,35 +842,47 @@ function CalendarEvent({
 	color?: string;
 	disabled?: boolean;
 	timeField?: string;
+	span?: CalendarSpan;
+	isWeekStart?: boolean;
 	/** The phone agenda: a full-width, finger-sized row. */
 	large?: boolean;
 }) {
 	const peek = usePeek();
-	const { setNodeRef, listeners, attributes, isDragging } = useDraggable({ id: row.id, disabled });
+	const { setNodeRef, listeners, attributes, isDragging } = useDraggable({
+		id: span === 'single' || span === 'start' ? row.id : `${row.id}:${span}`,
+		disabled,
+	});
 	// Events without a colour of their own: the logo's calm sky, so status colours such as red still stand out.
 	const name = color ?? 'sky';
 	const time =
 		timeField && typeof row[timeField] === 'string'
 			? new Date(row[timeField] as string).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 			: undefined;
+	const showTitle = large || span === 'single' || span === 'start' || Boolean(isWeekStart);
+	const title = recordTitle(rt, row);
 	return (
 		<button
 			type="button"
 			ref={setNodeRef}
 			{...listeners}
 			{...attributes}
+			title={title}
 			onClick={() => peek.open(rt.name, row.id)}
 			className={cn(
-				'flex min-h-6 w-full min-w-0 touch-none items-center gap-1 truncate rounded-md px-1.5 text-left text-xs font-medium transition-opacity',
+				'flex min-h-6 w-full min-w-0 touch-none items-center gap-1 truncate px-1.5 text-left text-xs font-medium transition-opacity',
+				!large && span === 'single' && 'rounded-md',
+				!large && span === 'start' && 'rounded-l-md rounded-r-none -mr-1.5 w-[calc(100%+0.375rem)]',
+				!large && span === 'middle' && 'rounded-none -mx-1.5 w-[calc(100%+0.75rem)]',
+				!large && span === 'end' && 'rounded-r-md rounded-l-none -ml-1.5 w-[calc(100%+0.375rem)]',
+				large && 'min-h-11 gap-3 rounded-md px-3 text-sm',
 				!disabled && 'cursor-grab',
-				large && 'min-h-11 gap-3 px-3 text-sm',
 				isDragging && 'opacity-30',
 				isFresh(row.id) && 'animate-enter',
 			)}
 			style={{ background: `var(--chip-${name}-bg)`, color: `var(--chip-${name}-fg)` }}
 		>
 			{time && <span className="shrink-0 tabular font-normal">{time}</span>}
-			<span className="truncate">{recordTitle(rt, row)}</span>
+			<span className={cn('truncate', !showTitle && 'opacity-65')}>{showTitle ? title : `↳ ${title}`}</span>
 		</button>
 	);
 }

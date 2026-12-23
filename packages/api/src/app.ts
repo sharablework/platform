@@ -1641,6 +1641,57 @@ export function createApp(
 			201,
 		);
 	};
+	// Record file attachments (`file` fields): governed upload & download per app.
+	const recordFileRoutes = (draft: boolean) => {
+		const r = new Hono<Env>();
+		r.post('/', async (c) => {
+			const maxBytes = 25 * 1024 * 1024;
+			const len = Number(c.req.header('content-length') ?? 0);
+			if (len > maxBytes + 1024 * 64) throw new ProblemError('badRequest', 'File exceeds the 25 MB upload limit.');
+			const ct = (c.req.header('content-type') ?? '').toLowerCase();
+			let bytes: Uint8Array;
+			let name: string;
+			let mime: string | undefined;
+			if (ct.includes('multipart/form-data')) {
+				const body = await c.req.parseBody();
+				const file = body.file;
+				if (!(file instanceof File))
+					throw new ProblemError('badRequest', 'Send the file as a multipart field named "file".');
+				if (file.size > maxBytes) throw new ProblemError('badRequest', 'File exceeds the 25 MB upload limit.');
+				bytes = new Uint8Array(await file.arrayBuffer());
+				name = file.name || 'file';
+				mime = file.type || undefined;
+			} else {
+				bytes = new Uint8Array(await c.req.arrayBuffer());
+				if (bytes.byteLength > maxBytes) throw new ProblemError('badRequest', 'File exceeds the 25 MB upload limit.');
+				name = c.req.query('name') ?? 'file';
+				mime = ct ? ct.split(';')[0]?.trim() : undefined;
+			}
+			const saved = await core.recordFiles.upload(c.get('principal'), c.req.param('app') ?? '', bytes, {
+				name,
+				mime,
+				draft,
+			});
+			return c.json(saved, 201);
+		});
+		r.get('/:id', async (c) => {
+			const f = await core.recordFiles.read(c.get('principal'), c.req.param('app') ?? '', c.req.param('id') ?? '', {
+				draft,
+			});
+			if (!f) throw new ProblemError('notFound', 'File not found.');
+			const forceDownload = c.req.query('download') === '1' || !f.inlineSafe;
+			const disposition = forceDownload ? 'attachment' : 'inline';
+			return c.body(f.bytes as never, 200, {
+				'content-type': f.mime,
+				'content-disposition': `${disposition}; filename*=UTF-8''${encodeURIComponent(f.name)}`,
+				'x-content-type-options': 'nosniff',
+				'content-security-policy': "default-src 'none'; sandbox",
+				'cache-control': 'private, max-age=3600',
+			});
+		});
+		return r;
+	};
+	ws.route('/apps/:app/v1/_files', recordFileRoutes(false));
 	ws.route('/apps/:app/v1/_templates', templateRoutes(false));
 	ws.get('/apps/:app/v1/_events', appEventsStream(false));
 	ws.route('/apps/:app/v1/:dataType/:id/_comments', commentRoutes(false));
@@ -1781,6 +1832,7 @@ export function createApp(
 		await next();
 	});
 	ws.route('/apps/:app/preview/v1/_exports', exportRoutes(true));
+	ws.route('/apps/:app/preview/v1/_files', recordFileRoutes(true));
 	ws.post('/apps/:app/preview/v1/_actions/:name', runAction(true));
 	ws.route('/apps/:app/preview/v1/_templates', templateRoutes(true));
 	ws.get('/apps/:app/preview/v1/_events', appEventsStream(true));

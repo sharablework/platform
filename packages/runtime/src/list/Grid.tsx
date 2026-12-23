@@ -40,6 +40,7 @@ import {
 	IconArrowsDiagonal,
 	IconArrowUp,
 	IconChevronDown,
+	IconChevronRight,
 	IconEyeOff,
 	IconLock,
 	IconPlus,
@@ -49,8 +50,10 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import {
 	type CSSProperties,
 	type KeyboardEvent,
+	lazy,
 	memo,
 	type ReactNode,
+	Suspense,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -58,11 +61,16 @@ import {
 	useRef,
 	useState,
 } from 'react';
-import { anyBulk, BulkBar, bulkOptions } from '../actions/BulkBar.tsx';
+import { anyBulk, bulkOptions } from '../actions/bulk-options.ts';
 import { useRuntimeEnv } from '../env.tsx';
-import { type DoneHow, FieldEditor, referenceLabels } from '../fields/FieldEditor.tsx';
+import type { DoneHow } from '../fields/FieldEditor.tsx';
 import { FieldValue, NUMERIC } from '../fields/FieldValue.tsx';
 import { FieldIcon } from '../fields/icons.tsx';
+import { referenceLabels } from '../fields/ref-utils.ts';
+
+const BulkBar = lazy(() => import('../actions/BulkBar.tsx').then((m) => ({ default: m.BulkBar })));
+const FieldEditor = lazy(() => import('../fields/FieldEditor.tsx').then((m) => ({ default: m.FieldEditor })));
+
 import { changedAt, isFresh, useRecordEditor } from '../mutations.ts';
 import { usePeek, usePeekSequence } from '../peek.tsx';
 import { recordTitle } from '../util.ts';
@@ -112,6 +120,88 @@ interface Cell {
 	col: number;
 }
 
+export type GridItem =
+	| { kind: 'group'; key: string; value: unknown; count: number; sums: Record<string, number> }
+	| { kind: 'row'; row: RecordRow; rowIndex: number }
+	| { kind: 'new' };
+
+function groupKeyOf(v: unknown): string {
+	if (v === null || v === undefined || v === '') return '__empty__';
+	if (typeof v === 'object' && 'id' in (v as object)) return String((v as { id: unknown }).id);
+	return String(v);
+}
+
+/** Group rows by a field (preserving choice option order) and compute per-group subtotals for any `totals`. */
+export function buildGridItems(
+	rawRows: RecordRow[],
+	groupField: ResolvedField | undefined,
+	collapsed: ReadonlySet<string>,
+	totals: { field: string; fn: 'sum' | 'avg' | 'min' | 'max' }[],
+	canCreate: boolean,
+): { items: GridItem[]; rows: RecordRow[]; rowToVirtual: Map<number, number> } {
+	if (!groupField) {
+		const items: GridItem[] = rawRows.map((row, rowIndex) => ({ kind: 'row', row, rowIndex }));
+		if (canCreate) items.push({ kind: 'new' });
+		const rowToVirtual = new Map<number, number>();
+		for (let i = 0; i < rawRows.length; i++) rowToVirtual.set(i, i);
+		return { items, rows: rawRows, rowToVirtual };
+	}
+
+	const buckets = new Map<string, { value: unknown; rows: RecordRow[] }>();
+	// Seed choice options in defined order so stage/status groups stay ordered.
+	if (groupField.options?.length) {
+		for (const opt of groupField.options) buckets.set(opt.value, { value: opt.value, rows: [] });
+	}
+	for (const r of rawRows) {
+		const rawVal = r[groupField.name];
+		const key = groupKeyOf(rawVal);
+		const existing = buckets.get(key);
+		if (existing) existing.rows.push(r);
+		else buckets.set(key, { value: rawVal, rows: [r] });
+	}
+
+	// Keep non-empty groups, placing empty values last.
+	const orderedKeys = [...buckets.keys()].filter((k) => k !== '__empty__' && (buckets.get(k)?.rows.length ?? 0) > 0);
+	if ((buckets.get('__empty__')?.rows.length ?? 0) > 0) orderedKeys.push('__empty__');
+
+	const items: GridItem[] = [];
+	const rows: RecordRow[] = [];
+	const rowToVirtual = new Map<number, number>();
+
+	for (const key of orderedKeys) {
+		const bucket = buckets.get(key)!;
+		const sums: Record<string, number> = {};
+		for (const t of totals) {
+			const nums = bucket.rows
+				.map((r) => r[t.field])
+				.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+			if (!nums.length) continue;
+			const k = `${t.fn}:${t.field}`;
+			if (t.fn === 'sum') sums[k] = nums.reduce((a, b) => a + b, 0);
+			else if (t.fn === 'avg') sums[k] = nums.reduce((a, b) => a + b, 0) / nums.length;
+			else if (t.fn === 'min') sums[k] = Math.min(...nums);
+			else if (t.fn === 'max') sums[k] = Math.max(...nums);
+		}
+		items.push({
+			kind: 'group',
+			key,
+			value: key === '__empty__' ? null : bucket.value,
+			count: bucket.rows.length,
+			sums,
+		});
+		if (!collapsed.has(key)) {
+			for (const r of bucket.rows) {
+				const rowIndex = rows.length;
+				rowToVirtual.set(rowIndex, items.length);
+				rows.push(r);
+				items.push({ kind: 'row', row: r, rowIndex });
+			}
+		}
+	}
+	if (canCreate) items.push({ kind: 'new' });
+	return { items, rows, rowToVirtual };
+}
+
 export function Grid({
 	resolved,
 	filter,
@@ -145,7 +235,28 @@ export function Grid({
 	const sequence = usePeekSequence();
 	const totals = (view.totals ?? []).filter((t) => rt.fields.some((f) => f.name === t.field));
 	const list = useInfiniteRecords(rt.name, { filter, search, sort, pageSize: view.pageSize ?? 100, totals });
-	const rows = list.rows;
+	const rawRows = list.rows;
+	const groupField = view.groupBy ? rt.fields.find((f) => f.name === view.groupBy) : undefined;
+	const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
+	const toggleGroup = (key: string) =>
+		setCollapsedGroups((prev) => {
+			const next = new Set(prev);
+			if (next.has(key)) next.delete(key);
+			else next.add(key);
+			return next;
+		});
+
+	// Columns: the person's own order, widths and hidden ones; at most seven by default.
+	const { prefs, update } = useColumnPrefs(`${env.prefsKey}:${view.name}:columns`);
+	const all = (resolved.columns ?? []) as Column[];
+	const { visible: columns } = useMemo(() => arrange(all, prefs), [all, prefs]);
+	const canCreate = rt.operations.create && Boolean(columns[0]) && !readOnlyReason(rt, columns[0]);
+	const grouped = useMemo(
+		() => buildGridItems(rawRows, groupField, collapsedGroups, totals, canCreate),
+		[rawRows, groupField, collapsedGroups, totals, canCreate],
+	);
+	const rows = grouped.rows;
+	const displayItems = grouped.items;
 	useEffect(
 		() =>
 			sequence.set(
@@ -155,12 +266,8 @@ export function Grid({
 		[sequence, rt.name, rows],
 	);
 
-	// Columns: the person's own order, widths and hidden ones; at most seven by default.
-	const { prefs, update } = useColumnPrefs(`${env.prefsKey}:${view.name}:columns`);
-	const all = (resolved.columns ?? []) as Column[];
-	const { visible: columns } = useMemo(() => arrange(all, prefs), [all, prefs]);
 	const sample = useRef<RecordRow[]>([]);
-	if (!sample.current.length && rows.length) sample.current = rows.slice(0, 40);
+	if (!sample.current.length && rawRows.length) sample.current = rawRows.slice(0, 40);
 	const widths = useMemo(
 		() => columns.map((c, i) => prefs.widths?.[c.name] ?? c.width ?? defaultWidth(c, sample.current, i === 0)),
 		// Sample once the first rows arrive; widths then stay put while editing.
@@ -184,10 +291,8 @@ export function Grid({
 		return () => window.removeEventListener('resize', fit);
 	}, [embedded]);
 	const rowHeight = ROW_HEIGHT[useTheme().theme.density];
-	const canCreate = rt.operations.create && Boolean(columns[0]) && !readOnlyReason(rt, columns[0]);
-	const rowCount = rows.length + (canCreate ? 1 : 0);
 	const virtual = useVirtualizer({
-		count: rowCount,
+		count: displayItems.length,
 		getScrollElement: () => scroller.current,
 		estimateSize: () => rowHeight,
 		overscan: 12,
@@ -197,8 +302,8 @@ export function Grid({
 	const items = virtual.getVirtualItems();
 	const last = items.at(-1);
 	useEffect(() => {
-		if (last && last.index >= rows.length - 25) list.loadMore();
-	}, [last?.index, rows.length]);
+		if (last && last.index >= displayItems.length - 25) list.loadMore();
+	}, [last?.index, displayItems.length]);
 
 	// Rows animate in on the first load and when made here; never when scrolled to or refreshed (§7.9.3).
 	const firstIds = useRef<Set<string> | null>(null);
@@ -222,8 +327,8 @@ export function Grid({
 		const before = lastStarts.current;
 		const next = new Map<string, number>();
 		for (const vr of virtual.getVirtualItems()) {
-			const r = rows[vr.index];
-			if (r) next.set(r.id, vr.start);
+			const item = displayItems[vr.index];
+			if (item?.kind === 'row') next.set(item.row.id, vr.start);
 		}
 		if (lastOrder.current && lastOrder.current !== order && !reduced) {
 			const view = scroller.current?.clientHeight ?? 800;
@@ -284,7 +389,7 @@ export function Grid({
 			const r = Math.max(0, Math.min(rows.length - 1, c.row));
 			const col = Math.max(0, Math.min(columns.length - 1, c.col));
 			setActive({ row: r, col });
-			virtual.scrollToIndex(r, { align: 'auto' });
+			virtual.scrollToIndex(grouped.rowToVirtual.get(r) ?? r, { align: 'auto' });
 			const el = scroller.current;
 			if (el) {
 				const left = tickW + widths.slice(0, col).reduce((a, b) => a + b, 0);
@@ -294,7 +399,7 @@ export function Grid({
 				else if (right > el.scrollLeft + el.clientWidth) el.scrollLeft = right - el.clientWidth;
 			}
 		},
-		[rows.length, columns.length, virtual, widths, tickW],
+		[rows.length, columns.length, virtual, widths, tickW, grouped.rowToVirtual],
 	);
 
 	const startEdit = (c: Cell, text?: string) => {
@@ -528,7 +633,7 @@ export function Grid({
 	}, [errors]);
 
 	if (list.isPending) return <GridSkeleton columns={Math.min(columns.length, 6)} embedded={embedded} />;
-	if (!rows.length && empty && newTitle === null) return <>{empty}</>;
+	if (!rawRows.length && empty && newTitle === null) return <>{empty}</>;
 
 	const allTicked = rows.length > 0 && rows.every((r) => ticked.has(r.id));
 	const someTicked = rows.some((r) => ticked.has(r.id));
@@ -537,7 +642,11 @@ export function Grid({
 	const selected = rows.filter((r) => ticked.has(r.id));
 	return (
 		<div className="flex flex-col gap-2">
-			{selected.length > 0 && <BulkBar rt={rt} rows={selected} options={bulk} onClear={() => setTicked(new Set())} />}
+			{selected.length > 0 && (
+				<Suspense fallback={null}>
+					<BulkBar rt={rt} rows={selected} options={bulk} onClear={() => setTicked(new Set())} />
+				</Suspense>
+			)}
 			<div className="overflow-hidden rounded-ui border border-line bg-surface shadow-ui">
 				<div
 					ref={scroller}
@@ -682,7 +791,9 @@ export function Grid({
 						{/* Rows */}
 						<div ref={rowGroup} role="rowgroup" className="relative" style={{ height: virtual.getTotalSize() }}>
 							{items.map((vr) => {
-								if (vr.index === rows.length)
+								const item = displayItems[vr.index];
+								if (!item) return null;
+								if (item.kind === 'new')
 									return (
 										<NewRow
 											key="__new"
@@ -698,14 +809,83 @@ export function Grid({
 											onCancel={() => setNewTitle(null)}
 										/>
 									);
-								const row = rows[vr.index];
+								if (item.kind === 'group' && groupField) {
+									const expanded = !collapsedGroups.has(item.key);
+									return (
+										<div
+											key={`grp:${item.key}`}
+											role="row"
+											className="grid border-b border-line bg-subtle/80 text-sm"
+											style={{
+												position: 'absolute',
+												top: 0,
+												left: 0,
+												width: '100%',
+												height: rowHeight,
+												transform: `translateY(${vr.start}px)`,
+												gridTemplateColumns: template,
+											}}
+										>
+											{canTick && <div role="gridcell" style={pinnedStyle(0)} className="bg-subtle/80" />}
+											{columns.map((c, ci) => (
+												<div
+													key={c.name}
+													role="gridcell"
+													className={cn(
+														'flex items-center gap-2 px-2',
+														ci === 0 && 'bg-subtle/80',
+														ci > 0 && NUMERIC.has(c.type) && 'justify-end',
+													)}
+													style={ci === 0 ? pinnedStyle(tickW) : undefined}
+												>
+													{ci === 0 ? (
+														<button
+															type="button"
+															aria-expanded={expanded}
+															onClick={() => toggleGroup(item.key)}
+															className="flex min-w-0 items-center gap-1.5 font-medium text-fg hover:text-accent"
+														>
+															<IconChevronRight
+																className={cn(
+																	'size-3.5 shrink-0 text-muted transition-transform',
+																	expanded && 'rotate-90',
+																)}
+															/>
+															{item.value === null ? (
+																<span className="text-muted">Empty</span>
+															) : (
+																<FieldValue field={groupField} value={item.value} compact />
+															)}
+															<span className="rounded bg-surface px-1.5 py-px text-xs font-normal tabular text-muted">
+																{item.count}
+															</span>
+														</button>
+													) : (
+														totals
+															.filter((t) => t.field === c.name && item.sums[`${t.fn}:${t.field}`] !== undefined)
+															.slice(0, 1)
+															.map((t) => (
+																<span key={t.fn} className="text-xs font-medium tabular text-muted">
+																	{displayText(formatValue(c, item.sums[`${t.fn}:${t.field}`]))}
+																</span>
+															))
+													)}
+												</div>
+											))}
+											<div role="gridcell" />
+										</div>
+									);
+								}
+								if (item.kind !== 'row') return null;
+								const row = item.row;
+								const rowIndex = item.rowIndex;
 								const err = rowErrors.get(row.id);
 								return (
 									<GridRow
 										key={row.id}
 										rt={rt}
 										row={row}
-										index={vr.index}
+										index={rowIndex}
 										top={vr.start}
 										height={rowHeight}
 										template={template}
@@ -717,10 +897,10 @@ export function Grid({
 										flashOther={changedElsewhere(row)}
 										ticked={ticked.has(row.id)}
 										open={peek.current?.id === row.id}
-										animate={Boolean(animateRow(row, vr.index))}
-										activeCol={active?.row === vr.index ? active.col : -1}
-										editingCol={editing?.row === vr.index ? editing.col : -1}
-										editingText={editing?.row === vr.index ? editing.text : undefined}
+										animate={Boolean(animateRow(row, rowIndex))}
+										activeCol={active?.row === rowIndex ? active.col : -1}
+										editingCol={editing?.row === rowIndex ? editing.col : -1}
+										editingText={editing?.row === rowIndex ? editing.text : undefined}
 										errors={err}
 										actions={actions}
 									/>
@@ -911,15 +1091,17 @@ const GridRow = memo(function GridRow({
 									(c.type === 'longText' || c.type === 'richText') && 'w-[max(100%,320px)]',
 								)}
 							>
-								<FieldEditor
-									bare
-									field={c}
-									value={row[c.name]}
-									labels={referenceLabels(row[c.name])}
-									initialText={editingText}
-									onChange={actions.change}
-									onDone={actions.done}
-								/>
+								<Suspense fallback={<Skeleton className="h-full w-full" />}>
+									<FieldEditor
+										bare
+										field={c}
+										value={row[c.name]}
+										labels={referenceLabels(row[c.name])}
+										initialText={editingText}
+										onChange={actions.change}
+										onDone={actions.done}
+									/>
+								</Suspense>
 							</div>
 						) : ci === 0 ? (
 							<span className="flex min-w-0 flex-1 items-center gap-1.5">

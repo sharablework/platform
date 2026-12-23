@@ -2,6 +2,7 @@
  * The Sharable UI kit (§7.6). The App Runtime renders with it, and customer code imports it as `@sharablework/ui`.
  */
 export { cn } from './cn.ts';
+export { Alert, type AlertTone } from './components/alert.tsx';
 export { Button, type ButtonProps, buttonVariants } from './components/button.tsx';
 export { Combobox, type ComboOption } from './components/combobox.tsx';
 export { type CommandGroup, CommandMenu } from './components/command.tsx';
@@ -21,6 +22,14 @@ export {
 	Timeline,
 } from './components/display.tsx';
 export {
+	type FileItem,
+	FileUpload,
+	type FileUploadProps,
+	formatBytes,
+	isPdfFile,
+	isPreviewableImage,
+} from './components/file-upload.tsx';
+export {
 	Checkbox,
 	Field,
 	Input,
@@ -30,6 +39,8 @@ export {
 	Switch,
 	Textarea,
 } from './components/inputs.tsx';
+export { JsonEditor, type JsonEditorProps, JsonViewer, jsonSummary } from './components/json-editor.tsx';
+export { MarkdownContent, markdownPlainText } from './components/markdown.tsx';
 export {
 	Dialog,
 	DialogClose,
@@ -57,6 +68,8 @@ export {
 	TabsTrigger,
 	Tooltip,
 } from './components/overlay.tsx';
+export { RichTextEditor, type RichTextEditorProps } from './components/rich-text.tsx';
+export { StagePath, type StageStatus, type StageStep } from './components/stepper.tsx';
 export { type NotifyOptions, notify, notifyUndo } from './components/toast.tsx';
 export { type ParsedDate, parseDate, relativeDay, ymd } from './dates.ts';
 export {

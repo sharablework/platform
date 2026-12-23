@@ -36,6 +36,7 @@ import { PageFilesService } from './page-files.ts';
 import { PipelinesService } from './pipelines/service.ts';
 import { PrivacyService } from './privacy.ts';
 import { ProposalsService } from './proposals.ts';
+import { RecordFilesService } from './record-files.ts';
 import { RecordsService } from './records/service.ts';
 import { SecretsService } from './secrets.ts';
 import { SharesService } from './shares.ts';
@@ -83,6 +84,7 @@ export * from './pipelines/service.ts';
 export * from './privacy.ts';
 export * from './proposals.ts';
 export * from './rebind.ts';
+export * from './record-files.ts';
 export { accessFor, admitted, appRecordTypes, isAppBuilder, rolesOf } from './records/access.ts';
 export * from './records/service.ts';
 export * from './secrets.ts';
@@ -153,6 +155,8 @@ export interface Core {
 	github: GitSyncService;
 	/** Images on pages (§7.3). */
 	pageFiles: PageFilesService;
+	/** Governed file attachments for `file` fields on records. */
+	recordFiles: RecordFilesService;
 	/** Synced tables: streams, runs and the mirror (§13.1). */
 	streams: StreamsService;
 	/** Production and sandboxes: where previews run, masked samples (§8.5). */
@@ -311,6 +315,7 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 		dataMap: new DataMapService(db, versions),
 		messageTemplates: new MessageTemplatesService(db, host, records),
 		pageFiles: new PageFilesService(db, host.blobs),
+		recordFiles: new RecordFilesService(db, host.blobs, records),
 		github: new GitSyncService(
 			db,
 			host.jobs,
