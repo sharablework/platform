@@ -19,6 +19,7 @@ import {
 	IconSearch,
 	IconX,
 } from '@tabler/icons-react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
 	lazy,
 	type MouseEvent,
@@ -57,6 +58,83 @@ const ShareLinkButton = lazy(() => loadShare().then((m) => ({ default: m.ShareLi
 const NotificationsButton = lazy(() => loadNotifications().then((m) => ({ default: m.NotificationsButton })));
 const Search = lazy(() => loadOverlays().then((m) => ({ default: m.Search })));
 const Shortcuts = lazy(() => loadOverlays().then((m) => ({ default: m.Shortcuts })));
+
+/**
+ * Live SSE invalidation listener (`/_events`): receives zero-payload invalidation pings when background workflows,
+ * AI intake steps, or teammates modify records or comments, and refreshes the matching React Query caches.
+ */
+function useAppEvents(source: RecordSource) {
+	const qc = useQueryClient();
+	useEffect(() => {
+		if (typeof EventSource === 'undefined' || !source.base.includes('/apps/')) return;
+		let es: EventSource;
+		try {
+			es = new EventSource(`${source.base}/_events`, { withCredentials: true });
+		} catch {
+			return;
+		}
+		let ready = false;
+		const dirtyTypes = new Set<string>();
+		let dirtyAll = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+
+		const flush = () => {
+			timer = undefined;
+			if (dirtyAll) {
+				dirtyAll = false;
+				dirtyTypes.clear();
+				void qc.invalidateQueries({ queryKey: [source.key] });
+				return;
+			}
+			const types = [...dirtyTypes];
+			dirtyTypes.clear();
+			for (const rt of types) {
+				void qc.invalidateQueries({ queryKey: [source.key, rt] });
+			}
+			if (types.length) {
+				void qc.invalidateQueries({ queryKey: [source.key, '_queries'] });
+			}
+		};
+
+		const schedule = (recordType?: string) => {
+			if (recordType) dirtyTypes.add(recordType);
+			else dirtyAll = true;
+			if (!timer) timer = setTimeout(flush, 120);
+		};
+
+		es.addEventListener('ready', () => {
+			ready = true;
+		});
+		es.addEventListener('record.changed', (ev: MessageEvent) => {
+			try {
+				const data = JSON.parse(String(ev.data)) as { recordType?: string };
+				schedule(typeof data.recordType === 'string' ? data.recordType : undefined);
+			} catch {
+				schedule();
+			}
+		});
+		const onComment = (ev: MessageEvent) => {
+			try {
+				const data = JSON.parse(String(ev.data)) as { recordType?: string; recordId?: string };
+				if (data.recordType && data.recordId) {
+					void qc.invalidateQueries({ queryKey: ['comments', source.key, data.recordType, data.recordId] });
+				}
+			} catch {
+				// Ignore malformed event payloads.
+			}
+		};
+		es.addEventListener('comment.created', onComment);
+		es.addEventListener('comment.deleted', onComment);
+		es.onerror = () => {
+			// If the server never acknowledged `ready` (e.g. realtime disabled), stop retrying silently.
+			if (!ready) es.close();
+		};
+		return () => {
+			if (timer) clearTimeout(timer);
+			es.close();
+		};
+	}, [qc, source.base, source.key]);
+}
 
 function usePrefetchWhenIdle() {
 	useEffect(() => {
@@ -128,6 +206,7 @@ export function AppRuntimeView({
 			...(notifications ? { notifications } : {}),
 		};
 	}, [runtime, source, root, design, inspect, homePath, trailHref, shareRoot, share, notifications]);
+	useAppEvents(source);
 	return (
 		<RuntimeProvider value={env}>
 			<div className={cn('flex w-full overflow-hidden', framed ? 'h-full' : 'h-dvh')}>

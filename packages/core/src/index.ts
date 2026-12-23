@@ -223,9 +223,11 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 			return { apiUrl: () => 'http://localhost:4000', secret: 'sharable-local-function-tokens' };
 		})();
 	const functions = new FunctionsService(db, host, records, versions, fnConfig);
+	const recordFiles = new RecordFilesService(db, host.blobs, records);
 	const secrets = new SecretsService(db, host, definitions);
 	secrets.onChange = (ws) => connections.forget(ws);
 	functions.secrets = secrets;
+	functions.recordFiles = recordFiles;
 	connections.secrets = secrets;
 	connections.code = functions;
 	pipelines.functions = functions;
@@ -315,7 +317,7 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 		dataMap: new DataMapService(db, versions),
 		messageTemplates: new MessageTemplatesService(db, host, records),
 		pageFiles: new PageFilesService(db, host.blobs),
-		recordFiles: new RecordFilesService(db, host.blobs, records),
+		recordFiles,
 		github: new GitSyncService(
 			db,
 			host.jobs,

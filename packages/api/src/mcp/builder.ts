@@ -40,6 +40,7 @@ import {
 	THEME_FONTS,
 	toApiName,
 	WorkflowStep,
+	workflowNeedsAi,
 } from '@sharablework/metadata';
 import { buildMigrationBlueprint, executeSupabaseMigration, verifyScannerHandoffToken } from '@sharablework/migrator';
 import { z } from 'zod';
@@ -1505,7 +1506,7 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'upsert_action',
 			title: 'Add or change a declarative action button or Screen Flow',
 			description:
-				'Create or update a no-code button or multi-step Screen Flow wizard on records (and optional AI tool) using declarative steps — no TypeScript required. Supports ALL 18 Sharable field types on `inputs` (text, longText, richText, email, phone, url, number, currency, percent, date, datetime, time, boolean, select, multiSelect, reference [including @member], file, json) plus `visibleWhen` / `requiredWhen`. For multi-step form → form → form wizards with conditional branching, pass `screens: [{id, title, description?, banner?, inputs, nextLabel?, branches?: [{to, when?, cel?}], next?}]` instead of `inputs` (`to: "submit"` ends the wizard and runs `steps`). Steps support literal values, {context: "currentUser"|"today"|"now"}, {ref: "record.<field>"|"input.<name>"|"steps.<id>.<field>"|"item.<field>"}, {template: "Liquid {{ record.title }}"}, and {cel: "record.amount * 0.1"}. Capabilities are derived automatically from steps.',
+				'Create or update a no-code button or multi-step Screen Flow wizard on records (and optional AI tool) using declarative steps — no TypeScript required. Supports ALL 18 Sharable field types on `inputs` (text, longText, richText, email, phone, url, number, currency, percent, date, datetime, time, boolean, select, multiSelect, reference [including @member], file, json) plus `visibleWhen` / `requiredWhen`. For multi-step form → form → form wizards with conditional branching, pass `screens: [{id, title, description?, banner?, inputs, nextLabel?, branches?: [{to, when?, cel?}], next?}]` instead of `inputs` (`to: "submit"` ends the wizard and runs `steps`). Includes declarative `step: "ai"` with up to 4 image/PDF `attachments` (`{ref: "record.<fileField>"}`) and structured `output` extraction (`{ref: "steps.<id>.<field>"}`). Steps support literal values, {context: "currentUser"|"today"|"now"}, {ref: "record.<field>"|"input.<name>"|"steps.<id>.<field>"|"item.<field>"}, {template: "Liquid {{ record.title }}"}, and {cel: "record.amount * 0.1"}. Capabilities (data + ai) are derived automatically from steps.',
 			servers: ['builder'],
 			destructive: true,
 			input: {
@@ -1535,7 +1536,10 @@ export function builderTools(core: Core): ToolDef[] {
 			},
 			next: 'run_checks',
 			async run(ctx, a) {
-				const capabilities = { data: deriveWorkflowCapabilities(a.steps, a.recordType ? [a.recordType] : []) };
+				const capabilities = {
+					data: deriveWorkflowCapabilities(a.steps, a.recordType ? [a.recordType] : []),
+					...(workflowNeedsAi(a.steps) ? { ai: true } : {}),
+				};
 				const written = await definitionWrite(core, ctx, 'function', a.name, {
 					name: a.name,
 					label: a.label,
@@ -1573,7 +1577,7 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'upsert_workflow',
 			title: 'Add or change a declarative workflow',
 			description:
-				'Create or update a no-code automation using declarative steps — no TypeScript or build required. Use this before upsert_function for reactive workflows (when a record is created/updated/deleted, optionally gated by changedFields and a `when` filter), scheduled sweeps (findRecords + forEach + updateRecord), manual workflows, or before/after record hooks. Capabilities are derived automatically from steps.',
+				'Create or update a no-code automation using declarative steps — no TypeScript or build required. Use this before upsert_function for reactive workflows (when a record is created/updated/deleted, optionally gated by changedFields and a `when` filter), AI photo/PDF intake (`step: "ai"` with `attachments: [{ref: "record.<fileField>"}]` and structured `output` fields mapped into `updateRecord`/`createRecord`), scheduled sweeps (findRecords + forEach + updateRecord), manual workflows, or before/after record hooks. Capabilities (data + ai) are derived automatically from steps.',
 			servers: ['builder'],
 			destructive: true,
 			input: {
@@ -1620,7 +1624,10 @@ export function builderTools(core: Core): ToolDef[] {
 			next: 'run_checks',
 			async run(ctx, a) {
 				const triggerRts = [...(a.on?.recordTypes ?? []), ...(a.hookOn?.map((h) => h.recordType) ?? [])];
-				const capabilities = { data: deriveWorkflowCapabilities(a.steps, triggerRts) };
+				const capabilities = {
+					data: deriveWorkflowCapabilities(a.steps, triggerRts),
+					...(workflowNeedsAi(a.steps) ? { ai: true } : {}),
+				};
 				const written = await definitionWrite(core, ctx, 'function', a.name, {
 					name: a.name,
 					label: a.label,

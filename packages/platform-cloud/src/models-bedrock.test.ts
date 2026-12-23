@@ -308,6 +308,74 @@ describe('Bedrock Converse models', () => {
 			inferenceConfig: { maxTokens: 4000 },
 		});
 	});
+
+	it('sends multimodal image and PDF attachments and parses structured jsonSchema responses', async () => {
+		const imgBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+		const pdfBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
+		const bedrock = fakeBedrock([], {
+			content: [
+				{
+					toolUse: {
+						toolUseId: 'tu_resp',
+						name: 'respond',
+						input: { vendor: 'Blue Bottle', total: 6.5 },
+					},
+				},
+			],
+			stopReason: 'tool_use',
+		});
+		const models = createBedrockConverseModels({ client: bedrock.client });
+		const schema = {
+			type: 'object',
+			properties: { vendor: { type: 'string' }, total: { type: 'number' } },
+			required: ['vendor', 'total'],
+			additionalProperties: false,
+		};
+		const response = await models.generate({
+			messages: [
+				{
+					role: 'user',
+					content: [
+						{ type: 'image', mime: 'image/jpeg', bytes: imgBytes },
+						{ type: 'document', mime: 'application/pdf', name: 'receipt_#42!.pdf', bytes: pdfBytes },
+						{ type: 'text', text: 'Extract vendor and total.' },
+					],
+				},
+			],
+			jsonSchema: schema,
+			workspaceId: 'ws_1',
+			purpose: 'test-vision',
+		});
+
+		expect(response.object).toEqual({ vendor: 'Blue Bottle', total: 6.5 });
+		expect(JSON.parse(response.text)).toEqual({ vendor: 'Blue Bottle', total: 6.5 });
+		expect(bedrock.sent[0]).toEqual({
+			modelId: 'deepseek.v3.2',
+			messages: [
+				{
+					role: 'user',
+					content: [
+						{ image: { format: 'jpeg', source: { bytes: imgBytes } } },
+						{ document: { format: 'pdf', name: 'receipt 42', source: { bytes: pdfBytes } } },
+						{ text: 'Extract vendor and total.' },
+					],
+				},
+			],
+			toolConfig: {
+				tools: [
+					{
+						toolSpec: {
+							name: 'respond',
+							description: 'Return the extracted or generated answer matching the required JSON schema.',
+							inputSchema: { json: schema },
+						},
+					},
+				],
+				toolChoice: { tool: { name: 'respond' } },
+			},
+			inferenceConfig: { maxTokens: 8192 },
+		});
+	});
 });
 
 describe('the cloud host model', () => {

@@ -32,15 +32,23 @@ import {
 	validationProblem,
 	type WorkspaceRole,
 } from '@sharablework/metadata';
-import { type BuildUnit, FunctionNotDeployedError, type Host, requirePort } from '@sharablework/platform';
+import {
+	type BuildUnit,
+	FunctionNotDeployedError,
+	type Host,
+	type ModelMessage,
+	requirePort,
+} from '@sharablework/platform';
 import { audit, usage } from '../audit.ts';
 import { effectiveAudience } from '../governance.ts';
+import type { RecordFilesService, StoredRecordFile } from '../record-files.ts';
 import { admitted, appRecordTypes, isAppBuilder, listCounts } from '../records/access.ts';
 import type { RecordPrincipal, RecordsService } from '../records/service.ts';
 import type { SecretsService } from '../secrets.ts';
 import { Snapshot } from '../snapshot.ts';
 import type { VersionsService } from '../versions.ts';
 import { ownsFunction } from './actions.ts';
+import { extractFileId, loadAiAttachments } from './ai-attachments.ts';
 import { type BuildOutput, bundle, generatedTypes, typeCheck } from './build.ts';
 import { type ComponentCheck, checkComponentCode, componentKey, primeComponentScript } from './components.ts';
 import { runDeclarativeWorkflow } from './workflow-runner.ts';
@@ -68,6 +76,8 @@ export interface DataTokenClaims {
 	e: string;
 	/** App slug, function name, run id. */
 	a: string;
+	/** App id (optional for legacy tokens; used for governed app file reads). */
+	i?: string;
 	f: string;
 	r: string;
 	/** The member the function acts as: the app owner, or (actions) the person who used it. */
@@ -141,6 +151,8 @@ export class FunctionsService {
 	private readonly bundles = new Map<string, Promise<BuildOutput>>();
 	/** Where declared secrets come from (set by core). */
 	secrets?: SecretsService;
+	/** Governed record file storage, for `ctx.files.read` and AI vision/PDF attachments (set by core). */
+	recordFiles?: RecordFilesService;
 	private readonly key: Buffer;
 
 	constructor(
@@ -244,9 +256,30 @@ export class FunctionsService {
 
 	private aiCalls = new Map<string, number>();
 
+	private async appIdForToken(c: DataTokenClaims): Promise<string> {
+		if (c.i) return c.i;
+		if (!c.a) throw new ProblemError('forbidden', 'Only app automations can access app files.');
+		const p = await this.principalForToken(c);
+		return this.db.asMember(p).run(async (tx) => {
+			const snap = await this.records.snapshot(tx, p, { app: c.a, draft: c.d });
+			return snap.requireApp(c.a).id;
+		});
+	}
+
+	/** Governed file read (`ctx.files.read`): strictly scoped to the function's own workspace and app. */
+	async readFile(c: DataTokenClaims, fileId: string): Promise<StoredRecordFile> {
+		if (!c.a) throw new ProblemError('forbidden', 'Only app automations can read app files.');
+		if (!this.recordFiles) throw new ProblemError('unavailable', 'File storage isn’t set up on this server.');
+		const appId = await this.appIdForToken(c);
+		const f = await this.recordFiles.readForAppId(c.w, appId, fileId);
+		if (!f) throw new ProblemError('notFound', `File '${fileId}' was not found in this app.`);
+		return f;
+	}
+
 	/**
 	 * A model call from code (§9.3 `ai.generate`), for a run whose function declares `capabilities.ai`: through the
 	 * models port, in the workspace's region, metered; at most 50 calls a run and 4096 tokens an answer.
+	 * Supports governed image/PDF `attachments` (`fil_…` ids) and structured `jsonSchema` extraction.
 	 */
 	async generate(
 		c: DataTokenClaims,
@@ -255,8 +288,10 @@ export class FunctionsService {
 			messages?: { role: 'user' | 'assistant'; content: string }[];
 			system?: string;
 			maxTokens?: number;
+			attachments?: unknown[];
+			jsonSchema?: Record<string, unknown>;
 		},
-	): Promise<{ text: string }> {
+	): Promise<{ text: string; object?: Record<string, unknown> }> {
 		if (!c.g) throw new ProblemError('forbidden', 'This code didn’t declare AI. Add it to its capabilities to use it.');
 		const models = this.host.models;
 		if (!models) throw new ProblemError('unavailable', 'AI isn’t set up on this server.');
@@ -264,13 +299,44 @@ export class FunctionsService {
 		if (n > 50) throw new ProblemError('validation', 'At most 50 AI calls in one run.');
 		this.aiCalls.set(c.r, n);
 		if (this.aiCalls.size > 10_000) this.aiCalls.clear();
-		const messages =
+		const baseMessages =
 			req.messages?.filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string') ??
 			(typeof req.prompt === 'string' ? [{ role: 'user' as const, content: req.prompt }] : []);
-		if (!messages.length) throw new ProblemError('validation', 'Give a prompt or messages.');
+		if (!baseMessages.length) throw new ProblemError('validation', 'Give a prompt or messages.');
+		let mediaParts: Awaited<ReturnType<typeof loadAiAttachments>> = [];
+		if (Array.isArray(req.attachments) && req.attachments.length > 0) {
+			if (!c.a) throw new ProblemError('forbidden', 'Only app automations can attach app files.');
+			const fileIds: string[] = [];
+			for (const raw of req.attachments) {
+				const fid = extractFileId(raw);
+				if (!fid) throw new ProblemError('validation', 'Each attachment must be a file id (fil_…) or file value.');
+				fileIds.push(fid);
+			}
+			const appId = await this.appIdForToken(c);
+			mediaParts = await loadAiAttachments(this.recordFiles, c.w, appId, fileIds);
+		}
+		const messages: ModelMessage[] = baseMessages.map((m) => ({ role: m.role, content: m.content }));
+		if (mediaParts.length) {
+			const lastUserIdx = [...messages].map((m) => m.role).lastIndexOf('user');
+			if (lastUserIdx >= 0) {
+				const prev = messages[lastUserIdx];
+				const prevText = typeof prev.content === 'string' ? prev.content : '';
+				messages[lastUserIdx] = {
+					role: 'user',
+					content: prevText ? [...mediaParts, { type: 'text', text: prevText }] : mediaParts,
+				};
+			} else {
+				messages.push({ role: 'user', content: mediaParts });
+			}
+		}
+		const jsonSchema =
+			req.jsonSchema && typeof req.jsonSchema === 'object' && !Array.isArray(req.jsonSchema)
+				? req.jsonSchema
+				: undefined;
 		const r = await models.generate({
 			messages,
 			...(req.system ? { system: req.system } : {}),
+			...(jsonSchema ? { jsonSchema } : {}),
 			maxTokens: Math.min(Math.max(Number(req.maxTokens) || 1024, 1), 4096),
 			workspaceId: c.w,
 			purpose: `function:${c.a}/${c.f}`,
@@ -283,9 +349,10 @@ export class FunctionsService {
 				model: r.model,
 				inputTokens: r.usage.inputTokens,
 				outputTokens: r.usage.outputTokens,
+				...(mediaParts.length ? { attachments: mediaParts.length } : {}),
 			}),
 		);
-		return { text: r.text };
+		return { text: r.text, ...(r.object ? { object: r.object } : {}) };
 	}
 
 	/** A call through the egress proxy, in the usage log (the host and status, never the content). */
@@ -902,6 +969,8 @@ export class FunctionsService {
 					draft: opts.draft,
 					now: started,
 					actAs: opts.actAs,
+					models: this.host.models,
+					recordFiles: this.recordFiles,
 					action: opts.action,
 					hook: opts.hook,
 					event: opts.event,
@@ -932,6 +1001,7 @@ export class FunctionsService {
 				w: p.workspaceId,
 				e: p.environment,
 				a: app.slug,
+				i: app.id,
 				f: fn.name,
 				r: id,
 				m: opts.actAs ?? app.owner,
