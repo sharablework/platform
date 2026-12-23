@@ -14,7 +14,6 @@ import {
 	Loader,
 	Paper,
 	Select,
-	SimpleGrid,
 	Stack,
 	Switch,
 	Text,
@@ -27,6 +26,7 @@ import { api } from '@sharablework/renderer';
 import { IconPlus, IconTrash } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { Floor2IdentityBanner } from '../design/Floor2ConfigShell.tsx';
 import { useMe } from '../session.tsx';
 import { problemLines } from './problem.ts';
 
@@ -83,9 +83,48 @@ const REACH = [
 	{ value: 'authenticated', label: 'signed-in people at most' },
 ];
 
+/** Realistic sample data per rule category + live effect preview so non-technical makers see what masking does. */
+function previewMaskSample(rule: ShapeRule): { before: string; after: string } {
+	const key = dataKey(rule.data) ?? 'personal';
+	const before =
+		key === 'financial'
+			? '$142,500.00'
+			: key === 'card'
+				? '4111-1111-1111-4242'
+				: key === 'health'
+					? 'Blood type: O+ (Asthma)'
+					: key === 'secret'
+						? 'sk_live_98f3a1c0e4'
+						: 'jane.doe@acme.com';
+	switch (rule.effect) {
+		case 'hide':
+			return { before, after: '(field omitted)' };
+		case 'maskFull':
+			return { before, after: '••••••••••••' };
+		case 'maskHash':
+			return { before, after: 'sha256:9f4c…e2a1' };
+		case 'record':
+			return { before, after: `${before} (read logged)` };
+		default:
+			return {
+				before,
+				after:
+					key === 'financial'
+						? '$14*,***.**'
+						: key === 'card'
+							? '••••-••••-••••-4242'
+							: key === 'health'
+								? 'Bl*** (hidden)'
+								: key === 'secret'
+									? 'sk_l••••••••e4'
+									: 'j***@acme.com',
+			};
+	}
+}
+
 /**
- * One data rule on its own, as its block in the machine shows it (§7.11): the rule as a sentence of choices, saved
- * with the rest of the workspace's rules. Only workspace admins change it.
+ * One data rule on its own, as its block in the machine shows it (§7.11): rendered as a fill-in-the-blank
+ * privacy sentence with a live Before → After example preview so makers immediately see what the shield does.
  */
 export function DataRuleEditor({ ws, id }: { ws: string; id: string }) {
 	const qc = useQueryClient();
@@ -113,59 +152,103 @@ export function DataRuleEditor({ ws, id }: { ws: string; id: string }) {
 	if (!policy) return <Alert color="gray">This data rule has been removed from the workspace.</Alert>;
 	const all = q.data.policies;
 	const dirty = JSON.stringify(rule) !== JSON.stringify(policy.rule);
+	const sample = rule && !policy.custom ? previewMaskSample(rule) : undefined;
+
 	return (
 		<Stack gap="sm">
+			<Floor2IdentityBanner
+				archetype="access"
+				eyebrowSuffix="Workspace Privacy Shield"
+				title={policy.words || 'Sensitive data rule'}
+				summary="Applies automatically across every app in this workspace — protects sensitive fields in screens, APIs, exports, and AI chats."
+			/>
+
 			{!admin && <Alert color="gray">Only workspace admins can change data rules.</Alert>}
+
 			{rule && !policy.custom ? (
-				<SimpleGrid cols={2} spacing="xs">
-					<Select
-						size="xs"
-						label="Which data"
-						disabled={!admin}
-						allowDeselect={false}
-						data={DATA}
-						value={dataKey(rule.data) ?? null}
-						placeholder={policy.words}
-						onChange={(v) => {
-							const d = DATA.find((x) => x.value === v);
-							if (d) setRule({ ...rule, data: d.data });
-						}}
-					/>
-					<Select
-						size="xs"
-						label="What happens"
-						disabled={!admin}
-						allowDeselect={false}
-						data={EFFECTS}
-						value={rule.effect}
-						onChange={(v) => v && setRule({ ...rule, effect: v as ShapeRule['effect'] })}
-					/>
-					<Select
-						size="xs"
-						label="Where"
-						disabled={!admin}
-						allowDeselect={false}
-						data={WHERE}
-						value={rule.where}
-						onChange={(v) => v && setRule({ ...rule, where: v as ShapeRule['where'] })}
-					/>
-					<Select
-						size="xs"
-						label="For whom"
-						disabled={!admin}
-						allowDeselect={false}
-						data={WHO}
-						value={rule.who}
-						onChange={(v) => v && setRule({ ...rule, who: v as ShapeRule['who'] })}
-					/>
-				</SimpleGrid>
+				<Paper withBorder radius="md" p="md">
+					<Stack gap="sm">
+						<Text size="xs" fw={700} tt="uppercase" c="dimmed">
+							Rule sentence
+						</Text>
+						<Group gap="xs" wrap="wrap" align="center">
+							<Select
+								size="xs"
+								w={215}
+								disabled={!admin}
+								allowDeselect={false}
+								data={DATA}
+								value={dataKey(rule.data) ?? null}
+								placeholder={policy.words}
+								aria-label="Which data"
+								onChange={(v) => {
+									const d = DATA.find((x) => x.value === v);
+									if (d) setRule({ ...rule, data: d.data });
+								}}
+							/>
+							<Select
+								size="xs"
+								w={195}
+								disabled={!admin}
+								allowDeselect={false}
+								data={EFFECTS}
+								value={rule.effect}
+								aria-label="What happens"
+								onChange={(v) => v && setRule({ ...rule, effect: v as ShapeRule['effect'] })}
+							/>
+							<Select
+								size="xs"
+								w={220}
+								disabled={!admin}
+								allowDeselect={false}
+								data={WHERE}
+								value={rule.where}
+								aria-label="Where"
+								onChange={(v) => v && setRule({ ...rule, where: v as ShapeRule['where'] })}
+							/>
+							<Select
+								size="xs"
+								w={205}
+								disabled={!admin}
+								allowDeselect={false}
+								data={WHO}
+								value={rule.who}
+								aria-label="For whom"
+								onChange={(v) => v && setRule({ ...rule, who: v as ShapeRule['who'] })}
+							/>
+						</Group>
+
+						{sample && (
+							<Paper withBorder radius="sm" p="xs" bg="var(--mantine-color-default-hover)">
+								<Group gap="xs" wrap="wrap" align="center">
+									<Badge size="xs" variant="light" color="grape">
+										Live example
+									</Badge>
+									<Code>{sample.before}</Code>
+									<Text size="xs" c="dimmed" fw={700}>
+										→
+									</Text>
+									<Code
+										style={{
+											background: 'color-mix(in srgb, var(--mantine-color-grape-6) 14%, var(--mantine-color-body))',
+											fontWeight: 600,
+										}}
+									>
+										{sample.after}
+									</Code>
+								</Group>
+							</Paper>
+						)}
+					</Stack>
+				</Paper>
 			) : (
 				<CustomRow words={policy.words} when={policy.when} advanced={advanced} admin={false} onRemove={() => {}} />
 			)}
-			<Group justify="space-between">
+
+			<Group justify="space-between" wrap="wrap" gap="xs">
 				<Switch
 					size="xs"
-					label="Advanced: show the condition"
+					label="Advanced: show underlying condition"
 					checked={advanced}
 					onChange={(e) => setAdvanced(e.currentTarget.checked)}
 				/>
@@ -189,7 +272,7 @@ export function DataRuleEditor({ ws, id }: { ws: string; id: string }) {
 								save.mutate({ policies: all.map((p) => (p.id === id ? { ...p, rule } : p)), removing: false })
 							}
 						>
-							Save rule
+							{dirty ? 'Save rule' : 'Saved'}
 						</Button>
 					</Group>
 				)}

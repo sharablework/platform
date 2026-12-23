@@ -281,6 +281,27 @@ const FLOOR_LABEL: Record<ArchFloorId, string> = {
 	external: 'Floor 4 · External Systems',
 };
 
+/** Distinct badge color + plain-English archetype label for Floor 2 configuration overlays. */
+function configArchetypeMeta(block: MachineBlock, node?: ArchNode): { label: string; color: string } | undefined {
+	if (node?.id.startsWith('lifecycle:')) return { label: 'Lifecycle & Approvals', color: 'teal' };
+	if (node?.kind === 'rule') return { label: 'Save Gate · Validation Rule', color: 'red' };
+	if (node?.kind === 'formula') return { label: 'Live Calculator', color: 'amber' };
+	switch (block.kind) {
+		case 'action':
+			return { label: 'Action Button & Screen Flow', color: 'pink' };
+		case 'automation':
+			return { label: 'Automatic Workflow', color: 'sky' };
+		case 'endpoint':
+			return { label: 'Web Endpoint', color: 'indigo' };
+		case 'dataRule':
+			return { label: 'Privacy Shield · Data Rule', color: 'purple' };
+		case 'dataType':
+			return { label: 'Data Type Rules & Logic', color: 'amber' };
+		default:
+			return undefined;
+	}
+}
+
 /** Physical geometry of the multi-floor building (fixed so the structure stays rigid during camera flights). */
 const BOARD_W = 580;
 const BOARD_PAD = 12;
@@ -2629,10 +2650,18 @@ export function InspectWorld({
 								<BlockIcon kind={configBlock.kind} size={17} />
 							</div>
 							<div className="min-w-0 flex-1">
-								<div className="flex items-center gap-2">
-									<span className="font-mono text-[10px] font-semibold tracking-[0.08em] text-accent uppercase">
+								<div className="flex flex-wrap items-center gap-2">
+									<span className="font-mono text-[10px] font-semibold tracking-[0.08em] text-muted uppercase">
 										{configNode ? FLOOR_LABEL[configNode.floor] : KIND_WORDS[configBlock.kind].one}
 									</span>
+									{(() => {
+										const arch = configArchetypeMeta(configBlock, configNode);
+										return arch ? (
+											<Chip color={arch.color} dot>
+												{arch.label}
+											</Chip>
+										) : null;
+									})()}
 									{configView.focusLabel && (
 										<Chip color="indigo">
 											{configView.focus === 'submit-button'

@@ -42,8 +42,8 @@ import {
 import { DataFlowEditor } from '../studio/PipelinesPage.tsx';
 import { SiteDomainsView } from '../studio/SiteDomainsView.tsx';
 import { TableEditor } from '../studio/TableEditor.tsx';
-import { WebhooksView } from '../studio/WebhooksView.tsx';
 import { AppLookPanel } from './AppPanels.tsx';
+import { DirectCalculatorPanel } from './CalculatedField.tsx';
 import { FieldPanel } from './FieldPanel.tsx';
 import { LayoutPanel } from './LayoutPanel.tsx';
 import { LifecycleEditor } from './LifecycleEditor.tsx';
@@ -59,38 +59,62 @@ function DataTypeTabs({
 	name,
 	rt,
 	defaultTab,
+	focusRuleIndex,
+	focusTransitionIndex,
+	focusFormulaField,
 }: {
 	ws: string;
 	app: string;
 	name: string;
 	rt?: ResolvedRecordType;
 	defaultTab: string;
+	focusRuleIndex?: number;
+	focusTransitionIndex?: number;
+	focusFormulaField?: string;
 }) {
 	const [tab, setTab] = useState<string | null>(defaultTab);
+	const [formulaField, setFormulaField] = useState<string | undefined>(focusFormulaField);
 	useEffect(() => {
 		setTab(defaultTab);
-	}, [defaultTab]);
+		setFormulaField(focusFormulaField);
+	}, [defaultTab, focusFormulaField]);
 	return (
 		<Tabs value={tab} onChange={setTab} keepMounted={false}>
 			<Tabs.List mb="md">
-				<Tabs.Tab value="rules">Checks before saving</Tabs.Tab>
-				<Tabs.Tab value="lifecycle">Lifecycle &amp; approvals</Tabs.Tab>
+				<Tabs.Tab value="rules">Save checks</Tabs.Tab>
+				<Tabs.Tab value="lifecycle">Stage map &amp; approvals</Tabs.Tab>
 				{rt?.table && <Tabs.Tab value="fields">Fields &amp; formulas</Tabs.Tab>}
 				<Tabs.Tab value="roles">Who can do what</Tabs.Tab>
 			</Tabs.List>
 			<Tabs.Panel value="rules">
-				<RulesPanel ws={ws} app={app} recordType={name} onOpenLifecycle={() => setTab('lifecycle')} />
+				<RulesPanel
+					ws={ws}
+					app={app}
+					recordType={name}
+					focusRuleIndex={focusRuleIndex}
+					onOpenLifecycle={() => setTab('lifecycle')}
+				/>
 			</Tabs.Panel>
 			<Tabs.Panel value="lifecycle">
-				<LifecycleEditor ws={ws} app={app} recordType={name} />
+				<LifecycleEditor ws={ws} app={app} recordType={name} focusTransitionIndex={focusTransitionIndex} />
 			</Tabs.Panel>
 			{rt?.table && (
 				<Tabs.Panel value="fields">
-					<TableEditor ws={ws} table={rt.table.name} defaultTab="fields" withShare />
+					{formulaField ? (
+						<DirectCalculatorPanel
+							ws={ws}
+							app={app}
+							rt={rt}
+							fieldName={formulaField}
+							onShowAllFields={() => setFormulaField(undefined)}
+						/>
+					) : (
+						<TableEditor ws={ws} table={rt.table.name} defaultTab="fields" withShare />
+					)}
 				</Tabs.Panel>
 			)}
 			<Tabs.Panel value="roles">
-				<RolesPanel ws={ws} app={app} onPreviewAs={() => {}} />
+				<RolesPanel ws={ws} app={app} focusRecordType={name} onPreviewAs={() => {}} />
 			</Tabs.Panel>
 		</Tabs>
 	);
@@ -204,20 +228,26 @@ function StudioBlockConfig({
 				return <PagePanel ws={ws} app={app} page={name.replace(/^form:/, '')} />;
 			case 'dataType': {
 				const rt = runtimeEnv?.runtime.recordTypes[name];
-				const defaultTab =
-					opts?.node?.kind === 'formula' && rt?.table
-						? 'fields'
-						: opts?.node?.id.startsWith('lifecycle:')
-							? 'lifecycle'
-							: 'rules';
+				const nodeId = opts?.node?.id ?? '';
+				const isFormula = opts?.node?.kind === 'formula' && Boolean(rt?.table);
+				const isLifecycle = nodeId.startsWith('lifecycle:');
+				const defaultTab = isFormula ? 'fields' : isLifecycle ? 'lifecycle' : 'rules';
+
+				const ruleMatch = /^rule:[^:]+:(\d+)$/.exec(nodeId);
+				const lifecycleMatch = /^lifecycle:[^:]+:(\d+)$/.exec(nodeId);
+				const formulaMatch = /^formula:[^:]+:(.+)$/.exec(nodeId);
+
 				return (
 					<DataTypeTabs
-						key={`${block.ref}:${defaultTab}`}
+						key={`${block.ref}:${nodeId || defaultTab}`}
 						ws={ws}
 						app={app}
 						name={name}
 						rt={rt}
 						defaultTab={defaultTab}
+						focusRuleIndex={ruleMatch ? Number(ruleMatch[1]) : undefined}
+						focusTransitionIndex={lifecycleMatch ? Number(lifecycleMatch[1]) : undefined}
+						focusFormulaField={formulaMatch ? formulaMatch[1] : undefined}
 					/>
 				);
 			}
@@ -259,20 +289,7 @@ function StudioBlockConfig({
 			case 'automation':
 			case 'action':
 			case 'endpoint':
-				return (
-					<Tabs defaultValue="automation" keepMounted={false}>
-						<Tabs.List mb="md">
-							<Tabs.Tab value="automation">{block.kind === 'action' ? 'Action button' : 'Automation'}</Tabs.Tab>
-							<Tabs.Tab value="webhooks">Webhooks</Tabs.Tab>
-						</Tabs.List>
-						<Tabs.Panel value="automation">
-							<AutomationEditor ws={ws} app={app} name={name} />
-						</Tabs.Panel>
-						<Tabs.Panel value="webhooks">
-							<WebhooksView ws={ws} app={app} />
-						</Tabs.Panel>
-					</Tabs>
-				);
+				return <AutomationEditor ws={ws} app={app} name={name} showWebhooks />;
 			case 'component':
 				return <ComponentEditor ws={ws} app={app} name={name} label={block.label} />;
 			case 'storage': {

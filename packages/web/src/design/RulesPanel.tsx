@@ -1,7 +1,10 @@
 /**
- * Design mode: a data type's rules (validations, §6). A maker says when saving should be stopped and what to tell
- * people; the server checks every save against them, from the app, its API and AI chats. Each rule is stored as a CEL
- * expression that must hold: `!(<the condition>)`. Rules written some other way are described, not edited.
+ * Design mode & Floor 2 Save Gate: a data type's validation rules (§6).
+ *
+ * Visual pattern:
+ * - Crimson Save Gate identity banner so makers immediately know this blocks invalid saves.
+ * - Scannable `IF [condition] ──⛔ Stop save──▶ [live error banner preview]` cards collapsed by default.
+ * - Click any gate card to expand & edit; optional message placement sits behind `+ Where message appears`.
  */
 import {
 	ActionIcon,
@@ -13,15 +16,17 @@ import {
 	Loader,
 	Paper,
 	Select,
+	SimpleGrid,
 	Stack,
 	Text,
 	TextInput,
-	Title,
 	Tooltip,
+	UnstyledButton,
 } from '@mantine/core';
 import {
 	celToCondition,
 	conditionToCel,
+	describeCondition,
 	describeLifecycle,
 	type Filter,
 	type RecordTypeDef,
@@ -32,12 +37,15 @@ import {
 	IconChevronDown,
 	IconChevronUp,
 	IconGitBranch,
+	IconHandStop,
+	IconPencil,
 	IconPlus,
 	IconTrash,
 } from '@tabler/icons-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRuntimeEnv } from '../fields/RuntimeContext.tsx';
 import { ConditionBuilder } from './ConditionBuilder.tsx';
+import { Floor2IdentityBanner, MoreOptionsRow } from './Floor2ConfigShell.tsx';
 import { LifecycleEditor } from './LifecycleEditor.tsx';
 import { useDefinition } from './useDefinition.ts';
 
@@ -57,18 +65,28 @@ export function RulesPanel({
 	ws,
 	app,
 	recordType,
+	focusRuleIndex,
 	onOpenLifecycle,
 }: {
 	ws: string;
 	app: string;
 	recordType: string;
+	/** Optional 0-based rule index to auto-expand (when opened from a specific Floor 2 gate node). */
+	focusRuleIndex?: number;
 	onOpenLifecycle?: () => void;
 }) {
 	const env = useRuntimeEnv();
 	const rt = env.runtime.recordTypes[recordType];
 	const { def, loading, save } = useDefinition<RecordTypeDef>(ws, app, 'recordType', recordType);
 	const [draft, setDraft] = useState<{ filter?: Filter; message: string; field?: string } | undefined>();
+	const [draftPlaceOpen, setDraftPlaceOpen] = useState(false);
+	const [expandedIdx, setExpandedIdx] = useState<number | null>(focusRuleIndex ?? null);
 	const [lifecycleOpen, setLifecycleOpen] = useState(false);
+
+	useEffect(() => {
+		if (focusRuleIndex !== undefined) setExpandedIdx(focusRuleIndex);
+	}, [focusRuleIndex, recordType]);
+
 	if (loading) return <Loader size="sm" />;
 	if (!def || !rt) return <Text c="dimmed">These rules can't be edited here.</Text>;
 	const rules = def.validations ?? [];
@@ -81,62 +99,117 @@ export function RulesPanel({
 	];
 
 	return (
-		<Stack gap="md">
-			<div>
-				<Text size="xs" c="dimmed" tt="uppercase" fw={700}>
-					Rules · {rt.pluralLabel}
-				</Text>
-				<Title order={4}>Checks before saving</Title>
-				<Text size="xs" c="dimmed">
-					A {rt.label.toLowerCase()} can't be saved while a rule's conditions are true, wherever it's saved from: this
-					app, its API or an AI chat. People see your message instead.
-				</Text>
-			</div>
+		<Stack gap="sm">
+			<Floor2IdentityBanner
+				archetype="rule"
+				eyebrowSuffix={rt.pluralLabel}
+				title={`Checks before saving ${rt.pluralLabel.toLowerCase()}`}
+				summary={
+					<>
+						<b>Stops incomplete or invalid saves</b> across screens, API calls, and AI chats — showing your message
+						instead.
+					</>
+				}
+				actions={
+					!draft && (
+						<Button
+							size="xs"
+							leftSection={<IconPlus size={14} />}
+							onClick={() => {
+								setDraft({ message: '' });
+								setDraftPlaceOpen(false);
+								setExpandedIdx(null);
+							}}
+						>
+							Add check
+						</Button>
+					)
+				}
+			/>
+
 			{rules.length === 0 && !draft && (
-				<Text size="sm" c="dimmed">
-					No rules yet.
-				</Text>
+				<Paper withBorder radius="md" p="md">
+					<Text size="sm" c="dimmed">
+						No save checks yet. Click <b>Add check</b> to stop people from saving a {rt.label.toLowerCase()} when
+						something is missing or out of range.
+					</Text>
+				</Paper>
 			)}
+
 			{rules.map((rule, i) => (
 				<RuleCard
 					key={`${i}-${rule.rule}`}
 					rule={rule}
 					fields={fields}
 					fieldOptions={fieldOptions}
+					expanded={expandedIdx === i}
+					onToggleExpand={() => setExpandedIdx((cur) => (cur === i ? null : i))}
 					onChange={(r) => setRules(rules.map((x, j) => (j === i ? r : x)))}
-					onRemove={() => setRules(rules.filter((_, j) => j !== i))}
+					onRemove={() => {
+						setRules(rules.filter((_, j) => j !== i));
+						setExpandedIdx(null);
+					}}
 				/>
 			))}
-			{draft ? (
-				<Paper withBorder p="sm">
+
+			{draft && (
+				<Paper
+					withBorder
+					radius="md"
+					p="sm"
+					style={{
+						borderColor: 'var(--mantine-color-red-5)',
+						background: 'var(--mantine-color-body)',
+					}}
+				>
 					<Stack gap="xs">
-						<Text size="sm" fw={500}>
-							Don't allow saving when…
-						</Text>
+						<Group gap="xs">
+							<Badge size="xs" variant="light" color="red" leftSection={<IconHandStop size={11} />}>
+								New save check
+							</Badge>
+							<Text size="xs" c="dimmed">
+								Stop saving whenever this is true
+							</Text>
+						</Group>
 						<ConditionBuilder
 							fields={fields}
 							value={draft.filter}
 							onChange={(filter) => setDraft({ ...draft, filter })}
 							target="cel"
-							emptyText="Add the conditions that make a record wrong."
+							emptyText="Add the conditions that should block saving."
 							addLabel="Add a condition"
 						/>
 						<TextInput
 							size="xs"
-							label="Message people see"
+							label="Message people see instead"
 							placeholder={`e.g. Say why the ${rt.label.toLowerCase()} was lost.`}
 							value={draft.message}
 							onChange={(e) => setDraft({ ...draft, message: e.currentTarget.value })}
 						/>
-						<Select
-							size="xs"
-							label="Show the message"
-							data={fieldOptions}
-							value={draft.field ?? ''}
-							onChange={(v) => setDraft({ ...draft, field: v || undefined })}
-							allowDeselect={false}
+						<MoreOptionsRow
+							items={[
+								{
+									key: 'place',
+									label: draft.field
+										? `Shown under ${fields.find((f) => f.name === draft.field)?.label ?? draft.field}`
+										: 'Where message appears',
+									active: Boolean(draft.field),
+									open: draftPlaceOpen,
+									onToggle: () => setDraftPlaceOpen((o) => !o),
+								},
+							]}
 						/>
-						<Group gap="xs">
+						<Collapse expanded={draftPlaceOpen}>
+							<Select
+								size="xs"
+								label="Show the message"
+								data={fieldOptions}
+								value={draft.field ?? ''}
+								onChange={(v) => setDraft({ ...draft, field: v || undefined })}
+								allowDeselect={false}
+							/>
+						</Collapse>
+						<Group gap="xs" pt={4}>
 							<Button
 								size="xs"
 								disabled={!draft.filter || !draft.message.trim()}
@@ -153,49 +226,46 @@ export function RulesPanel({
 									setDraft(undefined);
 								}}
 							>
-								Add rule
+								Add check
 							</Button>
-							<Button size="xs" variant="subtle" onClick={() => setDraft(undefined)}>
+							<Button size="xs" variant="subtle" color="gray" onClick={() => setDraft(undefined)}>
 								Cancel
 							</Button>
 						</Group>
 					</Stack>
 				</Paper>
-			) : (
-				<Button
-					size="xs"
-					variant="light"
-					leftSection={<IconPlus size={14} />}
-					onClick={() => setDraft({ message: '' })}
-					style={{ alignSelf: 'flex-start' }}
-				>
-					Add a rule
-				</Button>
 			)}
+
 			<Divider />
-			<Paper withBorder p="sm">
+			<Paper withBorder radius="md" p="sm">
 				<Stack gap="xs">
 					<Group justify="space-between" align="center" wrap="nowrap" gap="xs">
 						<Group gap={6} wrap="nowrap">
-							<IconGitBranch size={15} />
+							<IconGitBranch size={15} color="var(--mantine-color-teal-6)" />
 							<Text size="sm" fw={600}>
 								Lifecycle &amp; approvals
 							</Text>
 							{def.lifecycle && (
 								<Badge size="xs" variant="light" color="teal">
-									{def.lifecycle.transitions.length}{' '}
-									{def.lifecycle.transitions.length === 1 ? 'transition' : 'transitions'}
+									{def.lifecycle.transitions.length} {def.lifecycle.transitions.length === 1 ? 'path' : 'paths'}
 								</Badge>
 							)}
 						</Group>
 						{onOpenLifecycle ? (
-							<Button size="xs" variant="light" rightSection={<IconArrowRight size={13} />} onClick={onOpenLifecycle}>
-								{def.lifecycle ? 'Edit lifecycle' : 'Set up lifecycle'}
+							<Button
+								size="xs"
+								variant="light"
+								color="teal"
+								rightSection={<IconArrowRight size={13} />}
+								onClick={onOpenLifecycle}
+							>
+								{def.lifecycle ? 'Open stage map' : 'Set up lifecycle'}
 							</Button>
 						) : (
 							<Button
 								size="xs"
 								variant="light"
+								color="teal"
 								rightSection={lifecycleOpen ? <IconChevronUp size={13} /> : <IconChevronDown size={13} />}
 								onClick={() => setLifecycleOpen((o) => !o)}
 							>
@@ -204,16 +274,16 @@ export function RulesPanel({
 						)}
 					</Group>
 					{lifecycleSummary.length > 0 ? (
-						<Stack gap={2}>
+						<Group gap={6} wrap="wrap">
 							{lifecycleSummary.map((line, i) => (
-								<Text key={`${i}-${line}`} size="xs" c="dimmed">
-									• {line}
-								</Text>
+								<Badge key={`${i}-${line}`} size="xs" variant="light" color="gray">
+									{line}
+								</Badge>
 							))}
-						</Stack>
+						</Group>
 					) : (
 						<Text size="xs" c="dimmed">
-							Control allowed status changes, required fields per step, and approval gates for{' '}
+							Control allowed stage transitions, required fields per step, and approval gates for{' '}
 							{rt.pluralLabel.toLowerCase()}.
 						</Text>
 					)}
@@ -233,66 +303,149 @@ function RuleCard({
 	rule,
 	fields,
 	fieldOptions,
+	expanded,
+	onToggleExpand,
 	onChange,
 	onRemove,
 }: {
 	rule: Rule;
 	fields: ResolvedField[];
 	fieldOptions: { value: string; label: string }[];
+	expanded: boolean;
+	onToggleExpand: () => void;
 	onChange: (r: Rule) => void;
 	onRemove: () => void;
 }) {
 	const condition = ruleCondition(rule.rule, fields);
+	const [placeOpen, setPlaceOpen] = useState(Boolean(rule.fields?.[0]));
+	const attachedField = rule.fields?.[0] ? fields.find((f) => f.name === rule.fields?.[0]) : undefined;
+	const conditionText = condition ? describeCondition(condition, fields) : 'Custom check (written by AI or code)';
+
 	return (
-		<Paper withBorder p="sm">
+		<Paper
+			withBorder
+			radius="md"
+			p="sm"
+			style={{
+				borderColor: expanded
+					? 'color-mix(in srgb, var(--mantine-color-red-6) 45%, var(--mantine-color-default-border))'
+					: undefined,
+				background: 'var(--mantine-color-body)',
+			}}
+		>
 			<Stack gap="xs">
-				<Group justify="space-between" wrap="nowrap">
-					<Text size="sm" fw={500}>
-						Don't allow saving when…
-					</Text>
-					<Tooltip label="Remove this rule">
-						<ActionIcon variant="subtle" color="red" onClick={onRemove} aria-label="Remove rule">
-							<IconTrash size={14} />
-						</ActionIcon>
-					</Tooltip>
+				{/* Read-First Visual Gate: IF -> Stop -> Live Error Banner Preview */}
+				<Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
+					<UnstyledButton onClick={onToggleExpand} style={{ flex: 1, minWidth: 0 }}>
+						<SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm" style={{ alignItems: 'center' }}>
+							<Stack gap={4}>
+								<Group gap={6} align="center" wrap="nowrap">
+									<Badge size="xs" variant="light" color="grape">
+										IF
+									</Badge>
+									<Text size="xs" fw={600} lh={1.35}>
+										{conditionText}
+									</Text>
+								</Group>
+								<Group gap={6} align="center">
+									<Badge size="xs" variant="light" color="red" leftSection={<IconHandStop size={11} />}>
+										Stop save
+									</Badge>
+									<Text size="xs" c="dimmed">
+										{attachedField ? `Shown under ${attachedField.label}` : 'Shown at top of form'}
+									</Text>
+								</Group>
+							</Stack>
+
+							{/* Miniature live error preview */}
+							<Paper
+								radius="sm"
+								px="xs"
+								py={6}
+								style={{
+									background: 'color-mix(in srgb, var(--mantine-color-red-6) 7%, var(--mantine-color-body))',
+									border: '1px solid color-mix(in srgb, var(--mantine-color-red-6) 25%, transparent)',
+									borderLeft: '3px solid var(--mantine-color-red-6)',
+								}}
+							>
+								<Text size="xs" fw={500} lh={1.35}>
+									{rule.message}
+								</Text>
+							</Paper>
+						</SimpleGrid>
+					</UnstyledButton>
+
+					<Group gap={2} wrap="nowrap">
+						<Tooltip label={expanded ? 'Done editing' : 'Edit check'}>
+							<ActionIcon size="sm" variant="subtle" color="gray" onClick={onToggleExpand} aria-label="Edit check">
+								<IconPencil size={14} />
+							</ActionIcon>
+						</Tooltip>
+						<Tooltip label="Remove this check">
+							<ActionIcon size="sm" variant="subtle" color="red" onClick={onRemove} aria-label="Remove rule">
+								<IconTrash size={14} />
+							</ActionIcon>
+						</Tooltip>
+					</Group>
 				</Group>
-				{condition ? (
-					<ConditionBuilder
-						fields={fields}
-						value={condition}
-						onChange={(f) => f && onChange({ ...rule, rule: conditionRule(f, fields) })}
-						target="cel"
-						addLabel="Add a condition"
-					/>
-				) : (
-					<Text size="xs" c="dimmed">
-						A custom rule written by the assistant or in code. You can change its message or remove it; ask the
-						assistant to change what it checks.
-					</Text>
-				)}
-				<TextInput
-					size="xs"
-					label="Message people see"
-					defaultValue={rule.message}
-					key={rule.message}
-					onBlur={(e) => {
-						const message = e.currentTarget.value.trim();
-						if (message && message !== rule.message) onChange({ ...rule, message });
-					}}
-				/>
-				<Select
-					size="xs"
-					label="Show the message"
-					data={fieldOptions}
-					value={rule.fields?.[0] ?? ''}
-					allowDeselect={false}
-					onChange={(v) => {
-						const next = { ...rule };
-						if (v) next.fields = [v];
-						else delete next.fields;
-						onChange(next);
-					}}
-				/>
+
+				<Collapse expanded={expanded}>
+					<Stack gap="xs" pt="xs" style={{ borderTop: '1px solid var(--mantine-color-default-border)' }}>
+						<Text size="xs" fw={600} c="dimmed">
+							Stop saving when…
+						</Text>
+						{condition ? (
+							<ConditionBuilder
+								fields={fields}
+								value={condition}
+								onChange={(f) => f && onChange({ ...rule, rule: conditionRule(f, fields) })}
+								target="cel"
+								addLabel="Add a condition"
+							/>
+						) : (
+							<Text size="xs" c="dimmed">
+								A custom rule written by the assistant or in code. You can change its message or remove it; ask the
+								assistant to change what it checks.
+							</Text>
+						)}
+						<TextInput
+							size="xs"
+							label="Message people see instead"
+							defaultValue={rule.message}
+							key={rule.message}
+							onBlur={(e) => {
+								const message = e.currentTarget.value.trim();
+								if (message && message !== rule.message) onChange({ ...rule, message });
+							}}
+						/>
+						<MoreOptionsRow
+							items={[
+								{
+									key: 'place',
+									label: attachedField ? `Shown under ${attachedField.label}` : 'Change where message appears',
+									active: Boolean(attachedField),
+									open: placeOpen,
+									onToggle: () => setPlaceOpen((o) => !o),
+								},
+							]}
+						/>
+						<Collapse expanded={placeOpen}>
+							<Select
+								size="xs"
+								label="Show the message"
+								data={fieldOptions}
+								value={rule.fields?.[0] ?? ''}
+								allowDeselect={false}
+								onChange={(v) => {
+									const next = { ...rule };
+									if (v) next.fields = [v];
+									else delete next.fields;
+									onChange(next);
+								}}
+							/>
+						</Collapse>
+					</Stack>
+				</Collapse>
 			</Stack>
 		</Paper>
 	);
