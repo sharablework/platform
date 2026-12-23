@@ -81,7 +81,12 @@ const Field = z
 			.optional()
 			.describe('Aggregate rows from a related table linking to this record (computed on read, read-only)'),
 		defaultValue: z.unknown().optional(),
-		constraints: z.record(z.string(), z.unknown()).optional(),
+		constraints: z
+			.record(z.string(), z.unknown())
+			.optional()
+			.describe(
+				'Optional constraints: maxLength, pattern, min, max, scale, currencyCode, allowCustom, jsonSchema, or for file fields: accept (e.g. ["image/*", "application/pdf"]), maxSize (bytes), capture ("environment" for rear camera on mobile or "user" for front camera)',
+			),
 		role: z.enum(FIELD_ROLES as unknown as [string, ...string[]]).optional(),
 	})
 	.passthrough();

@@ -1,48 +1,191 @@
 /**
  * Safe, pure-React Markdown renderer (no raw HTML, no external parser): headings (#..###), bulleted and numbered
  * lists, blockquotes, fenced code blocks, horizontal rules, GFM pipe tables, paragraphs, **bold**, *italic*,
- * `inline code`, and [links](https://…|mailto:…).
+ * `inline code`, [links](https://…|mailto:…), and lazy-loaded KaTeX math (`$...$`, `$$...$$`, `\(...\)`, `\[...\]`).
  */
-import type { ReactNode } from 'react';
+import { lazy, type ReactNode, Suspense } from 'react';
 import { cn } from '../cn.ts';
 
+const LazyMath = lazy(() => import('./math.tsx'));
+
+function MathSpan({ expr, display = false }: { expr: string; display?: boolean }) {
+	const fallback = display ? (
+		<pre className="my-1 overflow-x-auto rounded-control border border-line bg-subtle px-3 py-2 text-center font-mono text-xs text-fg">
+			{expr}
+		</pre>
+	) : (
+		<code className="rounded bg-subtle px-1 py-0.5 font-mono text-[0.88em] text-fg">{expr}</code>
+	);
+	return (
+		<Suspense fallback={fallback}>
+			<LazyMath expr={expr} display={display} />
+		</Suspense>
+	);
+}
+
+/**
+ * Tokenize inline markdown while recognizing inline math (`\(...\)` and `$...$`) without falsely matching currency
+ * strings like "Total is $5.00 and tax is $0.50" or "$50-$100".
+ */
+export type InlineToken =
+	| { kind: 'text'; value: string }
+	| { kind: 'code'; value: string }
+	| { kind: 'math'; value: string }
+	| { kind: 'strong'; value: string }
+	| { kind: 'em'; value: string }
+	| { kind: 'link'; label: string; href: string };
+
+function findInlineDollarMath(s: string, start: number): { end: number; expr: string } | null {
+	if (s[start] !== '$' || s[start + 1] === '$') return null;
+	if (start > 0 && s[start - 1] === '\\') return null;
+	const first = s[start + 1];
+	if (!first || /\s/.test(first) || first === '\n') return null;
+	for (let j = start + 1; j < s.length; j++) {
+		if (s[j] === '\n') return null;
+		if (s[j] === '\\') {
+			j++;
+			continue;
+		}
+		if (s[j] === '$') {
+			const prev = s[j - 1];
+			const next = s[j + 1];
+			// Reject whitespace before closing `$` and reject a digit right after closing `$` (currency like "$5 and $10").
+			if (/\s/.test(prev)) return null;
+			if (next && /\d/.test(next)) return null;
+			const expr = s.slice(start + 1, j);
+			if (!expr) return null;
+			return { end: j + 1, expr };
+		}
+	}
+	return null;
+}
+
+export function tokenizeInline(s: string): InlineToken[] {
+	const out: InlineToken[] = [];
+	let buf = '';
+	const flush = () => {
+		if (buf) {
+			out.push({ kind: 'text', value: buf });
+			buf = '';
+		}
+	};
+
+	let i = 0;
+	while (i < s.length) {
+		// Inline code takes priority over math & formatting.
+		if (s[i] === '`') {
+			const close = s.indexOf('`', i + 1);
+			if (close > i + 1) {
+				flush();
+				out.push({ kind: 'code', value: s.slice(i + 1, close) });
+				i = close + 1;
+				continue;
+			}
+		}
+
+		// Inline LaTeX `\(...\)`
+		if (s[i] === '\\' && s[i + 1] === '(') {
+			const close = s.indexOf('\\)', i + 2);
+			if (close > i + 2) {
+				const expr = s.slice(i + 2, close).trim();
+				if (expr) {
+					flush();
+					out.push({ kind: 'math', value: expr });
+					i = close + 2;
+					continue;
+				}
+			}
+		}
+
+		// Inline LaTeX `$...$` (currency-safe)
+		if (s[i] === '$') {
+			const hit = findInlineDollarMath(s, i);
+			if (hit) {
+				flush();
+				out.push({ kind: 'math', value: hit.expr });
+				i = hit.end;
+				continue;
+			}
+		}
+
+		// Bold `**...**`
+		if (s[i] === '*' && s[i + 1] === '*') {
+			const close = s.indexOf('**', i + 2);
+			if (close > i + 2 && !s.slice(i + 2, close).includes('\n')) {
+				flush();
+				out.push({ kind: 'strong', value: s.slice(i + 2, close) });
+				i = close + 2;
+				continue;
+			}
+		}
+
+		// Link `[label](href)`
+		if (s[i] === '[') {
+			const m = /^\[([^\]]+)\]\(([^)\s]+)\)/.exec(s.slice(i));
+			if (m) {
+				flush();
+				out.push({ kind: 'link', label: m[1], href: m[2] });
+				i += m[0].length;
+				continue;
+			}
+		}
+
+		// Italic `*...*`
+		if (s[i] === '*' && s[i + 1] !== '*') {
+			const close = s.indexOf('*', i + 1);
+			if (close > i + 1 && !s.slice(i + 1, close).includes('\n')) {
+				flush();
+				out.push({ kind: 'em', value: s.slice(i + 1, close) });
+				i = close + 1;
+				continue;
+			}
+		}
+
+		buf += s[i];
+		i++;
+	}
+	flush();
+	return out;
+}
+
 function renderInline(s: string, key: string): ReactNode[] {
-	return s.split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)\s]+\))/g).map((part, i) => {
+	return tokenizeInline(s).map((tok, i) => {
 		const k = `${key}-${i}`;
-		if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
-			return (
-				<code key={k} className="rounded bg-subtle px-1 py-0.5 font-mono text-[0.88em] text-fg">
-					{part.slice(1, -1)}
-				</code>
-			);
+		switch (tok.kind) {
+			case 'code':
+				return (
+					<code key={k} className="rounded bg-subtle px-1 py-0.5 font-mono text-[0.88em] text-fg">
+						{tok.value}
+					</code>
+				);
+			case 'math':
+				return <MathSpan key={k} expr={tok.value} />;
+			case 'strong':
+				return (
+					<strong key={k} className="font-semibold">
+						{tok.value}
+					</strong>
+				);
+			case 'em':
+				return <em key={k}>{tok.value}</em>;
+			case 'link':
+				return /^(https:\/\/|mailto:)/i.test(tok.href) ? (
+					<a
+						key={k}
+						href={tok.href}
+						target="_blank"
+						rel="noreferrer"
+						onClick={(e) => e.stopPropagation()}
+						className="text-accent underline underline-offset-2"
+					>
+						{tok.label}
+					</a>
+				) : (
+					tok.label
+				);
+			default:
+				return tok.value;
 		}
-		if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-			return (
-				<strong key={k} className="font-semibold">
-					{part.slice(2, -2)}
-				</strong>
-			);
-		}
-		const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(part);
-		if (link) {
-			const href = link[2];
-			return /^(https:\/\/|mailto:)/i.test(href) ? (
-				<a
-					key={k}
-					href={href}
-					target="_blank"
-					rel="noreferrer"
-					onClick={(e) => e.stopPropagation()}
-					className="text-accent underline underline-offset-2"
-				>
-					{link[1]}
-				</a>
-			) : (
-				link[1]
-			);
-		}
-		if (part.startsWith('*') && part.endsWith('*') && part.length > 2) return <em key={k}>{part.slice(1, -1)}</em>;
-		return part;
 	});
 }
 
@@ -51,6 +194,7 @@ type Chunk =
 	| { kind: 'ul' | 'ol'; items: string[] }
 	| { kind: 'quote'; lines: string[] }
 	| { kind: 'code'; lang?: string; lines: string[] }
+	| { kind: 'math'; expr: string }
 	| { kind: 'table'; headers: string[]; rows: string[][] }
 	| { kind: 'hr' }
 	| { kind: 'p'; lines: string[] };
@@ -64,7 +208,7 @@ const splitCells = (line: string) =>
 		.split('|')
 		.map((c) => c.trim());
 
-function parseChunks(text: string): Chunk[] {
+export function parseMarkdownChunks(text: string): Chunk[] {
 	const chunks: Chunk[] = [];
 	const lines = text.replace(/\r\n/g, '\n').split('\n');
 	let i = 0;
@@ -83,6 +227,46 @@ function parseChunks(text: string): Chunk[] {
 			}
 			i++; // skip closing fence
 			chunks.push({ kind: 'code', lang: fence[1] || undefined, lines: codeLines });
+			continue;
+		}
+
+		// Display math block: single-line `$$ ... $$` or multi-line `$$\n...\n$$`
+		const singleDollarBlock = /^\$\$(.+)\$\$$/.exec(trimmed);
+		if (singleDollarBlock?.[1].trim()) {
+			chunks.push({ kind: 'math', expr: singleDollarBlock[1].trim() });
+			i++;
+			continue;
+		}
+		if (trimmed === '$$') {
+			const mathLines: string[] = [];
+			i++;
+			while (i < lines.length && lines[i].trim() !== '$$') {
+				mathLines.push(lines[i]);
+				i++;
+			}
+			if (i < lines.length && lines[i].trim() === '$$') i++;
+			const expr = mathLines.join('\n').trim();
+			if (expr) chunks.push({ kind: 'math', expr });
+			continue;
+		}
+
+		// Display math block: single-line `\[ ... \]` or multi-line `\[\n...\n\]`
+		const singleBracketBlock = /^\\\[(.+)\\\]$/.exec(trimmed);
+		if (singleBracketBlock?.[1].trim()) {
+			chunks.push({ kind: 'math', expr: singleBracketBlock[1].trim() });
+			i++;
+			continue;
+		}
+		if (trimmed === '\\[') {
+			const mathLines: string[] = [];
+			i++;
+			while (i < lines.length && lines[i].trim() !== '\\]') {
+				mathLines.push(lines[i]);
+				i++;
+			}
+			if (i < lines.length && lines[i].trim() === '\\]') i++;
+			const expr = mathLines.join('\n').trim();
+			if (expr) chunks.push({ kind: 'math', expr });
 			continue;
 		}
 
@@ -135,10 +319,13 @@ function parseChunks(text: string): Chunk[] {
 	return chunks;
 }
 
-/** Strip markdown punctuation into a clean single-line string for compact grid/card previews. */
+/** Strip markdown & math delimiters into a clean single-line string for compact grid/card previews. */
 export function markdownPlainText(text: string): string {
 	return text
 		.replace(/```[\s\S]*?```/g, ' ')
+		.replace(/\$\$([\s\S]*?)\$\$/g, ' $1 ')
+		.replace(/\\\[([\s\S]*?)\\\]/g, ' $1 ')
+		.replace(/\\\(([\s\S]*?)\\\)/g, '$1')
 		.replace(/`([^`]+)`/g, '$1')
 		.replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
 		.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
@@ -160,7 +347,7 @@ export function MarkdownContent({
 	size?: 'sm' | 'md';
 	className?: string;
 }) {
-	const chunks = parseChunks(text);
+	const chunks = parseMarkdownChunks(text);
 	const hSize: Record<number, string> =
 		size === 'sm'
 			? { 1: 'text-base', 2: 'text-[15px]', 3: 'text-sm' }
@@ -184,6 +371,7 @@ export function MarkdownContent({
 					);
 				}
 				if (c.kind === 'hr') return <hr key={key} className="my-1 h-px border-0 bg-line" />;
+				if (c.kind === 'math') return <MathSpan key={key} expr={c.expr} display />;
 				if (c.kind === 'quote') {
 					return (
 						<blockquote key={key} className="border-l-2 border-line-strong pl-3 text-muted italic">

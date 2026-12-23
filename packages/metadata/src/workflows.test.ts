@@ -201,4 +201,15 @@ describe('declarative workflows and actions', () => {
 		);
 		expect(missingChoices.some((e) => e.path.endsWith('output.bucket.options') && e.code === 'required')).toBe(true);
 	});
+
+	it('validates mobile camera capture constraint on file fields', async () => {
+		const { FieldConstraints } = await import('./fields.ts');
+		expect(FieldConstraints.parse({ accept: ['image/*'], capture: 'environment', maxSize: 5_000_000 })).toEqual({
+			accept: ['image/*'],
+			capture: 'environment',
+			maxSize: 5_000_000,
+		});
+		expect(FieldConstraints.parse({ capture: 'user' })).toEqual({ capture: 'user' });
+		expect(() => FieldConstraints.parse({ capture: 'rear' })).toThrow();
+	});
 });
