@@ -155,7 +155,13 @@ export function FieldValue({
 		}
 	}
 	// Dates near today read relatively; the exact date is on hover.
-	if (!custom && (field.type === 'date' || field.type === 'datetime') && typeof value === 'string') {
+	if (
+		!custom &&
+		!field.mask &&
+		d.segments[0]?.presentation !== 'masked' &&
+		(field.type === 'date' || field.type === 'datetime') &&
+		typeof value === 'string'
+	) {
 		const exact = d.segments[0]?.text ?? '';
 		const rel = relativeDay(field.type === 'date' ? value : localDay(value));
 		const short = shortDate(value, field.type === 'datetime', env.runtime.timeZone);
@@ -210,6 +216,7 @@ function shortDate(value: string, withTime: boolean, timeZone: string): string {
 
 function localDay(iso: string): string {
 	const d = new Date(iso);
+	if (Number.isNaN(d.getTime())) return '';
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 

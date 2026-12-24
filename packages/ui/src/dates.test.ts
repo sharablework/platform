@@ -44,6 +44,18 @@ describe('typed dates', () => {
 
 	it('says near dates relatively', () => {
 		expect(relativeDay('2026-12-17', now)).toBe('tomorrow');
+		expect(relativeDay('2026-12-17T15:30:00Z', now)).toBe('tomorrow');
 		expect(relativeDay('2026-12-30', now)).toBeUndefined();
+	});
+
+	it('returns undefined for malformed or non-ISO dates instead of throwing', () => {
+		expect(relativeDay('', now)).toBeUndefined();
+		expect(relativeDay('TBD', now)).toBeUndefined();
+		expect(relativeDay('12/17/2026', now)).toBeUndefined();
+		expect(relativeDay('NaN-NaN-NaN', now)).toBeUndefined();
+		expect(relativeDay('••••••', now)).toBeUndefined();
+		expect(relativeDay('2026-02-31', now)).toBeUndefined();
+		expect(relativeDay('2026-13-01', now)).toBeUndefined();
+		expect(relativeDay('2026-12-17', new Date('invalid'))).toBeUndefined();
 	});
 });
