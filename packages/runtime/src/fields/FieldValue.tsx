@@ -155,7 +155,7 @@ export function FieldValue({
 		}
 	}
 	// Dates near today read relatively; the exact date is on hover.
-	if (!custom && (field.type === 'date' || field.type === 'datetime') && typeof value === 'string') {
+	if (!custom && !field.mask && (field.type === 'date' || field.type === 'datetime') && typeof value === 'string') {
 		const exact = d.segments[0]?.text ?? '';
 		const rel = relativeDay(field.type === 'date' ? value : localDay(value));
 		const short = shortDate(value, field.type === 'datetime', env.runtime.timeZone);
