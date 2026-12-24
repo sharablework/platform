@@ -2,7 +2,22 @@
 /** `sharable <command>`: run with Node 24+ (TypeScript runs directly). */
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
-import { Api, apps, CliError, deleteApp, loadCredentials, login, planDeleteApp, publish, pull, push } from './index.ts';
+import {
+	Api,
+	apps,
+	CliError,
+	deleteApp,
+	listFeedback,
+	loadCredentials,
+	loadFeedbackCredentials,
+	login,
+	planDeleteApp,
+	publish,
+	pull,
+	pullFeedback,
+	push,
+	resolveFeedback,
+} from './index.ts';
 
 const HELP = `sharable <command>
 
@@ -13,6 +28,11 @@ const HELP = `sharable <command>
   publish <app> [--note TEXT]         Publish the draft as a new version
   delete <app> [--dry-run] [--keep-table NAME] [--yes]
                                       Permanently delete an app (keeping shared tables)
+  feedback list [--status open|triaged|fixed|wontfix|all] [--workspace SLUG] [--tag TAG]
+                                      List submitted feedback sessions (operator)
+  feedback pull <id> [--dir DIR]      Download a feedback session bundle for review
+  feedback resolve <id> [--status fixed|triaged|wontfix|open] [--pr URL] [--note TEXT]
+                                      Update a feedback submission's triage status
   mcp                                 Print how to connect Claude Code to the Builder MCP
   token                               Print your token (for MCP clients)`;
 
@@ -25,12 +45,17 @@ async function main() {
 			dir: { type: 'string' },
 			version: { type: 'string' },
 			note: { type: 'string' },
+			status: { type: 'string' },
+			workspace: { type: 'string' },
+			tag: { type: 'string' },
+			limit: { type: 'string' },
+			pr: { type: 'string' },
 			'dry-run': { type: 'boolean' },
 			yes: { type: 'boolean' },
 			'keep-table': { type: 'string', multiple: true },
 		},
 	});
-	const [cmd, arg] = positionals;
+	const [cmd, arg, arg2] = positionals;
 	switch (cmd) {
 		case 'login': {
 			const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -106,6 +131,63 @@ async function main() {
 			await deleteApp(api, arg, { confirm: plan.app.slug, keepTables });
 			console.log(`Deleted ${plan.app.name} (${plan.app.slug}).`);
 			return;
+		}
+		case 'feedback': {
+			const api = new Api(await loadFeedbackCredentials());
+			switch (arg) {
+				case 'list': {
+					const items = await listFeedback(api, {
+						status: values.status,
+						workspace: values.workspace,
+						tag: values.tag,
+						limit: values.limit ? Number(values.limit) : undefined,
+					});
+					if (!items.length) {
+						console.log('No feedback sessions found.');
+						return;
+					}
+					for (const item of items) {
+						const meta = [
+							item.status,
+							item.workspaceSlug ?? item.workspaceId,
+							item.appSlug ?? '-',
+							item.tags.join(',') || '-',
+							item.consoleErrorCount ? `${item.consoleErrorCount}err` : '',
+							item.hasScreenshot ? 'img' : '',
+						]
+							.filter(Boolean)
+							.join(' · ');
+						const preview = item.note.replace(/\s+/g, ' ').slice(0, 80);
+						console.log(`${item.id}\t${item.createdAt.slice(0, 16)}\t${meta}\t${preview}`);
+					}
+					return;
+				}
+				case 'pull': {
+					if (!arg2) throw new CliError('Which submission? `sharable feedback pull <id> [--dir DIR]`');
+					const dir = values.dir ?? `.feedback/${arg2}`;
+					const r = await pullFeedback(api, arg2, dir);
+					console.log(`Pulled ${arg2} into ${r.dir}:`);
+					for (const f of r.files) console.log(`  - ${r.dir}/${f}`);
+					return;
+				}
+				case 'resolve': {
+					if (!arg2)
+						throw new CliError(
+							'Which submission? `sharable feedback resolve <id> --status fixed [--pr URL] [--note TEXT]`',
+						);
+					const updated = await resolveFeedback(api, arg2, {
+						status: values.status ?? 'fixed',
+						linkedPr: values.pr,
+						resolutionNote: values.note,
+					});
+					console.log(`Updated ${updated.id} → ${updated.status}${updated.linkedPr ? ` (${updated.linkedPr})` : ''}.`);
+					return;
+				}
+				default:
+					throw new CliError(
+						'Use `sharable feedback list`, `sharable feedback pull <id>`, or `sharable feedback resolve <id>`.',
+					);
+			}
 		}
 		case 'token':
 			console.log((await loadCredentials()).token);

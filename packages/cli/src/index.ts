@@ -49,6 +49,19 @@ export class Api {
 		return data as T;
 	}
 
+	async requestBytes(method: string, path: string): Promise<Uint8Array> {
+		const res = await this.fetchImpl(`${this.creds.url}${path}`, {
+			method,
+			headers: {
+				authorization: `Bearer ${this.creds.token}`,
+				'sharable-origin': 'cli',
+				'sharable-host': 'sharable-cli',
+			},
+		});
+		if (!res.ok) throw new CliError(`HTTP ${res.status} downloading ${path}`);
+		return new Uint8Array(await res.arrayBuffer());
+	}
+
 	async workspace(): Promise<string> {
 		if (this.creds.workspace) return this.creds.workspace;
 		const me = await this.request<{ workspaces: { slug: string }[] }>('GET', '/api/me');
@@ -228,3 +241,5 @@ export async function deleteApp(api: Api, app: string, opts: { confirm: string; 
 		...(opts.keepTables?.length ? { keepTables: opts.keepTables } : {}),
 	});
 }
+
+export * from './feedback.ts';

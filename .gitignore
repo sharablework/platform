@@ -9,6 +9,7 @@ coverage
 .claude
 .openchamber
 .sharable
+.feedback
 .terraform
 *.tfplan
 deploy/**/backend.hcl

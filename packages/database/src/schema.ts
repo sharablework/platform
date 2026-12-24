@@ -905,6 +905,40 @@ export interface WorkspaceBillingTable {
 	updated_at: Timestamp;
 }
 
+export interface SessionFeedbackTable {
+	workspace_id: string;
+	id: string;
+	member_id: string;
+	app_slug: string | null;
+	conversation_id: string | null;
+	status: string;
+	tags: string[];
+	note: string;
+	diagnostics: ColumnType<Record<string, unknown>, string | Record<string, unknown>, string | Record<string, unknown>>;
+	transcript_snapshot: ColumnType<
+		Record<string, unknown> | null,
+		string | Record<string, unknown> | null | undefined,
+		string | Record<string, unknown> | null
+	>;
+	app_snapshot: ColumnType<
+		Record<string, unknown> | null,
+		string | Record<string, unknown> | null | undefined,
+		string | Record<string, unknown> | null
+	>;
+	design_review: ColumnType<
+		Record<string, unknown> | null,
+		string | Record<string, unknown> | null | undefined,
+		string | Record<string, unknown> | null
+	>;
+	screenshot_hash: string | null;
+	screenshot_mime: string | null;
+	resolution_note: string | null;
+	linked_pr: string | null;
+	created_at: Timestamp;
+	resolved_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+	expires_at: Timestamp;
+}
+
 export interface StripeWebhookEventsTable {
 	event_id: string;
 	type: string;
@@ -933,6 +967,7 @@ export interface Database {
 	invitations: InvitationsTable;
 	access_requests: AccessRequestsTable;
 	assistant_conversations: AssistantConversationsTable;
+	session_feedback: SessionFeedbackTable;
 	imports: ImportsTable;
 	change_requests: ChangeRequestsTable;
 	proposals: ProposalsTable;

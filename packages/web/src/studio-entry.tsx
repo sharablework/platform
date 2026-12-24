@@ -17,6 +17,9 @@ import { BrowserRouter } from 'react-router';
 import { App } from './App.tsx';
 import { studioTheme } from './brand/mantine.ts';
 import iconUrl from './brand/sharable-icon.svg?url';
+import { installDiagnosticsCapture } from './studio/diagnostics.ts';
+
+installDiagnosticsCapture();
 
 const theme = createTheme(studioTheme);
 

@@ -51,6 +51,7 @@ import {
 } from './billing/index.ts';
 import { FAKE_AIRTABLE_PATH, FAKE_GOOGLE_PATH, FAKE_SALESFORCE_PATH } from './connectors.ts';
 import { type Env, jsonBody, requireMember, requireMemberOrVisitor, requireUser } from './context.ts';
+import { type FeedbackOpsConfig, opsFeedbackRoutes, workspaceFeedbackRoutes } from './feedback-routes.ts';
 import { functionAiRoute, functionFetchRoute, functionFilesRoute, functionRoutes } from './function-routes.ts';
 import { identityAdminRoutes, scimRoutes } from './identity-routes.ts';
 import { clearLinkCookie, LINK_SESSION_SECONDS, linkCookie } from './link-session.ts';
@@ -121,6 +122,7 @@ export function createApp(
 		rateLimits?: RateLimits | false;
 		slack?: AppSlackMount;
 		billing?: BillingConfig;
+		ops?: FeedbackOpsConfig;
 		openaiAppsChallenge?: string;
 	} = {},
 ): Hono<Env> {
@@ -1135,6 +1137,8 @@ export function createApp(
 	admin.post('/telemetry/feedback', async (c) =>
 		c.json(core.telemetry.observeFeedbackTag(c.get('principal'), await jsonBody(c)), 201),
 	);
+	// Opt-in session feedback submissions (explicit per-session consent, separate from zero-PII passive telemetry).
+	admin.route('/feedback', workspaceFeedbackRoutes(core));
 	// Customer site domains (§15.2), the app's builders.
 	admin.get('/apps/:app/domains', async (c) =>
 		c.json({ items: await core.sites.list(c.get('principal'), c.req.param('app')) }),
@@ -1855,6 +1859,8 @@ export function createApp(
 	app.route('/api/fn/v1/files', functionFilesRoute(core));
 	// Scanner → Sharable handoff inspection (works signed out before redirecting into the Migration Wizard).
 	app.route('/api/migrate', publicMigrateRoutes());
+	// Platform-operator session feedback triage (gated by SHARABLE_OPS_TOKEN or SHARABLE_OPERATOR_EMAILS).
+	app.route('/api/ops/v1/feedback', opsFeedbackRoutes(core, auth, opts.ops));
 
 	mountMcp(app, core, auth, urls);
 
