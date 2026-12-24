@@ -289,6 +289,28 @@ test('⌘K finds records and pages', async ({ page }) => {
 	await expect(page).toHaveURL(/\/pg\/overview/);
 });
 
+test('narrow side-by-side embedded lists adapt cleanly without overflowing or colliding', async ({ page }) => {
+	await page.setViewportSize({ width: 960, height: 800 });
+	await open(page, '/pg/narrow_embedded', { rows: 12 });
+	const left = page.locator('section[aria-label="Left Bookings"]');
+	const right = page.locator('section[aria-label="Right Bookings"]');
+	await expect(left).toBeVisible();
+	await expect(right).toBeVisible();
+
+	const leftBox = await left.boundingBox();
+	const rightBox = await right.boundingBox();
+	if (!leftBox || !rightBox) throw new Error('sections not laid out');
+	// Side-by-side in two columns, and left's controls never bleed into right.
+	expect(leftBox.x + leftBox.width).toBeLessThanOrEqual(rightBox.x + 1);
+	for (const section of [left, right]) {
+		const overflow = await section.evaluate((el) => el.scrollWidth - el.clientWidth);
+		expect(overflow).toBeLessThanOrEqual(1);
+		// Narrow embedded list automatically uses compact rows instead of a cramped desktop grid.
+		await expect(section.locator('[role="grid"]')).toHaveCount(0);
+		await expect(section.locator('ul li')).not.toHaveCount(0);
+	}
+});
+
 test('with reduced motion, rows fade in without moving', async ({ page }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await open(page, '/v/booking_list');

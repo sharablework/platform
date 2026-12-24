@@ -154,7 +154,7 @@ export function CardsSkeleton({ count = 6 }: { count?: number }) {
 	);
 }
 
-/** The phone list (§7.9.1): under 640 px, a list of cards with the title and up to three key fields. */
+/** The phone list (§7.9.1): under 640 px, or inside a narrow embedded block, a clean list of title + key fields. */
 export function PhoneList({
 	rt,
 	filter,
@@ -163,38 +163,53 @@ export function PhoneList({
 	highlight,
 	empty,
 	fields,
-}: ModeProps & { fields: ResolvedField[] }) {
+	embedded,
+}: ModeProps & { fields: ResolvedField[]; embedded?: boolean }) {
 	const list = useInfiniteRecords(rt.name, { filter, search, sort, pageSize: 40 });
 	const end = useLoadMoreAt(list.loadMore, list.hasMore);
 	const peek = usePeek();
 	if (list.isPending) return <CardsSkeleton count={4} />;
 	if (!list.rows.length) return <>{empty}</>;
 	return (
-		<div>
-			<ul className="divide-y divide-line overflow-hidden rounded-ui border border-line bg-surface">
-				{list.rows.map((row, i) => (
-					<li
-						key={row.id}
-						className={cn(isFresh(row.id) && 'animate-enter')}
-						style={{ animationDelay: `${Math.min(i * 30, 300)}ms` }}
-					>
-						<button
-							type="button"
-							onClick={() => peek.open(rt.name, row.id)}
-							className="flex w-full flex-col gap-1 px-4 py-3 text-left active:bg-hover"
-							style={highlightStyle(highlight(row))}
+		<div className={cn(embedded && 'max-h-[420px] overflow-y-auto overscroll-x-contain rounded-ui border border-line')}>
+			<ul
+				className={cn('divide-y divide-line overflow-hidden bg-surface', !embedded && 'rounded-ui border border-line')}
+			>
+				{list.rows.map((row, i) => {
+					const shown = embedded
+						? fields
+								.filter((f) => {
+									const v = row[f.name];
+									return v !== null && v !== undefined && v !== '' && (!Array.isArray(v) || v.length > 0);
+								})
+								.slice(0, 3)
+						: fields.slice(0, 3);
+					return (
+						<li
+							key={row.id}
+							className={cn(isFresh(row.id) && 'animate-enter')}
+							style={{ animationDelay: `${Math.min(i * 30, 300)}ms` }}
 						>
-							<span data-hero={row.id} className="font-medium">
-								{recordTitle(rt, row)}
-							</span>
-							<span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
-								{fields.slice(0, 3).map((f) => (
-									<FieldValue key={f.name} field={f} value={row[f.name]} record={row} compact />
-								))}
-							</span>
-						</button>
-					</li>
-				))}
+							<button
+								type="button"
+								onClick={() => peek.open(rt.name, row.id)}
+								className="flex w-full flex-col gap-1 px-4 py-3 text-left active:bg-hover"
+								style={highlightStyle(highlight(row))}
+							>
+								<span data-hero={row.id} className="font-medium">
+									{recordTitle(rt, row)}
+								</span>
+								{shown.length > 0 && (
+									<span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
+										{shown.map((f) => (
+											<FieldValue key={f.name} field={f} value={row[f.name]} record={row} compact />
+										))}
+									</span>
+								)}
+							</button>
+						</li>
+					);
+				})}
 			</ul>
 			<div ref={end} className="h-4" />
 		</div>

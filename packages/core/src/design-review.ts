@@ -17,6 +17,10 @@ export interface DesignFinding {
 		| 'choice_colours'
 		| 'colour_meaning'
 		| 'dashboard_lead'
+		| 'dashboard_no_summary'
+		| 'dashboard_narrow_view'
+		| 'dashboard_duplicate_views'
+		| 'dashboard_redundant_heading'
 		| 'unlabelled'
 		| 'menu_icons'
 		| 'plain_labels';
@@ -156,10 +160,26 @@ export function reviewDesign(app: Pick<AppRuntime, 'app' | 'recordTypes' | 'view
 		}
 	}
 
+	const navViews = new Set(
+		navItems(app.app.navigation)
+			.filter((i): i is Extract<NavItem, { kind: 'view' }> => i.kind === 'view')
+			.map((i) => i.view),
+	);
+
 	for (const page of Object.values(app.pages) as PageDef[]) {
 		const where = `the ${page.label} page`;
+		const cells = page.layout.rows.flatMap((r) => r.cells);
+		const blocks = cells.flatMap((c) => (c.block ? [c.block] : []));
 		const first = page.layout.rows[0]?.cells[0]?.block;
-		const hasMetric = page.layout.rows.some((r) => r.cells.some((c) => c.block?.kind === 'metric'));
+		const hasMetric = blocks.some((b) => b.kind === 'metric');
+		const hasSummary = blocks.some((b) => b.kind === 'metric' || b.kind === 'chart');
+		if (page.kind === 'dashboard' && blocks.length > 0 && !hasSummary)
+			add({
+				check: 'dashboard_no_summary',
+				where,
+				problem: 'It has no summary numbers or charts, so it does not summarise anything beyond the navigation views.',
+				fix: `upsert_page ${page.name}: create KPI and chart summaries with upsert_query first, then lead the page with metric tiles (span 3 or 4) and 1–2 charts (span 6 or 12) instead of duplicating raw lists.`,
+			});
 		if (page.kind === 'dashboard' && first && first.kind !== 'metric' && hasMetric)
 			add({
 				check: 'dashboard_lead',
@@ -167,18 +187,42 @@ export function reviewDesign(app: Pick<AppRuntime, 'app' | 'recordTypes' | 'view
 				problem: 'It opens with something other than its most important number.',
 				fix: `upsert_page ${page.name}: put the number that matters most in the first row, on the left.`,
 			});
-		for (const r of page.layout.rows)
-			for (const c of r.cells) {
-				const b = c.block;
-				if (!b) continue;
-				if ((b.kind === 'chart' || b.kind === 'table' || b.kind === 'metric') && !b.title)
-					add({
-						check: 'unlabelled',
-						where,
-						problem: `A ${b.kind === 'metric' ? 'number' : b.kind} has no title, so people can't tell what it shows.`,
-						fix: `upsert_page ${page.name}: give it a short title that says what it counts ("Bookings this week").`,
-					});
-			}
+		if (page.kind === 'dashboard' && first?.kind === 'markdown' && /^\s*#{1,3}\s+/.test(first.content))
+			add({
+				check: 'dashboard_redundant_heading',
+				where,
+				problem:
+					'It opens with a markdown heading right below the page title, duplicating the header and pushing key numbers down.',
+				fix: `upsert_page ${page.name}: remove the top markdown heading (the page label already renders as the title) and lead directly with metric tiles.`,
+			});
+		let duplicateNavViews = 0;
+		for (const c of cells) {
+			const b = c.block;
+			if (!b) continue;
+			if (page.kind === 'dashboard' && b.kind === 'view' && !b.selectParam && c.span < 12)
+				add({
+					check: 'dashboard_narrow_view',
+					where,
+					problem: `The embedded list “${b.title ?? b.view}” is in a narrow column (span ${c.span} of 12), which cramps its columns and toolbar.`,
+					fix: `upsert_page ${page.name}: give embedded list blocks full width (span 12), or replace duplicate lists with upsert_query metrics, charts, or a compact query table.`,
+				});
+			if (page.kind === 'dashboard' && b.kind === 'view' && !b.filter && !b.selectParam && navViews.has(b.view))
+				duplicateNavViews++;
+			if ((b.kind === 'chart' || b.kind === 'table' || b.kind === 'metric') && !b.title)
+				add({
+					check: 'unlabelled',
+					where,
+					problem: `A ${b.kind === 'metric' ? 'number' : b.kind} has no title, so people can't tell what it shows.`,
+					fix: `upsert_page ${page.name}: give it a short title that says what it counts ("Bookings this week").`,
+				});
+		}
+		if (duplicateNavViews >= 2)
+			add({
+				check: 'dashboard_duplicate_views',
+				where,
+				problem: `It embeds ${duplicateNavViews} unfiltered lists that are already in the navigation menu, adding clutter instead of new insight.`,
+				fix: `upsert_page ${page.name}: remove duplicate unfiltered view blocks (people already have them in the sidebar) and replace them with KPI metrics, charts, or a single focused filtered list.`,
+			});
 	}
 
 	const missingIcons = navItems(app.app.navigation).filter((i) => i.kind !== 'link' && !i.icon);

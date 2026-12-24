@@ -223,9 +223,9 @@ export function Grid({
 	const env = useRuntimeEnv();
 	const rt = resolved.recordType;
 	const view = resolved.view as ListViewDef;
-	// Ticked rows, for bulk actions.
+	// Ticked rows, for bulk actions (full-page lists only; embedded dashboard tables stay compact).
 	const bulk = bulkOptions(view, rt, env.runtime.actions ?? []);
-	const canTick = anyBulk(bulk);
+	const canTick = !embedded && anyBulk(bulk);
 	const [ticked, setTicked] = useState<Set<string>>(new Set());
 	const editor = useRecordEditor(rt, view.name);
 	const peek = usePeek();

@@ -128,6 +128,25 @@ const page: PageDef = {
 	},
 };
 
+const narrowEmbeddedPage: PageDef = {
+	id: 'pg_narrow_embedded',
+	name: 'narrow_embedded',
+	label: 'Split Dashboard',
+	path: '/narrow-embedded',
+	kind: 'dashboard',
+	layout: {
+		columns: 12,
+		rows: [
+			{
+				cells: [
+					{ block: { kind: 'view', view: 'booking_list', title: 'Left Bookings' }, span: 6 },
+					{ block: { kind: 'view', view: 'booking_list', title: 'Right Bookings' }, span: 6 },
+				],
+			},
+		],
+	},
+};
+
 const embeddedListPage: PageDef = {
 	id: 'pg_embedded_list',
 	name: 'embedded_list',
@@ -270,7 +289,7 @@ export function fixtureRuntime(theme?: AppTheme): AppRuntime {
 		roles: [],
 		recordTypes: { booking: rt },
 		views: { booking_list: v(views.list), booking_detail: v(views.detail), booking_form: v(views.form) },
-		pages: { overview: page, embedded_list: embeddedListPage },
+		pages: { overview: page, embedded_list: embeddedListPage, narrow_embedded: narrowEmbeddedPage },
 		members,
 		timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 		environment: 'production',

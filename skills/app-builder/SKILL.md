@@ -64,8 +64,11 @@ marked Lost needs a reason"), the calculated columns, what each list shows, and 
 8. **The app.** `create_app` with the data types it owns. It starts **private** (only the person). Then
    `set_navigation` with an icon on every item, and `set_theme` with the personality that fits (and the company's
    colour when you know it).
-9. **Dashboards**, when the person wants totals, trends or an overview: a summary per number or chart with
-   `upsert_query`, then `upsert_page` with the blocks (reference `dashboards`).
+9. **Dashboards**, when the person wants totals, trends or an overview: read reference `dashboards` first. Build real
+   summaries with `upsert_query`, then `upsert_page` leading Row 1 with 2–4 KPI `metric` tiles (`span: 3` or `4`) and
+   Row 2 with 1–2 `chart` blocks (`span: 6` or `12`) or a summary `table`. Never build a "dashboard" out of unfiltered
+   `view` blocks that duplicate the sidebar, never cram `view` blocks side-by-side (`span < 12`), and don't add a top
+   markdown heading duplicating the page title.
 10. **Automations & actions.** Follow "least power first" (reference `automations`):
    - Prefer **declarative buttons** (`upsert_action`) and **declarative workflows** (`upsert_workflow`) whenever the
      work updates fields, creates/deletes linked rows, reacts to record events (`changedFields` + `when`), sweeps
