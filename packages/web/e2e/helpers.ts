@@ -35,16 +35,22 @@ export async function settle(page: Page) {
 	// A link with a record open beside the list: the panel is loaded on its own and can arrive after the list.
 	if (new URL(page.url()).searchParams.has('open'))
 		await expect(page.getByRole('complementary', { name: 'Record' })).toBeVisible({ timeout: 10_000 });
-	// Let entrances finish (endless ones, like a loading shimmer, are left alone).
-	await page.evaluate(() =>
-		Promise.all(
-			document
-				.getAnimations()
-				.filter((a) => a.effect?.getComputedTiming().iterations !== Number.POSITIVE_INFINITY)
-				.map((a) => a.finished.catch(() => undefined)),
-		),
-	);
+	// Let lazy views mount and entrances finish (endless ones, like a loading shimmer, are left alone).
+	const waitAnimations = () =>
+		page.evaluate(async () => {
+			for (;;) {
+				const running = document
+					.getAnimations()
+					.filter(
+						(a) => a.playState !== 'finished' && a.effect?.getComputedTiming().iterations !== Number.POSITIVE_INFINITY,
+					);
+				if (!running.length) return;
+				await Promise.all(running.map((a) => a.finished.catch(() => undefined)));
+			}
+		});
+	await waitAnimations();
 	await page.waitForTimeout(100);
+	await waitAnimations();
 }
 
 /** The fake API's log of calls, and a way for "someone else" to change a record. */
