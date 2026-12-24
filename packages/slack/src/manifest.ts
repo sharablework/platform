@@ -4,10 +4,13 @@
  * Includes 2026 platform capabilities:
  * - Work Objects (`link_shared`, `entity_details_requested`)
  * - Standardized App Authentication (`features.user_connections`, `user_connection`, `user_connection_status_requested`)
- * - Agent Messaging Experience (`agent_view`) & App Home (`app_home_opened`)
+ * - App Home (`app_home_opened`) & lifecycle cleanup (`app_uninstalled`, `tokens_revoked`)
  * - Slackbot MCP Client (`mcp_servers` with `slack_identity_auth` + `mcp:connect` scope)
- * - Global & Message Shortcuts ("Open Sharable App", "Save to Sharable")
  */
+
+export function slackBotScopes(enableMcp = true): string[] {
+	return ['links:read', 'links:write', 'chat:write', 'bookmarks:write', ...(enableMcp ? ['mcp:connect'] : [])];
+}
 
 export interface SlackManifestOptions {
 	/** Public base URL where `@sharablework/slack` is mounted (e.g. `https://app.sharable.work/api/slack`). */
@@ -45,20 +48,6 @@ export function buildSlackManifest(opts: SlackManifestOptions): Record<string, u
 				display_name: name,
 				always_online: true,
 			},
-			shortcuts: [
-				{
-					name: 'Save to Sharable',
-					type: 'message',
-					callback_id: 'sharable_save_message',
-					description: 'Create a record in a Sharable app from this Slack message.',
-				},
-				{
-					name: 'Open Sharable App',
-					type: 'global',
-					callback_id: 'sharable_quick_create',
-					description: 'Quickly create a record or view a dashboard from any Sharable app.',
-				},
-			],
 			unfurl_domains: domains,
 			user_connections: {
 				is_enabled: true,
@@ -69,18 +58,7 @@ export function buildSlackManifest(opts: SlackManifestOptions): Record<string, u
 			redirect_urls: [`${base}/oauth/callback`],
 			...(opts.enterpriseManagedAuth ? { is_enterprise_managed_auth_supported: true } : {}),
 			scopes: {
-				bot: [
-					'links:read',
-					'links:write',
-					'chat:write',
-					'users:read',
-					'users:read.email',
-					'files:write',
-					'canvases:write',
-					'bookmarks:write',
-					'commands',
-					...(opts.enableMcp !== false ? ['mcp:connect'] : []),
-				],
+				bot: slackBotScopes(opts.enableMcp !== false),
 			},
 		},
 		settings: {
@@ -92,6 +70,8 @@ export function buildSlackManifest(opts: SlackManifestOptions): Record<string, u
 					'app_home_opened',
 					'user_connection',
 					'user_connection_status_requested',
+					'app_uninstalled',
+					'tokens_revoked',
 				],
 			},
 			interactivity: {

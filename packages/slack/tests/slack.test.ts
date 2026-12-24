@@ -1006,14 +1006,116 @@ describe('Zero-browser inline dashboards, lists, forms, Standardized Auth, and S
 		).text();
 		expect(ogPublic).toContain('Sales Pipeline Overview');
 
-		// 5. Manifest includes Work Objects, Standardized Auth, and Slackbot MCP
-		const manifest = (await (await app.fetch(new Request('http://localhost/manifest.json'))).json()) as Record<
-			string,
-			unknown
-		>;
-		expect((manifest.features as Record<string, unknown>).user_connections).toBeDefined();
+		// 5. Manifest includes Work Objects, Standardized Auth, Slackbot MCP, trimmed scopes, and lifecycle events
+		const manifest = (await (await app.fetch(new Request('http://localhost/manifest.json'))).json()) as {
+			features: Record<string, unknown>;
+			oauth_config: { scopes: { bot: string[] } };
+			settings: { event_subscriptions: { bot_events: string[] } };
+			mcp_servers?: unknown;
+		};
+		expect(manifest.features.user_connections).toBeDefined();
+		expect(manifest.features.shortcuts).toBeUndefined();
 		expect(manifest.mcp_servers).toBeDefined();
+		expect(manifest.oauth_config.scopes.bot).toEqual([
+			'links:read',
+			'links:write',
+			'chat:write',
+			'bookmarks:write',
+			'mcp:connect',
+		]);
+		expect(manifest.settings.event_subscriptions.bot_events).toContain('app_uninstalled');
+		expect(manifest.settings.event_subscriptions.bot_events).toContain('tokens_revoked');
+
+		// 6. `/install` requests the exact same scopes as `/manifest.json`
+		const installRes = await app.fetch(new Request('http://localhost/install'));
+		expect(installRes.status).toBe(302);
+		const installLoc = new URL(installRes.headers.get('location') ?? '');
+		expect(installLoc.searchParams.get('scope')).toBe(manifest.oauth_config.scopes.bot.join(','));
 		await flush();
+	});
+
+	it('cleans up installations and user links on app_uninstalled and tokens_revoked, and handles OAuth errors gracefully', async () => {
+		const { app, store, flush, seedDefaultInstallAndUser } = setupHarness();
+		await seedDefaultInstallAndUser();
+		await store.saveUserLink({
+			slackTeamId: 'T_MULTI',
+			slackUserId: 'U_BOB',
+			sharableUserId: 'u_bob',
+			sharableEmail: 'bob@acme.com',
+			sharableName: 'Bob',
+			sharableToken: 'tok_bob',
+			connectedAt: '2026-12-01T00:00:00Z',
+		});
+
+		// 1. tokens_revoked with oauth user IDs removes only those user links and keeps installation
+		const revUserRes = await app.fetch(
+			createSignedSlackReq(
+				'/events',
+				JSON.stringify({
+					type: 'event_callback',
+					team_id: 'T_MULTI',
+					event: { type: 'tokens_revoked', tokens: { oauth: ['U_BOB'], bot: [] } },
+				}),
+			),
+		);
+		expect(revUserRes.status).toBe(200);
+		await flush();
+		expect(await store.getUserLink('T_MULTI', 'U_BOB')).toBeUndefined();
+		expect(await store.getUserLink('T_MULTI', 'U_ALICE')).toBeDefined();
+		expect(await store.getInstallation({ teamId: 'T_MULTI' })).toBeDefined();
+
+		// 2. tokens_revoked with bot token removes installation
+		await app.fetch(
+			createSignedSlackReq(
+				'/events',
+				JSON.stringify({
+					type: 'event_callback',
+					team_id: 'T_MULTI',
+					event: { type: 'tokens_revoked', tokens: { bot: ['U_BOT'] } },
+				}),
+			),
+		);
+		await flush();
+		expect(await store.getInstallation({ teamId: 'T_MULTI' })).toBeUndefined();
+
+		// 3. app_uninstalled removes installation and all remaining user links for that workspace
+		await seedDefaultInstallAndUser();
+		await app.fetch(
+			createSignedSlackReq(
+				'/events',
+				JSON.stringify({
+					type: 'event_callback',
+					team_id: 'T_MULTI',
+					event: { type: 'app_uninstalled' },
+				}),
+			),
+		);
+		await flush();
+		expect(await store.getInstallation({ teamId: 'T_MULTI' })).toBeUndefined();
+		expect(await store.listUserLinks('T_MULTI')).toEqual([]);
+
+		// 4. OAuth callback renders a friendly 400 HTML error if Slack rejects oauth.v2.access
+		const failingStore = new MemorySlackStore();
+		const failingApp = createSlackExtension({
+			clientId: 'client_123',
+			clientSecret: 'secret_456',
+			signingSecret: SIGNING_SECRET,
+			sharableApiUrl: API_URL,
+			sharableWebUrl: WEB_URL,
+			extensionBaseUrl: EXT_URL,
+			store: failingStore,
+			slackFetch: async () =>
+				new Response(JSON.stringify({ ok: false, error: 'invalid_code' }), {
+					status: 200,
+					headers: { 'content-type': 'application/json' },
+				}),
+		});
+		await failingStore.putNonce('nonce_bad', { kind: 'slack_install' }, 600);
+		const cbRes = await failingApp.fetch(new Request('http://localhost/oauth/callback?code=bad&state=nonce_bad'));
+		expect(cbRes.status).toBe(400);
+		const cbHtml = await cbRes.text();
+		expect(cbHtml).toContain('invalid_code');
+		expect(cbHtml).toContain('/install');
 	});
 });
 

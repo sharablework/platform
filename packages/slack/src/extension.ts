@@ -28,7 +28,7 @@ import {
 	mapValidationErrorsToSlack,
 } from './forms.ts';
 import { compileListViewBlocks } from './lists.ts';
-import { buildSlackManifest } from './manifest.ts';
+import { buildSlackManifest, slackBotScopes } from './manifest.ts';
 import { handleSlackMcpRequest } from './mcp-bridge.ts';
 import { renderOpenGraphHtml } from './og.ts';
 import { SharableApiClient, SharableApiError } from './sharable-client.ts';
@@ -207,18 +207,7 @@ export function createSlackExtension(config: SlackExtensionConfig): Hono {
 	app.get('/install', async (c) => {
 		const nonce = randomBytes(18).toString('base64url');
 		await store.putNonce(nonce, { kind: 'slack_install' }, 600);
-		const scopes = [
-			'links:read',
-			'links:write',
-			'chat:write',
-			'users:read',
-			'users:read.email',
-			'files:write',
-			'canvases:write',
-			'bookmarks:write',
-			'commands',
-			'mcp:connect',
-		].join(',');
+		const scopes = slackBotScopes().join(',');
 		const url = new URL('https://slack.com/oauth/v2/authorize');
 		url.searchParams.set('client_id', config.clientId);
 		url.searchParams.set('scope', scopes);
@@ -235,12 +224,25 @@ export function createSlackExtension(config: SlackExtensionConfig): Hono {
 		const saved = await store.consumeNonce(state);
 		if (!saved || !code) return c.html('<h1>Invalid or expired installation state.</h1>', 400);
 
-		const oauth = await slack.oauthV2Access({
-			clientId: config.clientId,
-			clientSecret: config.clientSecret,
-			code,
-			redirectUri: `${extBase}/oauth/callback`,
-		});
+		let oauth: Awaited<ReturnType<SlackApiClient['oauthV2Access']>>;
+		try {
+			oauth = await slack.oauthV2Access({
+				clientId: config.clientId,
+				clientSecret: config.clientSecret,
+				code,
+				redirectUri: `${extBase}/oauth/callback`,
+			});
+		} catch (e) {
+			const msg = e instanceof SlackApiError ? e.code : 'oauth_failed';
+			return c.html(
+				`<!doctype html><html><body style="font-family:system-ui;padding:2rem;max-width:520px;margin:auto">` +
+					`<h2>Slack installation could not be completed</h2>` +
+					`<p>Slack returned <code>${escHtml(msg)}</code>. Please try installing again.</p>` +
+					`<p><a href="${escHtml(extBase)}/install">Retry installation</a></p>` +
+					`</body></html>`,
+				400,
+			);
+		}
 		const teamId = oauth.team?.id ?? oauth.enterprise?.id ?? '';
 		await store.saveInstallation({
 			teamId,
@@ -1033,6 +1035,31 @@ export function createSlackExtension(config: SlackExtensionConfig): Hono {
 					webUrl,
 				});
 				await slack.viewsPublish(inst.botToken, event.user, view);
+			});
+			return c.json({ ok: true });
+		}
+
+		if (eventType === 'app_uninstalled') {
+			runBg(async () => {
+				await store.deleteInstallation({ teamId, enterpriseId });
+				if (teamId) await store.deleteUserLinksForTeam(teamId);
+			});
+			return c.json({ ok: true });
+		}
+
+		if (eventType === 'tokens_revoked') {
+			const tokens = (event.tokens ?? {}) as { oauth?: unknown; bot?: unknown };
+			const revokedBots = Array.isArray(tokens.bot) ? tokens.bot.filter((x): x is string => typeof x === 'string') : [];
+			const revokedUsers = Array.isArray(tokens.oauth)
+				? tokens.oauth.filter((x): x is string => typeof x === 'string')
+				: [];
+			runBg(async () => {
+				if (revokedBots.length > 0) {
+					await store.deleteInstallation({ teamId, enterpriseId });
+				}
+				if (teamId) {
+					for (const uid of revokedUsers) await store.deleteUserLink(teamId, uid);
+				}
 			});
 			return c.json({ ok: true });
 		}

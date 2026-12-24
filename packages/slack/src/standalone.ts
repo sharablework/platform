@@ -17,7 +17,7 @@ async function main() {
 		throw new Error('SLACK_CLIENT_ID, SLACK_CLIENT_SECRET, and SLACK_SIGNING_SECRET are required.');
 	}
 	const sharableApiUrl = process.env.SHARABLE_API_URL ?? process.env.BETTER_AUTH_URL ?? 'http://localhost:4000';
-	const sharableWebUrl = process.env.SHARABLE_WEB_URL ?? process.env.SHARABLE_WEB_URL ?? 'http://localhost:5173';
+	const sharableWebUrl = process.env.SHARABLE_WEB_URL ?? 'http://localhost:5173';
 	const extensionBaseUrl = process.env.SLACK_EXTENSION_URL ?? `http://localhost:${port}`;
 
 	let pool: pg.Pool | undefined;

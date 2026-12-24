@@ -224,6 +224,10 @@ export class PostgresSlackStore implements SlackStore {
 		]);
 	}
 
+	async deleteUserLinksForTeam(slackTeamId: string): Promise<void> {
+		await this.query('delete from slack_ext_user_links where slack_team_id = $1', [slackTeamId]);
+	}
+
 	async listUserLinks(slackTeamId: string): Promise<SlackUserLink[]> {
 		const { rows } = await this.query<{
 			slack_team_id: string;

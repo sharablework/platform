@@ -458,8 +458,8 @@ The cloud host (`packages/platform-cloud/src/mail.ts`) sends transactional email
 - To enable SES on a cell: apply `deploy/bootstrap` first (adds `ses:SendEmail` to `sharable-workload-boundary`), then set `mail_from` (for example `no-reply@app.sharable.work`) in `<cell>.tfvars`. `deploy/modules/api/mail.tf` creates the SESv2 domain identity, configuration set (with bounce/complaint suppression), Route 53 Easy DKIM + custom MAIL FROM MX/SPF records, scoped task IAM policy (`ses:FromAddress` pinned to `mail_from`), and API container env vars.
 - While an AWS account is in the SES sandbox, verify recipient email addresses in SES or request SES production access in the cell's region.
 
-### Slack Extension — Current Status
-The Slack integration (`packages/slack`) supports embedded (`/api/slack/*`) and standalone modes via `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET`, and `SLACK_TOKEN_SECRET`, but is not yet provisioned in `deploy/` Terraform. Note that its `slack_ext_*` tables are currently created at startup via the app pool; on Aurora PostgreSQL 17 (where `sharable_app` lacks `CREATE` on `public`), pre-create those tables as `sharable_owner` or run Slack standalone with its own database.
+### Slack Extension
+The Slack integration (`packages/slack`) mounts embedded at `/api/slack/*` when `slack_client_id` is set in `<cell>.tfvars` (or `DEV_TFVARS`) and its three secrets exist in AWS Secrets Manager (`sharable/<cell>/slack-client-secret`, `sharable/<cell>/slack-signing-secret`, and `sharable/<cell>/slack-token-secret`). Its `slack_ext_*` tables (with bypass-only RLS) are created automatically by database migration `0036_slack.ts`. It can also be run standalone via `packages/slack/src/standalone.ts`.
 
 ---
 
