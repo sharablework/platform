@@ -7,6 +7,10 @@ region = "us-east-2"
 # domain_name    = "example.com"
 # hosted_zone_id = "Z0123456789ABCDEFGH"
 
+# Optional Amazon SES transactional email (sign-in links, codes, invitations).
+# Needs the bootstrap's Mail boundary statement applied first; uses hosted_zone_id for DKIM/SPF unless mail_hosted_zone_id is set.
+# mail_from = "no-reply@app.example.com"
+
 db_min_capacity                 = 0.5 # pg-boss polls every 2s, so 0.5 ACU avoids pause/resume churn
 db_max_capacity                 = 4
 enable_waf                      = true

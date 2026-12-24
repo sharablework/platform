@@ -742,7 +742,7 @@ resource "aws_ecs_task_definition" "api" {
       image        = var.image
       essential    = true
       portMappings = [{ containerPort = local.port, protocol = "tcp" }]
-      environment  = concat(local.environment, local.model_environment, local.functions_environment, local.builds_environment, local.sites_environment, local.long_runs_environment, local.salesforce_environment, local.github_environment, local.sheets_environment, local.stripe_environment, local.openai_environment)
+      environment  = concat(local.environment, local.model_environment, local.functions_environment, local.builds_environment, local.sites_environment, local.long_runs_environment, local.mail_environment, local.salesforce_environment, local.github_environment, local.sheets_environment, local.stripe_environment, local.openai_environment)
       secrets = concat([
         { name = "BETTER_AUTH_SECRET", valueFrom = aws_secretsmanager_secret.auth_secret.arn },
         { name = "SHARABLE_APP_DB_PASSWORD", valueFrom = var.db_app_password_secret_arn },

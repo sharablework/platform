@@ -309,6 +309,13 @@ data "aws_iam_policy_document" "workload_boundary" {
     ]
     resources = ["*"]
   }
+  # Transactional email on Amazon SES (§11.6.4): the API sends sign-in links, codes and invitations from the cell's
+  # verified address. Its own policy pins ses:FromAddress to that address and this cell's region and configuration set.
+  statement {
+    sid       = "Mail"
+    actions   = ["ses:SendEmail"]
+    resources = ["*"]
+  }
 }
 
 resource "aws_iam_policy" "workload_boundary" {

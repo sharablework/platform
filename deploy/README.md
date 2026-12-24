@@ -246,6 +246,23 @@ to serve `https://app.sharable.work`; once production exists, move dev to a `dev
 take `app.sharable.work`). The cell moves to `https://app.<domain>`, with an ACM certificate and TLS 1.2 or later.
 Changing the public URL signs everyone out, and MCP clients must sign in again.
 
+## Sending email (Amazon SES)
+
+Sign-in magic links, 6-digit email codes, invitations and access requests send through Amazon SES v2 (§11.6.4) when
+`mail_from` is set; without it, the cloud host falls back to the in-memory log-only outbox. To turn it on:
+
+1. Apply the bootstrap again by hand (`cd deploy/bootstrap && tofu plan -out=bootstrap.tfplan`, read it, `tofu apply
+   bootstrap.tfplan`): it adds a `Mail` statement (`ses:SendEmail`) to the workload boundary.
+2. Set `mail_from` in `dev.tfvars` (or the `DEV_TFVARS` Actions variable, e.g. `mail_from = "no-reply@app.sharable.work"`). By default OpenTofu
+   publishes Easy DKIM CNAMEs and a custom MAIL FROM (`mail.<domain>`) MX + SPF record in `hosted_zone_id` (set
+   `mail_hosted_zone_id` if the sender's domain lives in a different Route 53 zone), creates a configuration set with
+   bounce/complaint suppression, grants `ses:SendEmail` pinned to `mail_from`, and sets `SHARABLE_MAIL_FROM` and
+   `SHARABLE_MAIL_CONFIGURATION_SET` on the API task.
+3. **SES sandbox:** New AWS accounts start in the SES sandbox per region, where SES only delivers to verified recipient
+   addresses. Verify your own test recipient addresses in SES (`aws sesv2 create-email-identity --region us-east-2
+   --email-identity you@example.com` and click the link SES emails you), or request SES production access in the AWS
+   Console (**Amazon SES → Account dashboard → Request production access**) so any user can receive magic links.
+
 ## Long-running automations (Fargate)
 
 Automations that need more than Lambda's limit (scheduled, manual or event ones marked to run up to 4 hours) run as
@@ -365,14 +382,12 @@ These parts of §15 come later (the product's own gaps are in [docs/STATUS.md](.
 - an Envoy egress proxy in the VPC (customer code's calls go through the API's own egress route, which checks each
   host);
 - npm packages in customer code, through the CodeArtifact proxy (the proxy is created with `enable_builds`, unused);
-- SES email Terraform wiring (`MailPort` / `createSesMail` is implemented in `platform-cloud`, but SES identity, IAM
-  permissions and `SHARABLE_MAIL_FROM` are not wired in `deploy/` yet);
 - the OpenTelemetry collector;
 - cross-region backup copies, and the audit log's export to S3 with Object Lock;
 - CAPTCHA on public forms.
 
 Written but switched off until you set them (each section above says how): `enable_builds`, `enable_site_domains`,
-`enable_long_runs`, `public_rate_limit_per_5_minutes`, and `customer_kms_key_arn` for a new dedicated cell.
+`enable_long_runs`, `mail_from`, `public_rate_limit_per_5_minutes`, and `customer_kms_key_arn` for a new dedicated cell.
 
 If the dev database stops (an organisation policy has stopped it before), every deploy fails at "Release to dev" until
 it is started: `aws rds start-db-cluster --region us-east-2 --db-cluster-identifier sharable-dev`, then re-run the
