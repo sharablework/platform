@@ -25,7 +25,7 @@ import {
 	IconTable,
 	IconTimeline,
 } from '@tabler/icons-react';
-import { lazy, type ReactNode, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { formatSort, parseSort, sameSort, useAddress } from '../address.ts';
 import { DesignHandle, InspectHandle } from '../DesignHandle.tsx';
@@ -33,7 +33,7 @@ import { useRuntimeEnv } from '../env.tsx';
 import { arrange, useColumnPrefs } from './columns.ts';
 import { cardFieldsOf } from './data.ts';
 import { Grid } from './Grid.tsx';
-import { usePhone } from './phone.ts';
+import { useNarrowContainer, usePhone } from './phone.ts';
 import { DisplayMenu, FilterChips, FilterMenu } from './toolbar.tsx';
 
 const ExportButton = lazy(() => import('../actions/ExportButton.tsx').then((m) => ({ default: m.ExportButton })));
@@ -177,12 +177,16 @@ export function ListView({
 		get('mode') || sortRaw || prefs.hidden?.length || prefs.shown?.length || prefs.order?.length,
 	);
 	const phoneFields = useMemo(
-		() => (resolved.columns?.length ? (resolved.columns.slice(1, 4) as ResolvedField[]) : cardFieldsOf(rt)),
-		[resolved.columns, rt],
+		() =>
+			resolved.columns?.length ? (resolved.columns.slice(1, embedded ? 6 : 4) as ResolvedField[]) : cardFieldsOf(rt),
+		[resolved.columns, rt, embedded],
 	);
+	const sectionRef = useRef<HTMLElement>(null);
+	const narrow = useNarrowContainer(sectionRef, Boolean(embedded));
+	const compactLayout = phone || narrow;
 
 	return (
-		<section className="flex min-w-0 flex-col gap-3" aria-label={title ?? view.label}>
+		<section ref={sectionRef} className="@container flex min-w-0 flex-col gap-3" aria-label={title ?? view.label}>
 			<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
 				<div className="flex min-w-0 items-center gap-2">
 					<h2 className={embedded ? 'text-base font-semibold' : 'ui-title'}>{title ?? view.label}</h2>
@@ -190,13 +194,13 @@ export function ListView({
 					{!embedded && <DesignHandle target={{ kind: 'list', view: view.name }} label="Edit list" />}
 					{!embedded && <InspectHandle blockRef={`view:${view.name}`} label={title ?? view.label} />}
 				</div>
-				<div className="flex w-full items-center gap-1 sm:w-auto">
+				<div className="flex w-full min-w-0 flex-wrap items-center gap-1 @xl:w-auto @xl:flex-nowrap">
 					<SearchInput
 						aria-label={`Search ${rt.pluralLabel.toLowerCase()}`}
 						placeholder="Search"
 						value={searchText}
 						onChange={(e) => setSearchText(e.target.value)}
-						className="min-w-0 flex-1 sm:w-44 sm:flex-none [&_input]:h-8 [&_input]:text-[13px]"
+						className="min-w-24 flex-1 @xl:w-44 @xl:flex-none [&_input]:h-8 [&_input]:text-[13px]"
 					/>
 					{quickFilters.length > 0 && <FilterMenu fields={quickFilters} values={quick} set={setQuick} />}
 					<DisplayMenu
@@ -208,7 +212,7 @@ export function ListView({
 						sort={sort}
 						setSort={setSort}
 						columns={
-							mode === 'table' && !phone && columnState.visible.length + columnState.hidden.length > 1
+							mode === 'table' && !compactLayout && columnState.visible.length + columnState.hidden.length > 1
 								? {
 										all: [...columnState.visible, ...columnState.hidden],
 										visible: new Set(columnState.visible.map((c) => c.name)),
@@ -227,7 +231,7 @@ export function ListView({
 							address.set({ mode: undefined, sort: undefined });
 						}}
 					/>
-					{!env.source.base.startsWith('/api/admin/') && !phone && (
+					{!embedded && !env.source.base.startsWith('/api/admin/') && !phone && (
 						<Suspense fallback={null}>
 							<ExportButton base={env.source.base} recordType={rt.name} filter={filter} search={search} sort={sort} />
 						</Suspense>
@@ -242,6 +246,7 @@ export function ListView({
 								<Button
 									variant="primary"
 									size="sm"
+									className="shrink-0"
 									onClick={() => navigate(env.newPath(rt.name))}
 									data-inspect-action={createForm ? `view:${createForm.view.name}` : `view:${view.name}`}
 									data-inspect-label={btnLabel}
@@ -249,7 +254,7 @@ export function ListView({
 									data-inspect-focus="submit-button"
 								>
 									<IconPlus className="size-4" />
-									<span className="max-sm:sr-only">{btnLabel}</span>
+									<span className="sr-only @xl:not-sr-only">{btnLabel}</span>
 								</Button>
 							);
 						})()}
@@ -270,7 +275,7 @@ export function ListView({
 				clearAll={() => address.set(Object.fromEntries(quickFilters.map((f) => [`f.${f.name}`, undefined])))}
 			/>
 			{mode === 'table' &&
-				(phone ? (
+				(compactLayout ? (
 					<Suspense fallback={null}>
 						<PhoneList
 							rt={rt}
@@ -280,6 +285,7 @@ export function ListView({
 							highlight={highlight}
 							empty={empty}
 							fields={phoneFields}
+							embedded={embedded}
 						/>
 					</Suspense>
 				) : (

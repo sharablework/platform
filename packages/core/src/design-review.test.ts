@@ -149,4 +149,122 @@ describe('the design review (§7.9.9)', () => {
 		});
 		expect(r.findings.map((f) => f.check)).toEqual(['colour_meaning', 'colour_meaning']);
 	});
+
+	it('flags a dashboard with no summaries, redundant heading, narrow views, and duplicate nav lists', () => {
+		const r = reviewDesign({
+			app: {
+				id: 'a',
+				slug: 'budget',
+				name: 'Student Budgeting',
+				theme: { personality: 'calm' },
+				navigation: [
+					{ kind: 'page', page: 'dashboard', icon: 'dashboard' },
+					{ kind: 'view', view: 'expense_list', icon: 'cash' },
+					{ kind: 'view', view: 'income_list', icon: 'cash' },
+				],
+			},
+			recordTypes: {},
+			views: {},
+			pages: {
+				dashboard: {
+					id: 'pg_dash',
+					name: 'dashboard',
+					label: 'Budget Dashboard',
+					path: '/dashboard',
+					kind: 'dashboard',
+					layout: {
+						columns: 12,
+						rows: [
+							{
+								cells: [
+									{
+										span: 12,
+										block: { kind: 'markdown', content: '## Student Budget Dashboard\n\nTrack your spending.' },
+									},
+								],
+							},
+							{
+								cells: [
+									{ span: 6, block: { kind: 'view', view: 'expense_list', title: 'Expenses' } },
+									{ span: 6, block: { kind: 'view', view: 'income_list', title: 'Income' } },
+								],
+							},
+						],
+					},
+				},
+			},
+		});
+		expect(r.ok).toBe(false);
+		expect(r.findings.map((f) => f.check).sort()).toEqual(
+			[
+				'dashboard_duplicate_views',
+				'dashboard_narrow_view',
+				'dashboard_narrow_view',
+				'dashboard_no_summary',
+				'dashboard_redundant_heading',
+			].sort(),
+		);
+		for (const f of r.findings) expect(f.fix).toMatch(/^upsert_page/);
+	});
+
+	it('passes a real dashboard with KPIs, charts, and a full-width list or master-detail picker', () => {
+		const r = reviewDesign({
+			app: {
+				id: 'a',
+				slug: 'budget',
+				name: 'Student Budgeting',
+				theme: { personality: 'calm' },
+				navigation: [
+					{ kind: 'page', page: 'dashboard', icon: 'dashboard' },
+					{ kind: 'view', view: 'expense_list', icon: 'cash' },
+				],
+			},
+			recordTypes: {},
+			views: {},
+			pages: {
+				dashboard: {
+					id: 'pg_dash',
+					name: 'dashboard',
+					label: 'Budget Dashboard',
+					path: '/dashboard',
+					kind: 'dashboard',
+					layout: {
+						columns: 12,
+						rows: [
+							{
+								cells: [
+									{ span: 4, block: { kind: 'metric', query: 'total_spent', measure: 'sum', title: 'Total Spent' } },
+									{ span: 4, block: { kind: 'metric', query: 'total_income', measure: 'sum', title: 'Total Income' } },
+									{ span: 4, block: { kind: 'metric', query: 'expense_count', measure: 'n', title: 'Expenses' } },
+								],
+							},
+							{
+								cells: [
+									{
+										span: 4,
+										block: { kind: 'view', view: 'category_list', selectParam: 'category', title: 'Categories' },
+									},
+									{
+										span: 8,
+										block: {
+											kind: 'chart',
+											query: 'by_cat',
+											chart: 'bar',
+											x: 'category',
+											series: ['sum'],
+											title: 'Spending by category',
+										},
+									},
+								],
+							},
+							{
+								cells: [{ span: 12, block: { kind: 'view', view: 'expense_list', title: 'Recent expenses' } }],
+							},
+						],
+					},
+				},
+			},
+		});
+		expect(r).toEqual({ ok: true, findings: [], summary: 'Everything on the checklist looks right.' });
+	});
 });

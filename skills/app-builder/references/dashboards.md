@@ -31,6 +31,16 @@ Example, a sales dashboard: summaries `pipeline` (sum of amount, filter stage no
 (count grouped by stage) and `won_by_month` (sum of amount, filter stage Won, grouped by close date by month); then a
 page with a metric (span 3), a bar chart of deals by stage (span 9) and a line chart of won by month (span 12).
 
+## What makes a good dashboard (and what to avoid)
+
+A dashboard exists to answer questions the raw tables cannot answer at a glance (totals, breakdowns, trends, exceptions).
+
+- **Lead with KPIs (Row 1):** 2–4 `metric` tiles (`span: 3` or `4`) showing the headline numbers (e.g. Total Spent, Total Income, Budget Limit, Open Items).
+- **Follow with charts (Row 2):** 1–2 `chart` blocks (`span: 6`, `8`/`4`, or `12`) for breakdowns by category/status (`bar`, `donut`) and trends over time (`area`, `line`).
+- **Add a summary `table` or focused list (Row 3, optional):** if you include a `view` block, always give it full width (`span: 12`, except a master-detail `selectParam` picker) and prefer a focused `filter` (e.g. "Overdue" or "Needs review") rather than dumping unfiltered tables already in the sidebar.
+- **Never duplicate the page title:** `PageView` already renders `page.label` as the top heading — do not put a `#` or `##` markdown title block above Row 1.
+- **Never put raw `view` blocks side-by-side (`span: 6` + `span: 6`):** side-by-side tables cramp columns and duplicate the navigation views without summarising anything.
+
 ## Filters
 
 `upsert_page` with `filters: ["stage", "close_date", "owner"]` adds a filter bar. Each filter is a column; choosing a

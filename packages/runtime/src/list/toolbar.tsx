@@ -58,9 +58,9 @@ export function DisplayMenu<M extends string>({
 		<Popover>
 			<Tooltip label="Display">
 				<PopoverTrigger asChild>
-					<Button variant="ghost" size="sm" className="relative" aria-label="Display options">
+					<Button variant="ghost" size="sm" className="relative shrink-0" aria-label="Display options">
 						<IconAdjustmentsHorizontal className="size-4" />
-						<span className="max-sm:sr-only">Display</span>
+						<span className="sr-only @xl:not-sr-only">Display</span>
 						{changed && <Dot />}
 					</Button>
 				</PopoverTrigger>
@@ -178,9 +178,9 @@ export function FilterMenu({
 		<Popover>
 			<Tooltip label="Filter">
 				<PopoverTrigger asChild>
-					<Button variant="ghost" size="sm" className="relative" aria-label="Filter">
+					<Button variant="ghost" size="sm" className="relative shrink-0" aria-label="Filter">
 						<IconFilter className="size-4" />
-						<span className="max-sm:sr-only">Filter</span>
+						<span className="sr-only @xl:not-sr-only">Filter</span>
 						{active && <Dot />}
 					</Button>
 				</PopoverTrigger>

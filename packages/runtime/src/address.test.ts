@@ -144,6 +144,7 @@ const LOCAL_STATE: Record<string, string> = {
 	'record/LifecycleBar.tsx:requesting': 'approval request modal open for a lifecycle transition',
 	'record/LifecycleBar.tsx:deciding': 'approve or reject confirmation modal open',
 	'record/LifecycleBar.tsx:note': 'optional note being typed for an approval request or decision',
+	'list/phone.ts:narrow': 'measured container width of an embedded list block, for responsive layout',
 	'page/DesignGrid.tsx:local': 'a block just moved or resized, shown until the saved page arrives',
 	'page/DesignGrid.tsx:resizing': 'a block being resized',
 	'page/DesignGrid.tsx:dragging': 'a block being dragged',

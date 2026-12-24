@@ -30,19 +30,19 @@ const DesignGrid = lazy(() => import('./DesignGrid.tsx'));
 const spanClass = (span: number) =>
 	(
 		({
-			1: 'sm:col-span-1',
-			2: 'sm:col-span-2',
-			3: 'sm:col-span-3',
-			4: 'sm:col-span-4',
-			5: 'sm:col-span-5',
-			6: 'sm:col-span-6',
-			7: 'sm:col-span-7',
-			8: 'sm:col-span-8',
-			9: 'sm:col-span-9',
-			10: 'sm:col-span-10',
-			11: 'sm:col-span-11',
+			1: '@xl:col-span-1',
+			2: '@xl:col-span-2',
+			3: '@xl:col-span-3',
+			4: '@xl:col-span-4',
+			5: '@xl:col-span-5',
+			6: '@xl:col-span-6',
+			7: '@xl:col-span-7',
+			8: '@xl:col-span-8',
+			9: '@xl:col-span-9',
+			10: '@xl:col-span-10',
+			11: '@xl:col-span-11',
 		}) as Record<number, string>
-	)[span] ?? 'sm:col-span-12';
+	)[span] ?? '@xl:col-span-12';
 
 export function PageView({ page }: { page: PageDef }) {
 	useEffect(() => {
@@ -81,7 +81,7 @@ export function PageView({ page }: { page: PageDef }) {
 		);
 	let index = 0;
 	return (
-		<div className="flex flex-col gap-4">
+		<div className="@container flex flex-col gap-4">
 			{header}
 			<PageFilters page={page}>
 				{env.design ? (
@@ -98,7 +98,7 @@ export function PageView({ page }: { page: PageDef }) {
 							/>
 						)}
 						{page.layout.rows.map((row, ri) => (
-							<div key={`r-${ri}`} className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+							<div key={`r-${ri}`} className="grid grid-cols-1 gap-4 @xl:grid-cols-12">
 								{row.cells.map((cell, ci) => (
 									<Reveal key={`c-${ri}-${ci}`} index={index++} className={cn('min-w-0', spanClass(cell.span))}>
 										{cell.block ? (

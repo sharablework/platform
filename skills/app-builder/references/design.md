@@ -52,7 +52,8 @@ Add the other modes that make sense; people switch between them.
 
 ## Dashboards
 
-- Lead with the number that matters most, top left; then the trend; then the breakdown; then the list to act on.
+- Lead with 2–4 KPI `metric` tiles (`span: 3` or `4`) in Row 1, top left; then 1–2 `chart` blocks (`span: 6` or `12`) for trends and breakdowns; then an optional full-width (`span: 12`) summary `table` or focused filtered list to act on.
+- Never make a dashboard with no `metric` or `chart` blocks, never embed multiple unfiltered lists already in the sidebar, never place non-picker `view` blocks in narrow spans (`span < 12`), and never add a top markdown heading that repeats the page title.
 - Give every number, chart and table a short title that says what it counts ("Bookings this week").
 - Compare a number with the previous period when people will ask "is that good?" (`compare`).
 

@@ -1322,10 +1322,44 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'upsert_query',
 			title: 'Create or change a summary',
 			description:
-				'A summary (query): recordType, optional joins: [{via: "<single_reference_field>", as?: "<alias>"}] for cross-table SQL joins (e.g. joins: [{via: "account"}], groupBy: [{field: "account.tier"}] — always use joins instead of grouping by computed lookup fields), filter, groupBy, measures (count, countDistinct, sum, avg, min, max), sort, limit.',
+				'Create or update a summary query for dashboard KPI metrics, charts, and summary tables. Pass `recordType` and `measures` (e.g. `[{name: "total", fn: "sum", field: "amount"}]` or `[{name: "n", fn: "count"}]`), plus optional `groupBy` (for charts/tables, with optional `bucket`: day|week|month|quarter|year), `joins: [{via: "<single_reference_field>", as?: "<alias>"}]` (cross-table SQL joins — always use joins instead of grouping by computed lookup fields), `filter`, `sort`, and `limit`.',
 			servers: ['builder'],
 			destructive: true,
-			input: { workspace: ws, name: z.string(), changes: z.record(z.string(), z.unknown()) },
+			input: {
+				workspace: ws,
+				name: z.string().describe('lower_snake_case query name, e.g. expenses_by_category'),
+				changes: z
+					.object({
+						recordType: z.string().optional().describe('Data type name to summarise, e.g. "expense"'),
+						measures: z
+							.array(
+								z.object({
+									name: z.string().describe('lower_snake_case measure name, e.g. "total" or "count"'),
+									fn: z.enum(['count', 'countDistinct', 'sum', 'avg', 'min', 'max']),
+									field: z.string().optional().describe('Column name (omit for count)'),
+								}),
+							)
+							.optional()
+							.describe('Aggregations to compute'),
+						groupBy: z
+							.array(
+								z.object({
+									field: z.string().describe('Column name (or "<alias>.<field>" for a joined table)'),
+									bucket: z.enum(['day', 'week', 'month', 'quarter', 'year']).optional(),
+								}),
+							)
+							.optional()
+							.describe('Grouping dimensions for charts and summary tables'),
+						joins: z
+							.array(z.object({ via: z.string(), as: z.string().optional() }))
+							.optional()
+							.describe('Single-cardinality reference joins'),
+						filter: z.record(z.string(), z.unknown()).optional(),
+						sort: z.array(z.object({ field: z.string(), direction: z.enum(['asc', 'desc']) })).optional(),
+						limit: z.number().int().positive().optional(),
+					})
+					.passthrough(),
+			},
 			async run(ctx, a) {
 				return definitionWrite(core, ctx, 'query', a.name, a.changes);
 			},
@@ -1377,12 +1411,12 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'upsert_page',
 			title: 'Create or change a dashboard',
 			description:
-				'A page of blocks, such as a dashboard, added to the app and its menu. Optional `parameters: [{name, label, type, options?}]` add a filter bar and enable interactive cross-filtering. Blocks, in reading order: ' +
-				'{kind:"metric", query, measure, format?, title} a number; {kind:"chart", query, chart: bar|line|area|pie|donut, ' +
+				'A page of blocks, such as a dashboard, added to the app and its menu. A dashboard MUST summarise data rather than duplicate sidebar lists: lead Row 1 with 2–4 KPI `metric` tiles (span 3 or 4 each), then Row 2 with 1–2 `chart` blocks (span 6 or 12) or a query `table` (span 6 or 12). Never put a redundant markdown heading at the top (the page `label` already renders as the heading), never embed multiple unfiltered `view` blocks already in the sidebar, and give any `view` block full width (`span: 12`, except a master-detail `selectParam` picker). Make each summary query first with `upsert_query`. ' +
+				'Optional `parameters: [{name, label, type, options?}]` add a filter bar and enable interactive cross-filtering. Blocks, in reading order: ' +
+				'{kind:"metric", query, measure, format?, title} a KPI number; {kind:"chart", query, chart: bar|line|area|pie|donut, ' +
 				'x: the group field (e.g. "stage" or joined "account.tier"), series: [measure names], selectParam?: "<paramName>" (clicking a bar/slice toggles that page parameter to cross-filter every block), title}; {kind:"table", query, title} the query as a table; ' +
-				'{kind:"view", view: a list view, selectParam?: "<paramName>", filter?, title?}; {kind:"form", formView: a form view, title?} a form to add a record; {kind:"markdown", content}. Make each block\'s query first ' +
-				'with upsert_query. Rows hold 12 columns: span 3 is a quarter, 6 a half, 12 the full width. Numbers and ' +
-				'charts only ever count what the person looking can see.',
+				'{kind:"view", view: a list view, selectParam?: "<paramName>", filter?, title?} (span 12, ideally filtered to actionable items); {kind:"form", formView: a form view, title?} a form to add a record; {kind:"markdown", content}. ' +
+				'Rows hold 12 columns: span 3 is a quarter, 4 a third, 6 a half, 12 the full width. Numbers and charts only ever count what the person looking can see.',
 			servers: ['builder'],
 			destructive: true,
 			input: {
