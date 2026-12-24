@@ -1,6 +1,7 @@
 export * from './app.ts';
 export * from './auth.ts';
 export * from './billing/index.ts';
+export type { FeedbackOpsConfig } from './feedback-routes.ts';
 export * from './link-session.ts';
 export { builderTools } from './mcp/builder.ts';
 export type { ToolContext } from './mcp/common.ts';

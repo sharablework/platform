@@ -19,12 +19,22 @@ const ISSUE_TAGS: { tag: TelemetryFeedbackTag; label: string }[] = [
 	{ tag: 'hit_limit', label: 'Hit a limit' },
 ];
 
-export function MicroFeedbackBar({ ws, turnKey }: { ws: string; turnKey: string }) {
+export function MicroFeedbackBar({
+	ws,
+	turnKey,
+	onShareSession,
+}: {
+	ws: string;
+	turnKey: string;
+	onShareSession?: (initialTag?: TelemetryFeedbackTag) => void;
+}) {
 	const [state, setState] = useState<'idle' | 'picking' | 'sent'>('idle');
+	const [lastTag, setLastTag] = useState<TelemetryFeedbackTag | undefined>(undefined);
 	const [submitting, setSubmitting] = useState(false);
 
 	useEffect(() => {
 		setState('idle');
+		setLastTag(undefined);
 		setSubmitting(false);
 	}, [turnKey]);
 
@@ -33,6 +43,7 @@ export function MicroFeedbackBar({ ws, turnKey }: { ws: string; turnKey: string 
 		setSubmitting(true);
 		try {
 			await api.post(`/api/admin/v1/w/${ws}/telemetry/feedback`, { tag });
+			setLastTag(tag);
 			setState('sent');
 		} catch {
 			// Feedback is best-effort and must never interrupt the maker.
@@ -44,9 +55,16 @@ export function MicroFeedbackBar({ ws, turnKey }: { ws: string; turnKey: string 
 
 	if (state === 'sent') {
 		return (
-			<Text size="xs" c="dimmed" mt={2}>
-				Thanks — recorded as an anonymous signal.
-			</Text>
+			<Group gap={8} mt={2} align="center">
+				<Text size="xs" c="dimmed">
+					Thanks — recorded as an anonymous signal.
+				</Text>
+				{onShareSession && lastTag && lastTag !== 'helpful' && (
+					<Button size="compact-xs" variant="subtle" px={4} onClick={() => onShareSession(lastTag)}>
+						Share session details…
+					</Button>
+				)}
+			</Group>
 		);
 	}
 
@@ -67,6 +85,11 @@ export function MicroFeedbackBar({ ws, turnKey }: { ws: string; turnKey: string 
 						{item.label}
 					</Button>
 				))}
+				{onShareSession && (
+					<Button size="compact-xs" variant="subtle" onClick={() => onShareSession()}>
+						Share session…
+					</Button>
+				)}
 				<Button size="compact-xs" variant="subtle" color="gray" onClick={() => setState('idle')}>
 					Cancel
 				</Button>

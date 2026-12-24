@@ -8,6 +8,7 @@ import {
 	authUrls,
 	type BillingConfig,
 	createServer,
+	type FeedbackOpsConfig,
 	migrateAuth,
 	type RateLimits,
 	type Server,
@@ -40,6 +41,8 @@ export async function startTestEnv(
 		slack?: AppSlackMount;
 		/** Optional Stripe platform billing config (disabled by default so existing tests stay unmetered). */
 		billing?: BillingConfig;
+		/** Optional operator auth config for `/api/ops/v1/feedback`. */
+		ops?: FeedbackOpsConfig;
 	} = {},
 ): Promise<TestEnv> {
 	const container = await new PostgreSqlContainer('postgres:17-alpine')
@@ -72,6 +75,7 @@ export async function startTestEnv(
 		...(opts.github ? { github: opts.github } : {}),
 		...(opts.slack ? { slack: opts.slack } : {}),
 		...(opts.billing ? { billing: opts.billing } : {}),
+		...(opts.ops ? { ops: opts.ops } : {}),
 		rateLimits: opts.rateLimits ?? false,
 	});
 	let http: ReturnType<typeof serve> | undefined;

@@ -22,6 +22,7 @@ import { type AppSlackMount, createApp } from './app.ts';
 import { type AuthOptions, authUrls, createAuth } from './auth.ts';
 import { type BillingConfig, billingConfigFromEnv } from './billing/index.ts';
 import { connectorsFromEnv, mergeConnectorsPorts } from './connectors.ts';
+import type { FeedbackOpsConfig } from './feedback-routes.ts';
 
 export interface ServerOptions {
 	config?: DatabaseConfig;
@@ -45,6 +46,8 @@ export interface ServerOptions {
 	connectors?: ConnectorsPort;
 	/** Optional Stripe platform billing config (defaults to STRIPE_* env vars; disabled when STRIPE_SECRET_KEY is unset). */
 	billing?: BillingConfig;
+	/** Optional operator auth overrides for `/api/ops/v1/feedback` (`SHARABLE_OPS_TOKEN` / `SHARABLE_OPERATOR_EMAILS`). */
+	ops?: FeedbackOpsConfig;
 }
 
 export function createServer(opts: ServerOptions = {}) {
@@ -107,6 +110,7 @@ export function createServer(opts: ServerOptions = {}) {
 				Number(process.env.SHARABLE_ANONYMOUS_RATE_LIMIT_PER_MINUTE) || DEFAULT_RATE_LIMITS.anonymousPerMinute,
 		},
 		...(slack ? { slack } : {}),
+		...(opts.ops ? { ops: opts.ops } : {}),
 		billing,
 	});
 	return {

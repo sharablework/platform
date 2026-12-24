@@ -40,6 +40,7 @@ export type IdPrefix =
 	| 'run'
 	| 'con' // connection
 	| 'adm' // admin setup request
+	| 'fb' // session feedback submission
 	| 'def'; // generic definition
 
 export function newId(prefix: IdPrefix, now: number = Date.now()): string {

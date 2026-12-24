@@ -39,6 +39,7 @@ import { ProposalsService } from './proposals.ts';
 import { RecordFilesService } from './record-files.ts';
 import { RecordsService } from './records/service.ts';
 import { SecretsService } from './secrets.ts';
+import { SessionFeedbackService } from './session-feedback.ts';
 import { SharesService } from './shares.ts';
 import { attachPeople, SharingService } from './sharing.ts';
 import { SitesService } from './sites.ts';
@@ -88,6 +89,7 @@ export * from './record-files.ts';
 export { accessFor, admitted, appRecordTypes, isAppBuilder, rolesOf } from './records/access.ts';
 export * from './records/service.ts';
 export * from './secrets.ts';
+export * from './session-feedback.ts';
 export * from './shares.ts';
 export * from './sharing.ts';
 export * from './sharing-mail.ts';
@@ -167,6 +169,8 @@ export interface Core {
 	adminRequests: AdminRequestsService;
 	/** Secrets for code, and the egress proxy (§9.3). */
 	secrets: SecretsService;
+	/** Opt-in session feedback submissions for platform review and triage. */
+	sessionFeedback: SessionFeedbackService;
 }
 
 export interface CoreOptions {
@@ -275,6 +279,8 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 			connections.forget(ws);
 		},
 	});
+	const apps = new AppsService(db, records, load);
+	const sessionFeedback = new SessionFeedbackService(db, host.blobs, apps, definitions);
 	return {
 		db,
 		host,
@@ -293,7 +299,8 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 		sites: new SitesService(db, host, opts.reservedDomains ?? []),
 		definitions,
 		records,
-		apps: new AppsService(db, records, load),
+		apps,
+		sessionFeedback,
 		appDelete,
 		versions,
 		collaboration: new CollaborationService(db, definitions, versions),

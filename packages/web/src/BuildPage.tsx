@@ -45,6 +45,7 @@ import {
 	IconLayoutSidebarLeftCollapse,
 	IconLayoutSidebarLeftExpand,
 	IconMessageCircle,
+	IconMessageReport,
 	IconPalette,
 	IconPaperclip,
 	IconPlugConnected,
@@ -80,6 +81,7 @@ import { clearPendingPrompt } from './pending-prompt.ts';
 import { canBuild, useMe } from './session.tsx';
 import { Markdown } from './studio/Markdown.tsx';
 import { MicroFeedbackBar } from './studio/MicroFeedbackBar.tsx';
+import { SessionFeedbackModal } from './studio/SessionFeedbackModal.tsx';
 import { TopBreadcrumb, WorkspaceLogoLink, WorkspaceNav } from './WorkspaceChrome.tsx';
 
 interface Step {
@@ -233,6 +235,7 @@ export function BuildPage() {
 	const pendingRefreshRef = useRef(false);
 	const [preview, setPreview] = useState<PreviewState | null>(null);
 	const [activeScreen, setActiveScreen] = useState<ActiveScreenInfo | undefined>();
+	const [feedbackModal, setFeedbackModal] = useState<{ open: boolean; initialTag?: string }>({ open: false });
 	const [latestTrail, setLatestTrail] = useState<LiveTrailPulse | undefined>();
 	const [jumpRequest, setJumpRequest] = useState<InspectJumpRequest | undefined>();
 
@@ -704,6 +707,17 @@ export function BuildPage() {
 											</ActionIcon>
 										</Tooltip>
 									)}
+									<Tooltip label="Share session feedback" openDelay={300}>
+										<ActionIcon
+											variant="subtle"
+											color="gray"
+											size="sm"
+											aria-label="Share session feedback"
+											onClick={() => setFeedbackModal({ open: true })}
+										>
+											<IconMessageReport size={16} />
+										</ActionIcon>
+									</Tooltip>
 									<Tooltip label="Collapse chat panel" openDelay={300}>
 										<ActionIcon
 											variant="subtle"
@@ -832,7 +846,11 @@ export function BuildPage() {
 														<Loader size="xs" type="dots" />
 													)}
 													{!busy && i === items.length - 1 && (item.text || item.steps.length > 0) && (
-														<MicroFeedbackBar ws={ws} turnKey={`${conversation ?? 'draft'}:${i}`} />
+														<MicroFeedbackBar
+															ws={ws}
+															turnKey={`${conversation ?? 'draft'}:${i}`}
+															onShareSession={(tag) => setFeedbackModal({ open: true, initialTag: tag })}
+														/>
 													)}
 												</Stack>
 											),
@@ -1139,6 +1157,16 @@ export function BuildPage() {
 					)}
 				</Paper>
 			</Stack>
+			<SessionFeedbackModal
+				opened={feedbackModal.open}
+				onClose={() => setFeedbackModal({ open: false })}
+				ws={ws}
+				appSlug={app}
+				conversationId={conversation}
+				activeScreen={activeScreen as unknown as Record<string, unknown> | undefined}
+				previewEl={frame.current}
+				initialTag={feedbackModal.initialTag}
+			/>
 		</Group>
 	);
 }
