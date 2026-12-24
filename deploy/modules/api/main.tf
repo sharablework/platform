@@ -161,6 +161,12 @@ variable "github_app_slug" {
   default     = ""
 }
 
+variable "slack_client_id" {
+  description = "Client ID of the Sharable Slack App; its client secret, signing secret, and token encryption secret live in Secrets Manager (deploy/README.md). Empty: no Slack extension."
+  type        = string
+  default     = ""
+}
+
 variable "enable_stripe_billing" {
   description = "Enable Stripe platform subscription billing. When true, reads SSM Parameter Store (SecureString) /sharable/<cell>/stripe-secret-key and /sharable/<cell>/stripe-webhook-secret."
   type        = bool
@@ -217,6 +223,22 @@ data "aws_secretsmanager_secret" "google" {
 data "aws_secretsmanager_secret" "airtable" {
   count = var.airtable_client_id == "" ? 0 : 1
   name  = "sharable/${trimprefix(var.name, "sharable-")}/airtable-client-secret"
+}
+
+# Slack extension secrets, created by a person in Secrets Manager (deploy/README.md).
+data "aws_secretsmanager_secret" "slack_client_secret" {
+  count = var.slack_client_id == "" ? 0 : 1
+  name  = "sharable/${trimprefix(var.name, "sharable-")}/slack-client-secret"
+}
+
+data "aws_secretsmanager_secret" "slack_signing_secret" {
+  count = var.slack_client_id == "" ? 0 : 1
+  name  = "sharable/${trimprefix(var.name, "sharable-")}/slack-signing-secret"
+}
+
+data "aws_secretsmanager_secret" "slack_token_secret" {
+  count = var.slack_client_id == "" ? 0 : 1
+  name  = "sharable/${trimprefix(var.name, "sharable-")}/slack-token-secret"
 }
 
 data "aws_ssm_parameter" "stripe_secret_key" {
@@ -314,7 +336,7 @@ resource "aws_iam_role" "execution" {
 
 data "aws_iam_policy_document" "execution" {
   for_each = {
-    api     = concat([aws_secretsmanager_secret.auth_secret.arn, var.db_app_password_secret_arn], data.aws_secretsmanager_secret.salesforce[*].arn, data.aws_secretsmanager_secret.github[*].arn, data.aws_secretsmanager_secret.google[*].arn, data.aws_secretsmanager_secret.airtable[*].arn)
+    api     = concat([aws_secretsmanager_secret.auth_secret.arn, var.db_app_password_secret_arn], data.aws_secretsmanager_secret.salesforce[*].arn, data.aws_secretsmanager_secret.github[*].arn, data.aws_secretsmanager_secret.google[*].arn, data.aws_secretsmanager_secret.airtable[*].arn, data.aws_secretsmanager_secret.slack_client_secret[*].arn, data.aws_secretsmanager_secret.slack_signing_secret[*].arn, data.aws_secretsmanager_secret.slack_token_secret[*].arn)
     migrate = [var.db_master_secret_arn, var.db_app_password_secret_arn]
   }
   statement {
@@ -721,6 +743,12 @@ locals {
     [for s in data.aws_ssm_parameter.stripe_secret_key : { name = "STRIPE_SECRET_KEY", valueFrom = s.arn }],
     [for s in data.aws_ssm_parameter.stripe_webhook_secret : { name = "STRIPE_WEBHOOK_SECRET", valueFrom = s.arn }],
   )
+  slack_environment = var.slack_client_id == "" ? [] : [{ name = "SLACK_CLIENT_ID", value = var.slack_client_id }]
+  slack_secrets = concat(
+    [for s in data.aws_secretsmanager_secret.slack_client_secret : { name = "SLACK_CLIENT_SECRET", valueFrom = s.arn }],
+    [for s in data.aws_secretsmanager_secret.slack_signing_secret : { name = "SLACK_SIGNING_SECRET", valueFrom = s.arn }],
+    [for s in data.aws_secretsmanager_secret.slack_token_secret : { name = "SLACK_TOKEN_SECRET", valueFrom = s.arn }],
+  )
 }
 
 resource "aws_ecs_task_definition" "api" {
@@ -742,11 +770,11 @@ resource "aws_ecs_task_definition" "api" {
       image        = var.image
       essential    = true
       portMappings = [{ containerPort = local.port, protocol = "tcp" }]
-      environment  = concat(local.environment, local.model_environment, local.functions_environment, local.builds_environment, local.sites_environment, local.long_runs_environment, local.mail_environment, local.salesforce_environment, local.github_environment, local.sheets_environment, local.stripe_environment, local.openai_environment)
+      environment  = concat(local.environment, local.model_environment, local.functions_environment, local.builds_environment, local.sites_environment, local.long_runs_environment, local.mail_environment, local.salesforce_environment, local.github_environment, local.sheets_environment, local.stripe_environment, local.openai_environment, local.slack_environment)
       secrets = concat([
         { name = "BETTER_AUTH_SECRET", valueFrom = aws_secretsmanager_secret.auth_secret.arn },
         { name = "SHARABLE_APP_DB_PASSWORD", valueFrom = var.db_app_password_secret_arn },
-      ], local.salesforce_secrets, local.github_secrets, local.sheets_secrets, local.stripe_secrets)
+      ], local.salesforce_secrets, local.github_secrets, local.sheets_secrets, local.stripe_secrets, local.slack_secrets)
       stopTimeout = 30
       logConfiguration = {
         logDriver = "awslogs"

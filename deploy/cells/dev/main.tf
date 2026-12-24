@@ -118,6 +118,7 @@ module "api" {
   airtable_client_id    = var.airtable_client_id
   github_app_id         = var.github_app_id
   github_app_slug       = var.github_app_slug
+  slack_client_id       = var.slack_client_id
   enable_stripe_billing = var.enable_stripe_billing
   stripe_price_ids      = var.stripe_price_ids
   openai_apps_challenge = var.openai_apps_challenge

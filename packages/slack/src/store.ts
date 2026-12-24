@@ -14,6 +14,7 @@ export interface SlackStore {
 	saveUserLink(link: SlackUserLink): Promise<void>;
 	getUserLink(slackTeamId: string, slackUserId: string): Promise<SlackUserLink | undefined>;
 	deleteUserLink(slackTeamId: string, slackUserId: string): Promise<void>;
+	deleteUserLinksForTeam(slackTeamId: string): Promise<void>;
 	listUserLinks(slackTeamId: string): Promise<SlackUserLink[]>;
 
 	// Single-use nonces for OAuth / Standardized Auth flows
@@ -70,6 +71,12 @@ export class MemorySlackStore implements SlackStore {
 
 	async deleteUserLink(slackTeamId: string, slackUserId: string): Promise<void> {
 		this.userLinks.delete(`${slackTeamId}:${slackUserId}`);
+	}
+
+	async deleteUserLinksForTeam(slackTeamId: string): Promise<void> {
+		for (const [key, link] of this.userLinks) {
+			if (link.slackTeamId === slackTeamId) this.userLinks.delete(key);
+		}
 	}
 
 	async listUserLinks(slackTeamId: string): Promise<SlackUserLink[]> {

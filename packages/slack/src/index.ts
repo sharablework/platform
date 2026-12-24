@@ -19,7 +19,7 @@ export {
 	mapValidationErrorsToSlack,
 } from './forms.ts';
 export { compileListViewBlocks } from './lists.ts';
-export { buildSlackManifest, type SlackManifestOptions } from './manifest.ts';
+export { buildSlackManifest, type SlackManifestOptions, slackBotScopes } from './manifest.ts';
 export { handleSlackMcpRequest } from './mcp-bridge.ts';
 export { renderOpenGraphHtml } from './og.ts';
 export { type ListRecordsRequest, SharableApiClient, SharableApiError } from './sharable-client.ts';

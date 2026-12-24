@@ -109,6 +109,12 @@ variable "github_app_slug" {
   default     = ""
 }
 
+variable "slack_client_id" {
+  description = "Client ID of the Sharable Slack App; its secrets are in Secrets Manager (deploy/README.md)."
+  type        = string
+  default     = ""
+}
+
 variable "customer_kms_key_arn" {
   description = "A customer-managed KMS key for a dedicated cell; null (the default) creates the cell's own key. Set only when creating a cell."
   type        = string

@@ -216,6 +216,21 @@ every two minutes (and on **Check GitHub now**) and merges new commits into the 
 changed on both sides wait in the Files tab for a choice. This polls with the App's own token, so the App needs no
 webhook and no new permission.
 
+## Connecting Slack
+
+1. Create a Slack App at api.slack.com/apps using the manifest from `packages/slack/src/manifest.ts` (or `GET <public URL>/api/slack/manifest.json` once mounted). Copy its **Client ID**, **Client Secret**, and **Signing Secret**.
+2. Put the three secrets in Secrets Manager as plaintext strings (never in git or `.tfvars`):
+   ```sh
+   aws secretsmanager create-secret --region us-east-2 \
+     --name sharable/dev/slack-client-secret --secret-string '<client secret>'
+   aws secretsmanager create-secret --region us-east-2 \
+     --name sharable/dev/slack-signing-secret --secret-string '<signing secret>'
+   aws secretsmanager create-secret --region us-east-2 \
+     --name sharable/dev/slack-token-secret --secret-string "$(openssl rand -hex 32)"
+   ```
+3. Set `slack_client_id = "<client id>"` in `dev.tfvars` (and the `DEV_TFVARS` Actions variable) and run `Deploy dev`.
+4. Back in api.slack.com/apps → **Event Subscriptions**, verify `<public URL>/api/slack/events`, then activate distribution under **Manage Distribution**.
+
 ## Enabling Stripe platform billing
 
 Platform subscriptions (Pro, Business, and recurring add-ons) are off by default so local dev and self-hosted instances

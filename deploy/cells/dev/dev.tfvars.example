@@ -23,3 +23,4 @@ enable_functions                = true
 # airtable_client_id   = ""
 # github_app_id        = ""
 # github_app_slug      = ""
+# slack_client_id      = ""
