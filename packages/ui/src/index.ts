@@ -98,7 +98,7 @@ export { RangeSlider, Slider } from './components/slider.tsx';
 export { SignaturePad, TagInput } from './components/specialty-inputs.tsx';
 export { StagePath, type StageStatus, type StageStep } from './components/stepper.tsx';
 export { type NotifyOptions, notify, notifyUndo } from './components/toast.tsx';
-export { type ParsedDate, parseDate, relativeDay, ymd } from './dates.ts';
+export { type ParsedDate, parseDate } from './dates.ts';
 export {
 	AnimatePresence,
 	Appear,
@@ -123,5 +123,6 @@ export {
 	useReveal,
 	viewTransition,
 } from './motion.tsx';
+export { relativeDay, ymd } from './relative-day.ts';
 export { AppRoot, usePortalContainer, useSystemScheme, useTheme } from './root.tsx';
 export { chipColors, paletteOf, ROW_HEIGHT, seriesColors, themeVars } from './theme/tokens.ts';

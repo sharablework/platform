@@ -14,9 +14,8 @@ export function recordTitle(rt: ResolvedRecordType, row: RecordRow | undefined):
 }
 
 export function relativeTime(iso: string): string {
-	const ms = new Date(iso).getTime();
-	if (!Number.isFinite(ms)) return iso || '';
-	const diff = (Date.now() - ms) / 1000;
+	const diff = (Date.now() - new Date(iso).getTime()) / 1000;
+	if (!Number.isFinite(diff)) return iso || '';
 	const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
 	if (Math.abs(diff) < 60) return rtf.format(-Math.round(diff), 'second');
 	if (Math.abs(diff) < 3600) return rtf.format(-Math.round(diff / 60), 'minute');

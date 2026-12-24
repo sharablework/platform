@@ -5,12 +5,13 @@
 import { IconCalendar } from '@tabler/icons-react';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { cn } from '../cn.ts';
-import { parseDate, ymd } from '../dates.ts';
+import { ymd } from '../relative-day.ts';
 import { inputClass } from './inputs.tsx';
 import { Popover, PopoverAnchor, PopoverContent } from './overlay.tsx';
 
-/** The calendar loads when it first opens: typing a date needs none of it. */
+/** The calendar and natural-language parser load on demand: showing a list needs neither. */
 const MonthPicker = lazy(() => import('./month-picker.tsx'));
+const loadDates = () => import('../dates.ts');
 
 function toLocalParts(value: string | null, kind: 'date' | 'datetime'): { date?: string; time?: string } {
 	if (!value) return {};
@@ -78,12 +79,19 @@ export function DateInput({
 		const [h, mi] = (time ?? parts.time ?? '09:00').split(':').map(Number);
 		onChange(new Date(y, m - 1, d, h, mi).toISOString());
 	};
-	const commit = () => {
+	const commit = (after?: () => void) => {
 		const t = text.trim();
-		if (!t) return emit(undefined);
-		const parsed = parseDate(t);
-		if (parsed) emit(parsed.date, parsed.time);
-		else setText(formatDateValue(value, kind));
+		if (!t) {
+			emit(undefined);
+			after?.();
+			return;
+		}
+		void loadDates().then(({ parseDate }) => {
+			const parsed = parseDate(t);
+			if (parsed) emit(parsed.date, parsed.time);
+			else setText(formatDateValue(value, kind));
+			after?.();
+		});
 	};
 	const selected = parts.date ? new Date(`${parts.date}T00:00:00`) : undefined;
 	return (
@@ -103,6 +111,7 @@ export function DateInput({
 						)}
 						value={text}
 						onFocus={() => {
+							void loadDates();
 							setFocused(true);
 							setOpen(true);
 						}}
@@ -114,9 +123,8 @@ export function DateInput({
 						onKeyDown={(e) => {
 							if (e.key === 'Enter') {
 								e.preventDefault();
-								commit();
 								setOpen(false);
-								onDone?.();
+								commit(() => onDone?.());
 							}
 							if (e.key === 'Escape') {
 								setOpen(false);

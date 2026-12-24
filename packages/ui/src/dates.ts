@@ -3,6 +3,10 @@
  * "5/12", or ISO. Returns a calendar date and, when one was typed, a time of day. Pure, so it is tested.
  */
 
+import { ymd } from './relative-day.ts';
+
+export { relativeDay, ymd } from './relative-day.ts';
+
 export interface ParsedDate {
 	/** YYYY-MM-DD */
 	date: string;
@@ -14,7 +18,6 @@ const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 const pad = (n: number) => String(n).padStart(2, '0');
-export const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 function addDays(d: Date, n: number): Date {
 	const x = new Date(d);
@@ -107,22 +110,4 @@ export function parseDate(input: string, now = new Date(), locale?: string): Par
 		return date.getMonth() === Number(m) - 1 ? out(date) : undefined;
 	}
 	return undefined;
-}
-
-let relative: Intl.RelativeTimeFormat | undefined;
-
-/** A date relative to today when it is near ("in 2 days", "yesterday"), else undefined. */
-export function relativeDay(date: string, now = new Date()): string | undefined {
-	const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(date);
-	if (!match) return undefined;
-	const y = Number(match[1]);
-	const m = Number(match[2]);
-	const d = Number(match[3]);
-	const target = new Date(y, m - 1, d);
-	if (target.getFullYear() !== y || target.getMonth() !== m - 1 || target.getDate() !== d) return undefined;
-	const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-	const days = Math.round((target.getTime() - today.getTime()) / 86_400_000);
-	if (!Number.isFinite(days) || Math.abs(days) > 6) return undefined;
-	relative ??= new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
-	return relative.format(days, 'day');
 }
