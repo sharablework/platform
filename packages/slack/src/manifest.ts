@@ -49,6 +49,17 @@ export function buildSlackManifest(opts: SlackManifestOptions): Record<string, u
 				always_online: true,
 			},
 			unfurl_domains: domains,
+			rich_previews: {
+				is_active: true,
+				entity_types: [
+					'slack#/entities/item',
+					'slack#/entities/task',
+					'slack#/entities/incident',
+					'slack#/entities/file',
+					'slack#/entities/content_item',
+					'slack#/entities/calendar_event',
+				],
+			},
 			user_connections: {
 				is_enabled: true,
 				auth_hosts: opts.authHosts,

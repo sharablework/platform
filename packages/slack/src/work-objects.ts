@@ -571,7 +571,7 @@ export function compileRecordWorkObject(opts: CompileRecordWorkObjectOptions): S
 					}
 				: {}),
 		},
-		...(Object.keys(fields).length ? { fields } : {}),
+		...(entityType !== 'slack#/entities/item' || Object.keys(fields).length ? { fields } : {}),
 		...(customFields.length ? { custom_fields: customFields } : {}),
 		...(displayOrder.length ? { display_order: displayOrder } : {}),
 		actions: buildRecordActions({ workspace, runtime, rt, record, canonicalUrl, surface }),

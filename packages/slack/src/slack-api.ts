@@ -70,6 +70,9 @@ export class SlackApiClient {
 		if (!res.ok || data.ok === false) {
 			throw new SlackApiError(method, String(data.error ?? `http_${res.status}`), data);
 		}
+		if (data.warning) {
+			console.warn('[sharable-slack]', method, 'warning:', data.warning, data.response_metadata ?? '');
+		}
 		return data as T;
 	}
 

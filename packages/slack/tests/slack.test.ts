@@ -397,6 +397,17 @@ function setupHarness(
 				headers: { 'content-type': 'application/json', 'set-auth-token': 'tok_alice_signed_in' },
 			});
 		}
+		if (url.pathname === '/api/auth/get-session') {
+			const cookie = new Headers(init?.headers).get('cookie') ?? '';
+			if (!cookie.includes('better-auth.session_token=valid_cookie')) return json(null, 200);
+			return new Response(
+				JSON.stringify({
+					session: { token: 'tok_alice_cookie' },
+					user: { id: 'u_alice', name: 'Alice', email: 'alice@acme.com' },
+				}),
+				{ status: 200, headers: { 'content-type': 'application/json' } },
+			);
+		}
 		if (url.pathname.match(/^\/api\/w\/[^/]+\/apps$/)) {
 			if (!auth) return json({ title: 'Unauthorized' }, 401);
 			return json({
@@ -1014,6 +1025,17 @@ describe('Zero-browser inline dashboards, lists, forms, Standardized Auth, and S
 			mcp_servers?: unknown;
 		};
 		expect(manifest.features.user_connections).toBeDefined();
+		expect(manifest.features.rich_previews).toEqual({
+			is_active: true,
+			entity_types: [
+				'slack#/entities/item',
+				'slack#/entities/task',
+				'slack#/entities/incident',
+				'slack#/entities/file',
+				'slack#/entities/content_item',
+				'slack#/entities/calendar_event',
+			],
+		});
 		expect(manifest.features.shortcuts).toBeUndefined();
 		expect(manifest.mcp_servers).toBeDefined();
 		expect(manifest.oauth_config.scopes.bot).toEqual([
@@ -1116,6 +1138,176 @@ describe('Zero-browser inline dashboards, lists, forms, Standardized Auth, and S
 		const cbHtml = await cbRes.text();
 		expect(cbHtml).toContain('invalid_code');
 		expect(cbHtml).toContain('/install');
+	});
+
+	it('redirects /connect to the web consent page and links accounts using an existing browser session cookie', async () => {
+		const { app, store, slackCalls, seedDefaultInstallAndUser } = setupHarness();
+		await seedDefaultInstallAndUser();
+
+		const state = signToken(
+			{ kind: 'connect', jti: 'jti_cookie_1', teamId: 'T_MULTI', userId: 'U_COOKIE' },
+			SIGNING_SECRET,
+			600,
+		);
+
+		// 1. GET /connect redirects to web app's /slack/connect consent route
+		const getRes = await app.fetch(new Request(`http://localhost/connect?state=${encodeURIComponent(state)}`));
+		expect(getRes.status).toBe(302);
+		expect(getRes.headers.get('location')).toBe(`${WEB_URL}/slack/connect?state=${encodeURIComponent(state)}`);
+
+		// 2. GET /connect/info validates state and returns Slack workspace name
+		const infoRes = await app.fetch(new Request(`http://localhost/connect/info?state=${encodeURIComponent(state)}`));
+		expect(infoRes.status).toBe(200);
+		expect(await infoRes.json()).toEqual({
+			ok: true,
+			teamId: 'T_MULTI',
+			teamName: 'Acme Slack',
+			slackUserId: 'U_COOKIE',
+		});
+
+		// 3. POST /connect without session cookie or credentials returns 401
+		const unauthRes = await app.fetch(
+			new Request('http://localhost/connect', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ state }),
+			}),
+		);
+		expect(unauthRes.status).toBe(401);
+
+		// 4. POST /connect with valid browser session cookie links immediately without password
+		const okRes = await app.fetch(
+			new Request('http://localhost/connect', {
+				method: 'POST',
+				headers: {
+					'content-type': 'application/json',
+					cookie: 'better-auth.session_token=valid_cookie',
+				},
+				body: JSON.stringify({ state }),
+			}),
+		);
+		expect(okRes.status).toBe(200);
+		expect(await okRes.json()).toEqual({ ok: true, user: { email: 'alice@acme.com', name: 'Alice' } });
+		const saved = await store.getUserLink('T_MULTI', 'U_COOKIE');
+		expect(saved?.sharableToken).toBe('tok_alice_cookie');
+		expect(slackCalls.some((c) => c.method === 'views.publish')).toBe(true);
+
+		// 5. Reusing the same state is rejected
+		const replayInfo = await app.fetch(new Request(`http://localhost/connect/info?state=${encodeURIComponent(state)}`));
+		expect(replayInfo.status).toBe(400);
+	});
+
+	it('falls back to a Block Kit summary card if Slack rejects Work Object metadata', async () => {
+		const store = new MemorySlackStore();
+		const slackCalls: { method: string; body: Record<string, unknown> }[] = [];
+		const base = setupHarness();
+		await store.saveInstallation({
+			teamId: 'T_MULTI',
+			teamName: 'Acme Slack',
+			botToken: 'xoxb-test-token',
+			scopes: ['links:read', 'links:write', 'chat:write'],
+			installedAt: '2026-12-01T00:00:00Z',
+		});
+		await store.saveUserLink({
+			slackTeamId: 'T_MULTI',
+			slackUserId: 'U_ALICE',
+			sharableUserId: 'u_alice',
+			sharableEmail: 'alice@acme.com',
+			sharableName: 'Alice',
+			sharableToken: 'tok_alice',
+			connectedAt: '2026-12-01T00:00:00Z',
+		});
+		const pending: Promise<void>[] = [];
+		const app = createSlackExtension({
+			clientId: 'client_123',
+			clientSecret: 'secret_456',
+			signingSecret: SIGNING_SECRET,
+			sharableApiUrl: API_URL,
+			sharableWebUrl: WEB_URL,
+			extensionBaseUrl: EXT_URL,
+			store,
+			sharableFetch: async (input) => {
+				const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+				if (url.endsWith('/_runtime')) {
+					return new Response(
+						JSON.stringify({
+							app: { id: 'app_crm', slug: 'crm', name: 'Acme CRM', navigation: [] },
+							canBuild: true,
+							roles: ['member'],
+							recordTypes: { deal: makeDealRecordType() },
+							views: {},
+							pages: {},
+							members: [],
+							timeZone: 'UTC',
+						}),
+						{ status: 200, headers: { 'content-type': 'application/json' } },
+					);
+				}
+				return new Response(
+					JSON.stringify({
+						id: 'rec_1',
+						version: 1,
+						created_at: '2026-12-01T00:00:00Z',
+						updated_at: '2026-12-01T00:00:00Z',
+						created_by: 'u_alice',
+						updated_by: 'u_alice',
+						archived_at: null,
+						name: 'Globex Renewal',
+						stage: 'proposal',
+						amount: 120000,
+					}),
+					{ status: 200, headers: { 'content-type': 'application/json' } },
+				);
+			},
+			slackFetch: async (input, init) => {
+				const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+				const method = url.split('/').pop() ?? '';
+				const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+				slackCalls.push({ method, body });
+				if (method === 'chat.unfurl' && body.metadata) {
+					return new Response(JSON.stringify({ ok: false, error: 'error_processing_metadata' }), {
+						status: 200,
+						headers: { 'content-type': 'application/json' },
+					});
+				}
+				return new Response(JSON.stringify({ ok: true }), {
+					status: 200,
+					headers: { 'content-type': 'application/json' },
+				});
+			},
+			runBackground: (fn) => {
+				pending.push(fn());
+			},
+		});
+		expect(base).toBeDefined();
+
+		const url = `${WEB_URL}/w/acme/a/crm/r/deal/rec_1`;
+		const res = await app.fetch(
+			createSignedSlackReq(
+				'/events',
+				JSON.stringify({
+					type: 'event_callback',
+					team_id: 'T_MULTI',
+					event: {
+						type: 'link_shared',
+						unfurl_id: 'U12345.678',
+						source: 'conversations_history',
+						channel: 'C_SALES',
+						user: 'U_ALICE',
+						message_ts: '170000.999',
+						links: [{ domain: 'app.sharable.test', url }],
+					},
+				}),
+			),
+		);
+		expect(res.status).toBe(200);
+		await Promise.all(pending);
+
+		expect(slackCalls).toHaveLength(2);
+		expect(slackCalls[0].body.unfurl_id).toBe('U12345.678');
+		expect(slackCalls[0].body.metadata).toBeDefined();
+		expect(slackCalls[1].body.unfurl_id).toBe('U12345.678');
+		expect((slackCalls[1].body.unfurls as Record<string, unknown>)[url]).toBeDefined();
 	});
 });
 
