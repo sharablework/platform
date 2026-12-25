@@ -151,6 +151,12 @@ variable "openai_apps_challenge" {
   default     = ""
 }
 
+variable "operator_emails" {
+  description = "Optional list of platform-operator email addresses allowed to access /api/ops/v1/feedback using their signed-in session (SHARABLE_OPERATOR_EMAILS)."
+  type        = list(string)
+  default     = []
+}
+
 variable "mail_from" {
   description = "Verified SES sender address for sign-in links, codes and invitations (e.g. no-reply@app.sharable.work). Empty leaves SES off (log-only outbox). Needs the bootstrap's Mail boundary statement first."
   type        = string

@@ -9,9 +9,14 @@ When the user asks to review open Sharable feedback sessions or a specific submi
 
 ## 1. List or pull submissions
 
-Use the repo's Sharable CLI (authenticates via `SHARABLE_OPS_TOKEN` or saved operator credentials from `pnpm cli login`):
+Use the repo's Sharable CLI (authenticates via `SHARABLE_OPS_TOKEN` or saved operator credentials from `pnpm cli login`). On cloud cells, `SHARABLE_OPS_TOKEN` is stored in AWS Secrets Manager at `sharable/<cell>/ops-token`:
 
 ```bash
+# Optional: load token from the dev cell's Secrets Manager secret
+export SHARABLE_URL=https://app.sharable.work
+export SHARABLE_OPS_TOKEN=$(aws secretsmanager get-secret-value --region us-east-2 \
+  --secret-id sharable/dev/ops-token --query SecretString --output text)
+
 # List open submissions across workspaces
 pnpm cli feedback list --status open
 

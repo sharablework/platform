@@ -185,6 +185,12 @@ variable "openai_apps_challenge" {
   default     = ""
 }
 
+variable "operator_emails" {
+  description = "Optional list of platform-operator email addresses allowed to call /api/ops/v1/feedback using their signed-in session (SHARABLE_OPERATOR_EMAILS)."
+  type        = list(string)
+  default     = []
+}
+
 variable "log_retention_days" {
   type    = number
   default = 30
@@ -283,6 +289,22 @@ resource "aws_secretsmanager_secret_version" "auth_secret" {
   secret_string = random_password.auth_secret.result
 }
 
+resource "random_password" "ops_token" {
+  length  = 64
+  special = false
+}
+
+resource "aws_secretsmanager_secret" "ops_token" {
+  name                    = "sharable/${trimprefix(var.name, "sharable-")}/ops-token"
+  kms_key_id              = var.kms_key_arn
+  recovery_window_in_days = 7
+}
+
+resource "aws_secretsmanager_secret_version" "ops_token" {
+  secret_id     = aws_secretsmanager_secret.ops_token.id
+  secret_string = random_password.ops_token.result
+}
+
 # ---------------------------------------------------------------------------------------------------------------------
 # Logs and cluster
 
@@ -336,7 +358,7 @@ resource "aws_iam_role" "execution" {
 
 data "aws_iam_policy_document" "execution" {
   for_each = {
-    api     = concat([aws_secretsmanager_secret.auth_secret.arn, var.db_app_password_secret_arn], data.aws_secretsmanager_secret.salesforce[*].arn, data.aws_secretsmanager_secret.github[*].arn, data.aws_secretsmanager_secret.google[*].arn, data.aws_secretsmanager_secret.airtable[*].arn, data.aws_secretsmanager_secret.slack_client_secret[*].arn, data.aws_secretsmanager_secret.slack_signing_secret[*].arn, data.aws_secretsmanager_secret.slack_token_secret[*].arn)
+    api     = concat([aws_secretsmanager_secret.auth_secret.arn, aws_secretsmanager_secret.ops_token.arn, var.db_app_password_secret_arn], data.aws_secretsmanager_secret.salesforce[*].arn, data.aws_secretsmanager_secret.github[*].arn, data.aws_secretsmanager_secret.google[*].arn, data.aws_secretsmanager_secret.airtable[*].arn, data.aws_secretsmanager_secret.slack_client_secret[*].arn, data.aws_secretsmanager_secret.slack_signing_secret[*].arn, data.aws_secretsmanager_secret.slack_token_secret[*].arn)
     migrate = [var.db_master_secret_arn, var.db_app_password_secret_arn]
   }
   statement {
@@ -749,6 +771,7 @@ locals {
     [for s in data.aws_secretsmanager_secret.slack_signing_secret : { name = "SLACK_SIGNING_SECRET", valueFrom = s.arn }],
     [for s in data.aws_secretsmanager_secret.slack_token_secret : { name = "SLACK_TOKEN_SECRET", valueFrom = s.arn }],
   )
+  operator_environment = length(var.operator_emails) == 0 ? [] : [{ name = "SHARABLE_OPERATOR_EMAILS", value = join(",", var.operator_emails) }]
 }
 
 resource "aws_ecs_task_definition" "api" {
@@ -770,9 +793,10 @@ resource "aws_ecs_task_definition" "api" {
       image        = var.image
       essential    = true
       portMappings = [{ containerPort = local.port, protocol = "tcp" }]
-      environment  = concat(local.environment, local.model_environment, local.functions_environment, local.builds_environment, local.sites_environment, local.long_runs_environment, local.mail_environment, local.salesforce_environment, local.github_environment, local.sheets_environment, local.stripe_environment, local.openai_environment, local.slack_environment)
+      environment  = concat(local.environment, local.model_environment, local.functions_environment, local.builds_environment, local.sites_environment, local.long_runs_environment, local.mail_environment, local.salesforce_environment, local.github_environment, local.sheets_environment, local.stripe_environment, local.openai_environment, local.slack_environment, local.operator_environment)
       secrets = concat([
         { name = "BETTER_AUTH_SECRET", valueFrom = aws_secretsmanager_secret.auth_secret.arn },
+        { name = "SHARABLE_OPS_TOKEN", valueFrom = aws_secretsmanager_secret.ops_token.arn },
         { name = "SHARABLE_APP_DB_PASSWORD", valueFrom = var.db_app_password_secret_arn },
       ], local.salesforce_secrets, local.github_secrets, local.sheets_secrets, local.stripe_secrets, local.slack_secrets)
       stopTimeout = 30
