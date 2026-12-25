@@ -10,13 +10,14 @@
  * Zero imports from `@sharablework/core` or `@sharablework/database`!
  */
 import { randomBytes } from 'node:crypto';
-import type { FormViewDef } from '@sharablework/metadata';
+import type { FormViewDef, ResolvedRecordType } from '@sharablework/metadata';
 import { Hono } from 'hono';
 import { buildAppHomeView } from './app-home.ts';
 import {
 	buildDashboardFilterModal,
 	compileDashboardBlocks,
 	compileDashboardWorkObject,
+	type EvaluatedDashboard,
 	evaluateDashboard,
 	toDashboardSnapshotModel,
 } from './dashboards.ts';
@@ -54,6 +55,208 @@ import {
 
 function escHtml(s: string): string {
 	return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+interface ShortcutPickMeta {
+	kind: 'save_message' | 'quick_create';
+	channelId?: string;
+	threadTs?: string;
+	messageText?: string;
+}
+
+interface ShortcutRecordTypeMeta extends ShortcutPickMeta {
+	workspace: string;
+	app: string;
+}
+
+function buildMessagePrefill(rt: ResolvedRecordType, messageText?: string): Record<string, unknown> {
+	const text = (messageText ?? '').trim();
+	if (!text) return {};
+	const createable = rt.fields.filter((f) => f.createable && !f.readOnly && !f.computed && !f.mask);
+	const titleName =
+		'field' in rt.display.title ? rt.display.title.field : rt.fields.find((f) => f.role === 'title')?.name;
+	const titleField = createable.find((f) => f.name === titleName && (f.type === 'text' || f.type === 'longText'));
+	const longField = createable.find(
+		(f) => (f.type === 'longText' || f.type === 'richText') && f.name !== titleField?.name,
+	);
+	const out: Record<string, unknown> = {};
+	const firstLine = (text.split(/\r?\n/).find((l) => l.trim()) ?? text).trim();
+	if (longField) {
+		out[longField.name] = longField.type === 'richText' ? { value: text } : text;
+		if (titleField) out[titleField.name] = firstLine.slice(0, 120);
+		return out;
+	}
+	if (titleField) {
+		out[titleField.name] = text.slice(0, titleField.type === 'longText' ? 2000 : 200);
+		return out;
+	}
+	const fallback = createable.find((f) => f.type === 'text' || f.type === 'longText');
+	if (fallback) out[fallback.name] = text.slice(0, fallback.type === 'longText' ? 2000 : 200);
+	return out;
+}
+
+function buildShortcutAppPickerModal(opts: {
+	kind: 'save_message' | 'quick_create';
+	apps: { workspace: string; workspaceName: string; slug: string; name: string }[];
+	channelId?: string;
+	threadTs?: string;
+	messageText?: string;
+}): Record<string, unknown> {
+	const { kind, apps, channelId, threadTs, messageText } = opts;
+	const options = apps.slice(0, 100).map((a) => ({
+		text: { type: 'plain_text', text: `${a.name} (${a.workspaceName})`.slice(0, 75) },
+		value: JSON.stringify({ workspace: a.workspace, app: a.slug }),
+	}));
+	const blocks: SlackBlock[] = [];
+	if (kind === 'save_message' && messageText?.trim()) {
+		const snippet = messageText.trim().slice(0, 220);
+		blocks.push({
+			type: 'section',
+			text: {
+				type: 'mrkdwn',
+				text: `*Slack message to save*\n>${snippet.replace(/\n/g, '\n>')}${messageText.trim().length > 220 ? '…' : ''}`,
+			},
+		});
+	}
+	blocks.push({
+		type: 'input',
+		block_id: 'app_pick',
+		label: { type: 'plain_text', text: 'Sharable app' },
+		element: {
+			type: 'static_select',
+			action_id: 'app',
+			placeholder: { type: 'plain_text', text: 'Choose an app' },
+			options,
+			...(options[0] ? { initial_option: options[0] } : {}),
+		},
+	});
+	if (kind === 'quick_create') {
+		const modeOptions = [
+			{ text: { type: 'plain_text', text: 'Create a new record' }, value: 'create_record' },
+			{ text: { type: 'plain_text', text: 'Preview live dashboard' }, value: 'view_dashboard' },
+		];
+		blocks.push({
+			type: 'input',
+			block_id: 'mode_pick',
+			label: { type: 'plain_text', text: 'What would you like to do?' },
+			element: {
+				type: 'static_select',
+				action_id: 'mode',
+				options: modeOptions,
+				initial_option: modeOptions[0],
+			},
+		});
+	}
+	const meta: ShortcutPickMeta = {
+		kind,
+		...(channelId ? { channelId } : {}),
+		...(threadTs ? { threadTs } : {}),
+		...(messageText ? { messageText: messageText.slice(0, 1500) } : {}),
+	};
+	return {
+		type: 'modal',
+		callback_id: 'sharable_shortcut_pick',
+		private_metadata: JSON.stringify(meta),
+		title: { type: 'plain_text', text: kind === 'save_message' ? 'Save to Sharable' : 'Open Sharable App' },
+		submit: { type: 'plain_text', text: 'Continue' },
+		close: { type: 'plain_text', text: 'Cancel' },
+		blocks,
+	};
+}
+
+function buildShortcutRecordTypePickerModal(opts: {
+	workspace: string;
+	app: string;
+	appName: string;
+	recordTypes: ResolvedRecordType[];
+	meta: ShortcutPickMeta;
+}): Record<string, unknown> {
+	const { workspace, app, appName, recordTypes, meta } = opts;
+	const options = recordTypes.slice(0, 100).map((rt) => ({
+		text: { type: 'plain_text', text: rt.label.slice(0, 75) },
+		value: rt.name,
+	}));
+	const nextMeta: ShortcutRecordTypeMeta = { ...meta, workspace, app };
+	return {
+		type: 'modal',
+		callback_id: 'sharable_shortcut_pick_rt',
+		private_metadata: JSON.stringify(nextMeta),
+		title: { type: 'plain_text', text: appName.slice(0, 24) },
+		submit: { type: 'plain_text', text: 'Continue' },
+		close: { type: 'plain_text', text: 'Cancel' },
+		blocks: [
+			{
+				type: 'input',
+				block_id: 'rt_pick',
+				label: { type: 'plain_text', text: 'Record type' },
+				element: {
+					type: 'static_select',
+					action_id: 'record_type',
+					options,
+					...(options[0] ? { initial_option: options[0] } : {}),
+				},
+			},
+		],
+	};
+}
+
+function buildDashboardPreviewModal(opts: {
+	runtime: SharableAppRuntime;
+	evaluated: EvaluatedDashboard;
+	canonicalUrl: string;
+}): Record<string, unknown> {
+	const { runtime, evaluated, canonicalUrl } = opts;
+	const blocks: SlackBlock[] = [
+		{
+			type: 'header',
+			text: { type: 'plain_text', text: `${evaluated.page.label}`.slice(0, 150) },
+		},
+		{
+			type: 'context',
+			elements: [{ type: 'mrkdwn', text: `*${runtime.app.name}* · Live dashboard preview` }],
+		},
+	];
+	if (evaluated.metrics.length > 0) {
+		blocks.push({
+			type: 'section',
+			fields: evaluated.metrics.slice(0, 10).map((m) => ({
+				type: 'mrkdwn',
+				text: `*${m.title}*\n${m.formattedValue}${m.delta ? ` (${m.delta})` : ''}`,
+			})),
+		});
+	}
+	for (const ch of evaluated.charts.slice(0, 3)) {
+		const firstSeries = ch.series[0];
+		const top = ch.categories
+			.slice(0, 5)
+			.map((cat, idx) => `${cat}: *${(firstSeries?.values[idx] ?? 0).toLocaleString('en-US')}*`)
+			.join(' · ');
+		if (top) {
+			blocks.push({
+				type: 'section',
+				text: { type: 'mrkdwn', text: `*${ch.title}*\n${top}` },
+			});
+		}
+	}
+	blocks.push({ type: 'divider' });
+	blocks.push({
+		type: 'actions',
+		elements: [
+			{
+				type: 'button',
+				text: { type: 'plain_text', text: 'Open in Sharable' },
+				style: 'primary',
+				url: canonicalUrl,
+				action_id: 'sharable_open_external',
+			},
+		],
+	});
+	return {
+		type: 'modal',
+		title: { type: 'plain_text', text: runtime.app.name.slice(0, 24) },
+		close: { type: 'plain_text', text: 'Close' },
+		blocks: blocks.slice(0, 100),
+	};
 }
 
 function buildActionInputModal(opts: {
@@ -1374,6 +1577,140 @@ export function createSlackExtension(config: SlackExtensionConfig): Hono {
 				return c.json({});
 			}
 
+			// A5. Shortcut App Picker Submit (`Save to Sharable` / `Open Sharable App`)
+			if (view.callback_id === 'sharable_shortcut_pick') {
+				if (!viewer) {
+					return c.json({
+						response_action: 'errors',
+						errors: { app_pick: 'Connect your Sharable account first.' },
+					});
+				}
+				const meta = JSON.parse(String(view.private_metadata ?? '{}')) as ShortcutPickMeta;
+				const rawSelection = (stateValues.app_pick?.app?.selected_option as { value?: string } | undefined)?.value;
+				if (!rawSelection) {
+					return c.json({ response_action: 'errors', errors: { app_pick: 'Choose a Sharable app.' } });
+				}
+				const chosen = JSON.parse(rawSelection) as { workspace: string; app: string };
+				const mode =
+					((stateValues.mode_pick?.mode?.selected_option as { value?: string } | undefined)?.value as
+						| 'create_record'
+						| 'view_dashboard'
+						| undefined) ?? 'create_record';
+
+				let runtime: SharableAppRuntime;
+				try {
+					runtime = await api.getRuntime(chosen.workspace, chosen.app, viewer.sharableToken);
+				} catch (e) {
+					return c.json({
+						response_action: 'errors',
+						errors: { app_pick: e instanceof Error ? e.message : 'Could not load app.' },
+					});
+				}
+
+				if (mode === 'view_dashboard') {
+					const page =
+						Object.values(runtime.pages).find((p) => p.kind === 'dashboard') ?? Object.values(runtime.pages)[0];
+					if (!page) {
+						return c.json({
+							response_action: 'errors',
+							errors: { app_pick: `${runtime.app.name} does not have a dashboard page yet.` },
+						});
+					}
+					const evaluated = await evaluateDashboard({
+						api,
+						workspace: chosen.workspace,
+						runtime,
+						page,
+						filters: {},
+						token: viewer.sharableToken,
+					});
+					const canonicalUrl = `${webUrl}/w/${encodeURIComponent(chosen.workspace)}/a/${encodeURIComponent(chosen.app)}/pg/${encodeURIComponent(page.name)}`;
+					return c.json({
+						response_action: 'update',
+						view: buildDashboardPreviewModal({ runtime, evaluated, canonicalUrl }),
+					});
+				}
+
+				const createableTypes = Object.values(runtime.recordTypes).filter((rt) => rt.operations.create);
+				if (createableTypes.length === 0) {
+					return c.json({
+						response_action: 'errors',
+						errors: { app_pick: `You cannot create records in ${runtime.app.name}.` },
+					});
+				}
+				if (createableTypes.length > 1) {
+					return c.json({
+						response_action: 'update',
+						view: buildShortcutRecordTypePickerModal({
+							workspace: chosen.workspace,
+							app: chosen.app,
+							appName: runtime.app.name,
+							recordTypes: createableTypes,
+							meta,
+						}),
+					});
+				}
+				const rt = createableTypes[0];
+				const formEntry = Object.values(runtime.views).find(
+					(v) =>
+						v.view.kind === 'form' &&
+						v.view.recordType === rt.name &&
+						(v.view.mode === 'both' || v.view.mode === 'create'),
+				);
+				return c.json({
+					response_action: 'update',
+					view: compileFormModal({
+						workspace: chosen.workspace,
+						runtime,
+						recordType: rt,
+						mode: 'create',
+						formView: formEntry?.view.kind === 'form' ? (formEntry.view as FormViewDef) : undefined,
+						accumulated: buildMessagePrefill(rt, meta.messageText),
+						channelId: meta.channelId,
+						threadTs: meta.threadTs,
+					}),
+				});
+			}
+
+			// A6. Shortcut Record Type Picker Submit (when app has multiple createable record types)
+			if (view.callback_id === 'sharable_shortcut_pick_rt') {
+				if (!viewer) {
+					return c.json({
+						response_action: 'errors',
+						errors: { rt_pick: 'Connect your Sharable account first.' },
+					});
+				}
+				const meta = JSON.parse(String(view.private_metadata ?? '{}')) as ShortcutRecordTypeMeta;
+				const rtName = (stateValues.rt_pick?.record_type?.selected_option as { value?: string } | undefined)?.value;
+				if (!rtName) {
+					return c.json({ response_action: 'errors', errors: { rt_pick: 'Choose a record type.' } });
+				}
+				const runtime = await api.getRuntime(meta.workspace, meta.app, viewer.sharableToken);
+				const rt = runtime.recordTypes[rtName];
+				if (!rt?.operations.create) {
+					return c.json({ response_action: 'errors', errors: { rt_pick: 'Record type is not available.' } });
+				}
+				const formEntry = Object.values(runtime.views).find(
+					(v) =>
+						v.view.kind === 'form' &&
+						v.view.recordType === rt.name &&
+						(v.view.mode === 'both' || v.view.mode === 'create'),
+				);
+				return c.json({
+					response_action: 'update',
+					view: compileFormModal({
+						workspace: meta.workspace,
+						runtime,
+						recordType: rt,
+						mode: 'create',
+						formView: formEntry?.view.kind === 'form' ? (formEntry.view as FormViewDef) : undefined,
+						accumulated: buildMessagePrefill(rt, meta.messageText),
+						channelId: meta.channelId,
+						threadTs: meta.threadTs,
+					}),
+				});
+			}
+
 			return c.json({});
 		}
 
@@ -1714,6 +2051,92 @@ export function createSlackExtension(config: SlackExtensionConfig): Hono {
 				return c.json({ ok: true });
 			}
 
+			return c.json({ ok: true });
+		}
+
+		// C. Global & Message Shortcuts (`Save to Sharable` / `Open Sharable App`)
+		if (payload.type === 'message_action' || payload.type === 'shortcut') {
+			const triggerId = typeof payload.trigger_id === 'string' ? payload.trigger_id : undefined;
+			const callbackId = String(payload.callback_id ?? '');
+			if (!triggerId || (callbackId !== 'sharable_save_message' && callbackId !== 'sharable_quick_create')) {
+				return c.json({ ok: true });
+			}
+			const kind = callbackId === 'sharable_save_message' ? 'save_message' : 'quick_create';
+			const viewer = await resolveTokenForUser(teamId, user.id);
+
+			const openConnectModal = async (heading = 'Connect Sharable') => {
+				await slack.viewsOpen(inst.botToken, triggerId, {
+					type: 'modal',
+					title: { type: 'plain_text', text: heading.slice(0, 24) },
+					close: { type: 'plain_text', text: 'Close' },
+					blocks: [
+						{
+							type: 'section',
+							text: {
+								type: 'mrkdwn',
+								text: 'Connect your *Sharable* account to create records and preview dashboards right from Slack.',
+							},
+						},
+						{
+							type: 'auth_provider',
+							...(await buildProvider(teamId, user.id, enterpriseId)),
+						},
+					],
+				});
+			};
+
+			if (!viewer) {
+				await openConnectModal();
+				return c.json({ ok: true });
+			}
+
+			const apps: { workspace: string; workspaceName: string; slug: string; name: string }[] = [];
+			try {
+				const me = await api.me(viewer.sharableToken);
+				for (const ws of me.workspaces.slice(0, 5)) {
+					const wsApps = await api.listApps(ws.slug, viewer.sharableToken).catch(() => []);
+					for (const a of wsApps) {
+						apps.push({ workspace: ws.slug, workspaceName: ws.name, slug: a.slug, name: a.name });
+					}
+				}
+			} catch {
+				await openConnectModal('Reconnect Sharable');
+				return c.json({ ok: true });
+			}
+
+			if (apps.length === 0) {
+				await slack.viewsOpen(inst.botToken, triggerId, {
+					type: 'modal',
+					title: { type: 'plain_text', text: 'Sharable' },
+					close: { type: 'plain_text', text: 'Close' },
+					blocks: [
+						{
+							type: 'section',
+							text: {
+								type: 'mrkdwn',
+								text: `You don't have any published Sharable apps yet. <${webUrl}|Open Sharable> to build and publish one.`,
+							},
+						},
+					],
+				});
+				return c.json({ ok: true });
+			}
+
+			const channel = (payload.channel ?? {}) as { id?: string };
+			const message = (payload.message ?? {}) as { text?: string; ts?: string; thread_ts?: string };
+			const messageTs = message.ts ?? (typeof payload.message_ts === 'string' ? payload.message_ts : undefined);
+
+			await slack.viewsOpen(
+				inst.botToken,
+				triggerId,
+				buildShortcutAppPickerModal({
+					kind,
+					apps,
+					channelId: channel.id,
+					threadTs: message.thread_ts ?? messageTs,
+					messageText: message.text,
+				}),
+			);
 			return c.json({ ok: true });
 		}
 

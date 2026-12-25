@@ -1036,13 +1036,27 @@ describe('Zero-browser inline dashboards, lists, forms, Standardized Auth, and S
 				'slack#/entities/calendar_event',
 			],
 		});
-		expect(manifest.features.shortcuts).toBeUndefined();
+		expect(manifest.features.shortcuts).toEqual([
+			{
+				name: 'Save to Sharable',
+				type: 'message',
+				callback_id: 'sharable_save_message',
+				description: 'Create a record in a Sharable app from this Slack message.',
+			},
+			{
+				name: 'Open Sharable App',
+				type: 'global',
+				callback_id: 'sharable_quick_create',
+				description: 'Quickly create a record or view a dashboard from any Sharable app.',
+			},
+		]);
 		expect(manifest.mcp_servers).toBeDefined();
 		expect(manifest.oauth_config.scopes.bot).toEqual([
 			'links:read',
 			'links:write',
 			'chat:write',
 			'bookmarks:write',
+			'commands',
 			'mcp:connect',
 		]);
 		expect(manifest.settings.event_subscriptions.bot_events).toContain('app_uninstalled');
@@ -1308,6 +1322,170 @@ describe('Zero-browser inline dashboards, lists, forms, Standardized Auth, and S
 		expect(slackCalls[0].body.metadata).toBeDefined();
 		expect(slackCalls[1].body.unfurl_id).toBe('U12345.678');
 		expect((slackCalls[1].body.unfurls as Record<string, unknown>)[url]).toBeDefined();
+	});
+
+	it('handles Save to Sharable (message_action) and Open Sharable App (shortcut) flows end-to-end', async () => {
+		const { app, slackCalls, seedDefaultInstallAndUser } = setupHarness();
+		await seedDefaultInstallAndUser();
+
+		// 1. Disconnected user receives Connect modal with auth_provider
+		const unauthBody = new URLSearchParams({
+			payload: JSON.stringify({
+				type: 'shortcut',
+				callback_id: 'sharable_quick_create',
+				trigger_id: 'trig_unauth',
+				team: { id: 'T_MULTI' },
+				user: { id: 'U_NEW' },
+			}),
+		}).toString();
+		const unauthRes = await app.fetch(
+			createSignedSlackReq('/interactions', unauthBody, 'application/x-www-form-urlencoded'),
+		);
+		expect(unauthRes.status).toBe(200);
+		const unauthOpen = slackCalls.find((c) => c.method === 'views.open' && c.body.trigger_id === 'trig_unauth');
+		expect(unauthOpen).toBeDefined();
+		const unauthBlocks = ((unauthOpen!.body.view as { blocks: { type: string }[] }).blocks ?? []).map((b) => b.type);
+		expect(unauthBlocks).toContain('auth_provider');
+
+		// 2. Message shortcut ("Save to Sharable") opens app picker with message snippet
+		const msgShortcutBody = new URLSearchParams({
+			payload: JSON.stringify({
+				type: 'message_action',
+				callback_id: 'sharable_save_message',
+				trigger_id: 'trig_msg',
+				team: { id: 'T_MULTI' },
+				user: { id: 'U_ALICE' },
+				channel: { id: 'C_SALES' },
+				message: { text: 'Need urgent restock for 12oz Ceramic Mugs', ts: '170001.200' },
+			}),
+		}).toString();
+		const msgRes = await app.fetch(
+			createSignedSlackReq('/interactions', msgShortcutBody, 'application/x-www-form-urlencoded'),
+		);
+		expect(msgRes.status).toBe(200);
+		const msgOpen = slackCalls.find((c) => c.method === 'views.open' && c.body.trigger_id === 'trig_msg');
+		expect(msgOpen).toBeDefined();
+		const msgPickerView = msgOpen!.body.view as { callback_id: string; private_metadata: string };
+		expect(msgPickerView.callback_id).toBe('sharable_shortcut_pick');
+		expect(JSON.parse(msgPickerView.private_metadata)).toMatchObject({
+			kind: 'save_message',
+			channelId: 'C_SALES',
+			threadTs: '170001.200',
+			messageText: 'Need urgent restock for 12oz Ceramic Mugs',
+		});
+
+		// 3. Submitting app picker on multi-record-type app transitions to record-type picker, then prefilled form modal
+		const pickSubmitBody = new URLSearchParams({
+			payload: JSON.stringify({
+				type: 'view_submission',
+				team: { id: 'T_MULTI' },
+				user: { id: 'U_ALICE' },
+				view: {
+					callback_id: 'sharable_shortcut_pick',
+					private_metadata: msgPickerView.private_metadata,
+					state: {
+						values: {
+							app_pick: { app: { selected_option: { value: JSON.stringify({ workspace: 'acme', app: 'crm' }) } } },
+						},
+					},
+				},
+			}),
+		}).toString();
+		const pickRes = await app.fetch(
+			createSignedSlackReq('/interactions', pickSubmitBody, 'application/x-www-form-urlencoded'),
+		);
+		expect(pickRes.status).toBe(200);
+		const pickJson = (await pickRes.json()) as {
+			response_action: string;
+			view: { callback_id: string; private_metadata: string };
+		};
+		expect(pickJson.response_action).toBe('update');
+		expect(pickJson.view.callback_id).toBe('sharable_shortcut_pick_rt');
+
+		const rtPickBody = new URLSearchParams({
+			payload: JSON.stringify({
+				type: 'view_submission',
+				team: { id: 'T_MULTI' },
+				user: { id: 'U_ALICE' },
+				view: {
+					callback_id: 'sharable_shortcut_pick_rt',
+					private_metadata: pickJson.view.private_metadata,
+					state: {
+						values: {
+							rt_pick: { record_type: { selected_option: { value: 'deal' } } },
+						},
+					},
+				},
+			}),
+		}).toString();
+		const rtPickRes = await app.fetch(
+			createSignedSlackReq('/interactions', rtPickBody, 'application/x-www-form-urlencoded'),
+		);
+		expect(rtPickRes.status).toBe(200);
+		const formJson = (await rtPickRes.json()) as {
+			response_action: string;
+			view: {
+				callback_id: string;
+				private_metadata: string;
+				blocks: { block_id?: string; element?: { initial_value?: string } }[];
+			};
+		};
+		expect(formJson.response_action).toBe('update');
+		expect(formJson.view.callback_id).toBe('sharable_form_submit');
+		expect(JSON.parse(formJson.view.private_metadata)).toMatchObject({
+			workspace: 'acme',
+			app: 'crm',
+			recordType: 'deal',
+			channelId: 'C_SALES',
+			threadTs: '170001.200',
+		});
+		const nameBlock = formJson.view.blocks.find((b) => b.block_id === 'name');
+		expect(nameBlock?.element?.initial_value).toBe('Need urgent restock for 12oz Ceramic Mugs');
+
+		// 4. Global shortcut ("Open Sharable App") with mode=view_dashboard renders live dashboard modal
+		const globalBody = new URLSearchParams({
+			payload: JSON.stringify({
+				type: 'shortcut',
+				callback_id: 'sharable_quick_create',
+				trigger_id: 'trig_global',
+				team: { id: 'T_MULTI' },
+				user: { id: 'U_ALICE' },
+			}),
+		}).toString();
+		await app.fetch(createSignedSlackReq('/interactions', globalBody, 'application/x-www-form-urlencoded'));
+		const globalOpen = slackCalls.find((c) => c.method === 'views.open' && c.body.trigger_id === 'trig_global');
+		expect(globalOpen).toBeDefined();
+		const globalView = globalOpen!.body.view as { callback_id: string; private_metadata: string };
+		expect(globalView.callback_id).toBe('sharable_shortcut_pick');
+
+		const dashPickBody = new URLSearchParams({
+			payload: JSON.stringify({
+				type: 'view_submission',
+				team: { id: 'T_MULTI' },
+				user: { id: 'U_ALICE' },
+				view: {
+					callback_id: 'sharable_shortcut_pick',
+					private_metadata: globalView.private_metadata,
+					state: {
+						values: {
+							app_pick: { app: { selected_option: { value: JSON.stringify({ workspace: 'acme', app: 'crm' }) } } },
+							mode_pick: { mode: { selected_option: { value: 'view_dashboard' } } },
+						},
+					},
+				},
+			}),
+		}).toString();
+		const dashRes = await app.fetch(
+			createSignedSlackReq('/interactions', dashPickBody, 'application/x-www-form-urlencoded'),
+		);
+		expect(dashRes.status).toBe(200);
+		const dashJson = (await dashRes.json()) as {
+			response_action: string;
+			view: { blocks: { type: string; fields?: { text: string }[] }[] };
+		};
+		expect(dashJson.response_action).toBe('update');
+		const metricFields = dashJson.view.blocks.flatMap((b) => b.fields ?? []).map((f) => f.text);
+		expect(metricFields.some((t) => t.includes('$250,000'))).toBe(true);
 	});
 });
 

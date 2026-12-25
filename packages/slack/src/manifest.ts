@@ -5,11 +5,19 @@
  * - Work Objects (`link_shared`, `entity_details_requested`)
  * - Standardized App Authentication (`features.user_connections`, `user_connection`, `user_connection_status_requested`)
  * - App Home (`app_home_opened`) & lifecycle cleanup (`app_uninstalled`, `tokens_revoked`)
+ * - Global & Message Shortcuts (`Save to Sharable`, `Open Sharable App` with `commands` scope)
  * - Slackbot MCP Client (`mcp_servers` with `slack_identity_auth` + `mcp:connect` scope)
  */
 
 export function slackBotScopes(enableMcp = true): string[] {
-	return ['links:read', 'links:write', 'chat:write', 'bookmarks:write', ...(enableMcp ? ['mcp:connect'] : [])];
+	return [
+		'links:read',
+		'links:write',
+		'chat:write',
+		'bookmarks:write',
+		'commands',
+		...(enableMcp ? ['mcp:connect'] : []),
+	];
 }
 
 export interface SlackManifestOptions {
@@ -48,6 +56,20 @@ export function buildSlackManifest(opts: SlackManifestOptions): Record<string, u
 				display_name: name,
 				always_online: true,
 			},
+			shortcuts: [
+				{
+					name: 'Save to Sharable',
+					type: 'message',
+					callback_id: 'sharable_save_message',
+					description: 'Create a record in a Sharable app from this Slack message.',
+				},
+				{
+					name: 'Open Sharable App',
+					type: 'global',
+					callback_id: 'sharable_quick_create',
+					description: 'Quickly create a record or view a dashboard from any Sharable app.',
+				},
+			],
 			unfurl_domains: domains,
 			rich_previews: {
 				is_active: true,
