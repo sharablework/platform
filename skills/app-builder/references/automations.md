@@ -1,18 +1,21 @@
 # Automations and actions
 
 Follow **least power first**: use **declarative actions (`upsert_action`)** and **declarative workflows
-(`upsert_workflow`)** first whenever the work reads/writes Sharable records or sends notifications. Drop to TypeScript
-code (`upsert_function`) only when you need external HTTP calls, AI generation, web endpoints, or custom algorithms
-steps can't express.
+(`upsert_workflow`)** first whenever the work reads/writes Sharable records, sends notifications, or runs AI extraction
+(including reading up to 4 image or PDF attachments via `step: "ai"`). Drop to TypeScript code (`upsert_function`) only
+when you need external HTTP calls, secrets, web endpoints, or custom algorithms steps can't express.
 
 ## Declarative actions and workflows (preferred — no code)
 
-Both `upsert_action` (buttons on records and AI tools) and `upsert_workflow` (event, schedule, manual, and hook
-automations) run directly through the data plane with zero build time and automatic capability derivation:
+Both `upsert_action` (buttons on records, pages via `actions` blocks, and AI tools) and `upsert_workflow` (event,
+schedule, manual, and hook automations) run directly through the data plane with zero build time and automatic
+capability derivation. Pass flat top-level arguments (`app`, `name`, `label`, `steps`, … — do not wrap in `changes`):
 
 - **Steps:** `updateRecord`, `createRecord`, `deleteRecord`, `findRecords` (with `id`, `filter`, `sort`, `limit`),
-  `forEach` (`over`, nested `steps`), `if` (`when` Filter or `cel`, `do`, `otherwise`), `sendNotification` (`to`, `title`,
-  `body?`, `path?`), and `respond` (`message`, `data?`).
+  `ai` (`id`, `prompt`, `system?`, `attachments?: [{ ref: "record.<file>" | "input.<file>" }]` for up to 4 JPEG/PNG/GIF/WebP
+  images or PDFs, `output?: { <field>: { type, description?, required?, options? } }` for structured extraction accessible
+  as `{ ref: "steps.<id>.<field>" }`, `maxTokens?`), `forEach` (`over`, nested `steps`), `if` (`when` Filter or `cel`,
+  `do`, `otherwise`), `sendNotification` (`to`, `title`, `body?`, `path?`), and `respond` (`message`, `data?`).
 - **Dynamic values:** literals, `{context: "currentUser" | "today" | "now"}`,
   `{ref: "record.<field>" | "input.<name>" | "steps.<id>.<field>" | "item.<field>"}`,
   `{template: "Onboard {{ record.title }}"}` (Liquid), or `{cel: "record.amount * 0.1"}`.
@@ -24,10 +27,13 @@ automations) run directly through the data plane with zero build time and automa
   data type (no `recordId`) to stamp fields atomically before the write commits.
 - **All 18 field types on `inputs`:** `upsert_action` supports every Sharable field type (`text`, `longText`, `richText`,
   `email`, `phone`, `url`, `number`, `currency`, `percent`, `date`, `datetime`, `time`, `boolean`, `select`,
-  `multiSelect`, `reference` with `reference: { targets: ["company"] }` or `["@member"]`, `file`, `json`), plus
-  `constraints`, `default`, `visibleWhen`, and `requiredWhen` (CEL over `input.<name>` and `record.<field>`).
+  `multiSelect`, `reference` with `reference: { targets: ["company"] }` or `["@member"]`, `file` — set
+  `constraints: { accept: ["image/*"], capture: "environment" }` for rear-camera receipts/documents, `json`), plus
+  `constraints`, `default` (literal, `{ context: "today" | "now" | "currentUser" }`, or `{ ref: "record.<field>" }`),
+  `visibleWhen`, and `requiredWhen` (CEL over `input.<name>` and `record.<field>`).
 - **Multi-step Screen Flows (`screens`):** for guided form → form → form wizards with conditional branching, pass
-  `screens` instead of `inputs` on `upsert_action`. Each screen has `{ id, title, description?, banner?, inputs, nextLabel?, branches?: [{ to, when?, cel? }], next? }`. Set `to: "submit"` (or omit on the final screen) to run the action's server-side `steps` with every collected answer available via `{ ref: "input.<name>" }`. Back navigation automatically follows the exact conditional branch the user took, and server-side validation checks only fields along the taken path.
+  `screens` instead of `inputs` on `upsert_action`. Each screen has `{ id, title, description?, banner?, inputs, nextLabel?, branches?: [{ to, when?, cel? }], next? }`. Set `to: "submit"` (or omit on the final screen) to run the action's server-side `steps` with every collected answer available via `{ ref: "input.<name>" }`. Note that `steps` execute after the final screen submits (so screen `default` values cannot reference `steps.*`). Back navigation automatically follows the exact conditional branch the user took, and server-side validation checks only fields along the taken path.
+- **Placing an action button on a home dashboard:** add an `{ kind: "actions", items: [{ label: "Scan Receipt", variant: "primary", target: { kind: "action", action: "scan_receipt" } }] }` block in `upsert_page` (reference `dashboards`).
 
 ---
 

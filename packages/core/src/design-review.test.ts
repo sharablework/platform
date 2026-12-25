@@ -267,4 +267,56 @@ describe('the design review (§7.9.9)', () => {
 		});
 		expect(r).toEqual({ ok: true, findings: [], summary: 'Everything on the checklist looks right.' });
 	});
+
+	it('allows a leading quick-actions bar above KPI metric tiles without triggering dashboard_lead', () => {
+		const r = reviewDesign({
+			app: {
+				id: 'a',
+				slug: 'budget',
+				name: 'Student Budgeting',
+				theme: { personality: 'calm' },
+				navigation: [{ kind: 'page', page: 'dashboard', icon: 'dashboard' }],
+			},
+			recordTypes: {},
+			views: {},
+			pages: {
+				dashboard: {
+					id: 'pg_dash',
+					name: 'dashboard',
+					label: 'Budget Dashboard',
+					path: '/dashboard',
+					kind: 'dashboard',
+					layout: {
+						columns: 12,
+						rows: [
+							{
+								cells: [
+									{
+										span: 12,
+										block: {
+											kind: 'actions',
+											items: [
+												{
+													label: 'Scan Receipt',
+													variant: 'primary',
+													target: { kind: 'action', action: 'scan_receipt' },
+												},
+											],
+										},
+									},
+								],
+							},
+							{
+								cells: [
+									{ span: 6, block: { kind: 'metric', query: 'total_spent', measure: 'sum', title: 'Total Spent' } },
+									{ span: 6, block: { kind: 'metric', query: 'total_income', measure: 'sum', title: 'Total Income' } },
+								],
+							},
+						],
+					},
+				},
+			},
+		});
+		expect(r).toEqual({ ok: true, findings: [], summary: 'Everything on the checklist looks right.' });
+	});
 });

@@ -16,6 +16,7 @@ import {
 	canBuild,
 	DEFINITION_KINDS,
 	type DefinitionKind,
+	DefinitionSchemas,
 	defaultAudienceForEmail,
 	defaultRecordType,
 	emptyApp,
@@ -545,7 +546,43 @@ export class DefinitionsService {
 					throw validationProblem([{ path: 'table', code: 'unknown_table', message: `Unknown table '${tableName}'.` }]);
 				base = defaultRecordType(table) as unknown as Record<string, unknown>;
 			}
-			return { definition: { ...base, ...input, id, name }, renames };
+			const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+				typeof v === 'object' && v !== null && !Array.isArray(v);
+			const merged: Record<string, unknown> = { ...base, ...input, id, name };
+			if (isPlainObject(base.ai) && isPlainObject(input.ai)) {
+				const baseAi = base.ai;
+				const inAi = input.ai;
+				merged.ai = {
+					...baseAi,
+					...inAi,
+					...(isPlainObject(baseAi.guidance) && isPlainObject(inAi.guidance)
+						? { guidance: { ...baseAi.guidance, ...inAi.guidance } }
+						: {}),
+					...(isPlainObject(baseAi.confirmWrites) && isPlainObject(inAi.confirmWrites)
+						? { confirmWrites: { ...baseAi.confirmWrites, ...inAi.confirmWrites } }
+						: {}),
+				};
+			}
+			if (isPlainObject(base.display) && isPlainObject(input.display)) {
+				merged.display = { ...base.display, ...input.display };
+			}
+			if (isPlainObject(base.operations) && isPlainObject(input.operations)) {
+				merged.operations = { ...base.operations, ...input.operations };
+			}
+			return { definition: merged, renames };
+		}
+		if (kind === 'query') {
+			const merged: Record<string, unknown> = { ...(previous ?? {}), ...input, id, name };
+			if (
+				merged.filter === null ||
+				(typeof merged.filter === 'object' &&
+					merged.filter !== null &&
+					!Array.isArray(merged.filter) &&
+					Object.keys(merged.filter).length === 0)
+			) {
+				delete merged.filter;
+			}
+			return { definition: merged, renames };
 		}
 		if (kind === 'app') {
 			// Apps are addressed by slug; their `name` is what people see.
@@ -599,6 +636,21 @@ export class DefinitionsService {
 	): Promise<DefinitionEnvelope> {
 		const d = def as Record<string, unknown> & { id: string; name: string };
 		const key = definitionKey(kind, d);
+		// Kinds whose `toStored()` maps field names (`recordType`, `view`, `query`) need their Zod shape checked
+		// before `snap.withPending()` calls `toStored()`, so missing required fields (e.g. `query.measures`)
+		// return clean 422 validation errors instead of crashing inside field mapping.
+		if (kind === 'query' || kind === 'view' || kind === 'recordType') {
+			const shapeCheck = DefinitionSchemas[kind].safeParse(d);
+			if (!shapeCheck.success) {
+				throw validationProblem(
+					shapeCheck.error.issues.map((i) => ({
+						path: i.path.join('.') || '(root)',
+						code: 'invalid_shape',
+						message: i.message,
+					})),
+				);
+			}
+		}
 		const pending = snap.withPending(kind, d);
 		const errors = this.validate(pending, kind, d);
 		if (errors.length) throw validationProblem(errors);

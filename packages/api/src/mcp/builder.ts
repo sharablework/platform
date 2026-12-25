@@ -1309,12 +1309,30 @@ export function builderTools(core: Core): ToolDef[] {
 		defineTool({
 			name: 'upsert_view',
 			title: 'Create or change a view',
-			description: 'Create a list, detail or form view, or change one. Send only what changes.',
+			description:
+				'Create a list, detail or form view, or change one. Send only what changes inside `changes`. List views support `modes`, `defaultMode`, `columns`, `filter`, `userFilters`, `quickSearch`, `sort`, `groupBy`, `board`, `calendar`, `timeline`, `tree`, `rowActions`, `bulkActions`, `highlights`, `totals`, `emptyState`, `tabs` (not top-level `actions` — place action buttons on a page via an `actions` block in `upsert_page`).',
 			servers: ['builder'],
 			destructive: true,
 			input: { workspace: ws, name: z.string(), changes: z.record(z.string(), z.unknown()) },
 			next: 'get_definition',
 			async run(ctx, a) {
+				if ('actions' in a.changes) {
+					let kind = typeof a.changes.kind === 'string' ? a.changes.kind : undefined;
+					if (!kind) {
+						try {
+							const existing = await core.definitions.get(ctx.principal, 'view', a.name);
+							kind = (existing.definition as { kind?: string }).kind;
+						} catch {
+							// New view without kind yet; schema validation will report if needed.
+						}
+					}
+					if (kind === 'list') {
+						throw new ProblemError(
+							'validation',
+							'List views do not support a top-level `actions` property. Use `rowActions` or `bulkActions` on a list view, or add an `{ kind: "actions", items: [{ label, variant: "primary", target: { kind: "action", action: "<actionName>" } }] }` block to a page with `upsert_page`.',
+						);
+					}
+				}
 				return definitionWrite(core, ctx, 'view', a.name, a.changes);
 			},
 		}),
@@ -1322,12 +1340,43 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'upsert_query',
 			title: 'Create or change a summary',
 			description:
-				'Create or update a summary query for dashboard KPI metrics, charts, and summary tables. Pass `recordType` and `measures` (e.g. `[{name: "total", fn: "sum", field: "amount"}]` or `[{name: "n", fn: "count"}]`), plus optional `groupBy` (for charts/tables, with optional `bucket`: day|week|month|quarter|year), `joins: [{via: "<single_reference_field>", as?: "<alias>"}]` (cross-table SQL joins — always use joins instead of grouping by computed lookup fields), `filter`, `sort`, and `limit`.',
+				'Create or update a summary query for dashboard KPI metrics, charts, and summary tables. Pass `recordType` and `measures` (e.g. `[{name: "total", fn: "sum", field: "amount"}]` or `[{name: "n", fn: "count"}]`), plus optional `groupBy` (with optional `bucket`: day|week|month|quarter|year), `joins: [{via: "<single_reference_field>", as?: "<alias>"}]` (cross-table SQL joins — always use joins instead of grouping by computed lookup fields), `filter` (omit when unfiltered), `sort`, and `limit`. Fields may be passed inside `changes` or directly at the top level.',
 			servers: ['builder'],
 			destructive: true,
 			input: {
 				workspace: ws,
 				name: z.string().describe('lower_snake_case query name, e.g. expenses_by_category'),
+				recordType: z.string().optional().describe('Data type name to summarise, e.g. "expense"'),
+				measures: z
+					.array(
+						z.object({
+							name: z.string().describe('lower_snake_case measure name, e.g. "total" or "count"'),
+							fn: z.enum(['count', 'countDistinct', 'sum', 'avg', 'min', 'max']),
+							field: z.string().optional().describe('Column name (omit for count)'),
+						}),
+					)
+					.optional()
+					.describe('Aggregations to compute (at least one required when creating a query)'),
+				groupBy: z
+					.array(
+						z.object({
+							field: z.string().describe('Column name (or "<alias>.<field>" for a joined table)'),
+							bucket: z.enum(['day', 'week', 'month', 'quarter', 'year']).optional(),
+						}),
+					)
+					.optional()
+					.describe('Grouping dimensions for charts and summary tables'),
+				joins: z
+					.array(z.object({ via: z.string(), as: z.string().optional() }))
+					.optional()
+					.describe('Single-cardinality reference joins'),
+				filter: z
+					.record(z.string(), z.unknown())
+					.nullable()
+					.optional()
+					.describe('Optional Filter AST; omit when unfiltered'),
+				sort: z.array(z.object({ field: z.string(), direction: z.enum(['asc', 'desc']) })).optional(),
+				limit: z.number().int().positive().optional(),
 				changes: z
 					.object({
 						recordType: z.string().optional().describe('Data type name to summarise, e.g. "expense"'),
@@ -1354,14 +1403,35 @@ export function builderTools(core: Core): ToolDef[] {
 							.array(z.object({ via: z.string(), as: z.string().optional() }))
 							.optional()
 							.describe('Single-cardinality reference joins'),
-						filter: z.record(z.string(), z.unknown()).optional(),
+						filter: z.record(z.string(), z.unknown()).nullable().optional(),
 						sort: z.array(z.object({ field: z.string(), direction: z.enum(['asc', 'desc']) })).optional(),
 						limit: z.number().int().positive().optional(),
 					})
-					.passthrough(),
+					.passthrough()
+					.optional()
+					.describe('Optional wrapper object for query fields (may also be passed flat at the top level)'),
 			},
 			async run(ctx, a) {
-				return definitionWrite(core, ctx, 'query', a.name, a.changes);
+				const merged: Record<string, unknown> = {
+					...(a.changes ?? {}),
+					...(a.recordType !== undefined ? { recordType: a.recordType } : {}),
+					...(a.measures !== undefined ? { measures: a.measures } : {}),
+					...(a.groupBy !== undefined ? { groupBy: a.groupBy } : {}),
+					...(a.joins !== undefined ? { joins: a.joins } : {}),
+					...(a.filter !== undefined ? { filter: a.filter } : {}),
+					...(a.sort !== undefined ? { sort: a.sort } : {}),
+					...(a.limit !== undefined ? { limit: a.limit } : {}),
+				};
+				if (
+					merged.filter === null ||
+					(typeof merged.filter === 'object' &&
+						merged.filter !== null &&
+						!Array.isArray(merged.filter) &&
+						Object.keys(merged.filter).length === 0)
+				) {
+					delete merged.filter;
+				}
+				return definitionWrite(core, ctx, 'query', a.name, merged);
 			},
 		}),
 		defineTool({
@@ -1411,11 +1481,14 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'upsert_page',
 			title: 'Create or change a dashboard',
 			description:
-				'A page of blocks, such as a dashboard, added to the app and its menu. A dashboard MUST summarise data rather than duplicate sidebar lists: lead Row 1 with 2–4 KPI `metric` tiles (span 3 or 4 each), then Row 2 with 1–2 `chart` blocks (span 6 or 12) or a query `table` (span 6 or 12). Never put a redundant markdown heading at the top (the page `label` already renders as the heading), never embed multiple unfiltered `view` blocks already in the sidebar, and give any `view` block full width (`span: 12`, except a master-detail `selectParam` picker). Make each summary query first with `upsert_query`. ' +
-				'Optional `parameters: [{name, label, type, options?}]` add a filter bar and enable interactive cross-filtering. Blocks, in reading order: ' +
-				'{kind:"metric", query, measure, format?, title} a KPI number; {kind:"chart", query, chart: bar|line|area|pie|donut, ' +
-				'x: the group field (e.g. "stage" or joined "account.tier"), series: [measure names], selectParam?: "<paramName>" (clicking a bar/slice toggles that page parameter to cross-filter every block), title}; {kind:"table", query, title} the query as a table; ' +
-				'{kind:"view", view: a list view, selectParam?: "<paramName>", filter?, title?} (span 12, ideally filtered to actionable items); {kind:"form", formView: a form view, title?} a form to add a record; {kind:"markdown", content}. ' +
+				'A page of blocks, such as a dashboard, added to the app and its menu. Pass flat top-level arguments (`app`, `name`, `label`, `blocks`, optional `home`, `filters`, `audience` — do not wrap in `changes`). A dashboard MUST summarise data rather than duplicate sidebar lists: optionally lead with a compact `actions` quick-action bar, then 2–4 KPI `metric` tiles (span 3 or 4 each), then 1–2 `chart` blocks (span 6 or 12) or a query `table` (span 6 or 12). Never put a redundant markdown heading at the top (the page `label` already renders as the heading), never embed multiple unfiltered `view` blocks already in the sidebar, and give any `view` block full width (`span: 12`, except a master-detail `selectParam` picker). Make each summary query first with `upsert_query`. ' +
+				'Optional `filters: ["stage", "close_date"]` add a filter bar and enable interactive cross-filtering. Blocks, in reading order: ' +
+				'{kind:"actions", title?, items:[{label, variant?:"primary"|"secondary"|"soft", target:{kind:"action", action:"<name>"}|{kind:"create", recordType:"<name>"}|{kind:"view", view:"<name>"}|{kind:"page", page:"<name>"}|{kind:"url", url:"https://..."}}]} quick-action buttons (great for launching a Screen Flow or Create form right from the home page); ' +
+				'{kind:"callout", tone?:"neutral"|"info"|"success"|"warning"|"danger", title?, content, action?:{label, variant?, target}} a highlighted banner with optional CTA button; ' +
+				'{kind:"metric", query, measure, format?, target?, title} a KPI number; {kind:"chart", query, chart: bar|line|area|pie|donut|scatter, ' +
+				'x: the group field (e.g. "stage" or joined "account.tier"), series: [measure names], selectParam?: "<paramName>" (clicking a bar/slice toggles that page parameter to cross-filter every block), title}; {kind:"table", query, title} the query as a table; {kind:"pivot", query, rows, columns, measure, title?}; ' +
+				'{kind:"view", view: a list view, selectParam?: "<paramName>", filter?, title?} (span 12, ideally filtered to actionable items); {kind:"detail", recordType, param, emptyTitle?, title?} inline detail panel for master-detail; {kind:"form", formView: a form view, title?} a form to add a record; ' +
+				'{kind:"tabs", tabs:[{id, label, blocks:[{span, block}]}], title?}; {kind:"accordion", items:[{id, label, defaultOpen?, blocks:[{span, block}]}], title?}; {kind:"embed", url, height?, title?}; {kind:"image", file, alt}; {kind:"component", component, props?, title?}; {kind:"markdown", content}. ' +
 				'Rows hold 12 columns: span 3 is a quarter, 4 a third, 6 a half, 12 the full width. Numbers and charts only ever count what the person looking can see.',
 			servers: ['builder'],
 			destructive: true,
@@ -1545,7 +1618,7 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'upsert_action',
 			title: 'Add or change a declarative action button or Screen Flow',
 			description:
-				'Create or update a no-code button or multi-step Screen Flow wizard on records (and optional AI tool) using declarative steps — no TypeScript required. Supports ALL 18 Sharable field types on `inputs` (text, longText, richText, email, phone, url, number, currency, percent, date, datetime, time, boolean, select, multiSelect, reference [including @member], file, json) plus `visibleWhen` / `requiredWhen`. For multi-step form → form → form wizards with conditional branching, pass `screens: [{id, title, description?, banner?, inputs, nextLabel?, branches?: [{to, when?, cel?}], next?}]` instead of `inputs` (`to: "submit"` ends the wizard and runs `steps`). Includes declarative `step: "ai"` with up to 4 image/PDF `attachments` (`{ref: "record.<fileField>"}`) and structured `output` extraction (`{ref: "steps.<id>.<field>"}`). Steps support literal values, {context: "currentUser"|"today"|"now"}, {ref: "record.<field>"|"input.<name>"|"steps.<id>.<field>"|"item.<field>"}, {template: "Liquid {{ record.title }}"}, and {cel: "record.amount * 0.1"}. Capabilities (data + ai) are derived automatically from steps.',
+				'Create or update a no-code button or multi-step Screen Flow wizard on records, pages (`actions` block), or AI tools using declarative steps — no TypeScript required. Pass flat top-level arguments (`app`, `name`, `label`, `steps`, optional `inputs`/`screens`/`recordType`/`bulk`/`ai`/`when` — do not wrap in `changes`). Supports ALL 18 Sharable field types on `inputs` (text, longText, richText, email, phone, url, number, currency, percent, date, datetime, time, boolean, select, multiSelect, reference [including @member], file [use `constraints: { accept: ["image/*"], capture: "environment" }` for rear camera receipts/documents, or `"user"` for selfies], json) plus `visibleWhen` / `requiredWhen`. For multi-step form → form → form wizards with conditional branching, pass `screens: [{id, title, description?, banner?, inputs, nextLabel?, branches?: [{to, when?, cel?}], next?}]` instead of `inputs` (`to: "submit"` ends the wizard and runs `steps` after the final screen submits — do not reference `steps.*` inside screen `default` values). Includes declarative `step: "ai"` with up to 4 image/PDF `attachments` (`{ref: "record.<fileField>"}` or `{ref: "input.<fileField>"}`) and structured `output` extraction (`{ref: "steps.<id>.<field>"}`). Steps support literal values, {context: "currentUser"|"today"|"now"}, {ref: "record.<field>"|"input.<name>"|"steps.<id>.<field>"|"item.<field>"}, {template: "Liquid {{ record.title }}"}, and {cel: "record.amount * 0.1"}. Capabilities (data + ai) are derived automatically from steps.',
 			servers: ['builder'],
 			destructive: true,
 			input: {

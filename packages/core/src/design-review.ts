@@ -171,6 +171,11 @@ export function reviewDesign(app: Pick<AppRuntime, 'app' | 'recordTypes' | 'view
 		const cells = page.layout.rows.flatMap((r) => r.cells);
 		const blocks = cells.flatMap((c) => (c.block ? [c.block] : []));
 		const first = page.layout.rows[0]?.cells[0]?.block;
+		const firstRowBlocks = page.layout.rows[0]?.cells.flatMap((c) => (c.block ? [c.block] : [])) ?? [];
+		const leadBlock =
+			firstRowBlocks.length > 0 && firstRowBlocks.every((b) => b.kind === 'actions') && page.layout.rows.length > 1
+				? page.layout.rows[1]?.cells[0]?.block
+				: first;
 		const hasMetric = blocks.some((b) => b.kind === 'metric');
 		const hasSummary = blocks.some((b) => b.kind === 'metric' || b.kind === 'chart');
 		if (page.kind === 'dashboard' && blocks.length > 0 && !hasSummary)
@@ -180,7 +185,7 @@ export function reviewDesign(app: Pick<AppRuntime, 'app' | 'recordTypes' | 'view
 				problem: 'It has no summary numbers or charts, so it does not summarise anything beyond the navigation views.',
 				fix: `upsert_page ${page.name}: create KPI and chart summaries with upsert_query first, then lead the page with metric tiles (span 3 or 4) and 1–2 charts (span 6 or 12) instead of duplicating raw lists.`,
 			});
-		if (page.kind === 'dashboard' && first && first.kind !== 'metric' && hasMetric)
+		if (page.kind === 'dashboard' && leadBlock && leadBlock.kind !== 'metric' && hasMetric)
 			add({
 				check: 'dashboard_lead',
 				where,
