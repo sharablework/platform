@@ -644,6 +644,23 @@ export function validateView(view: ViewDef, ctx: DefinitionContext): PathError[]
 			if (f && !f.capabilities.search)
 				errors.push({ path: `quickSearch.${i}`, code: 'not_searchable', message: `'${f.label}' can't be searched.` });
 		});
+		view.headerActions?.forEach((h, i) => {
+			if (!ctx.functions) return;
+			const fn = ctx.functions.get(h.action);
+			if (fn?.trigger.kind !== 'action') {
+				errors.push({
+					path: `headerActions.${i}.action`,
+					code: 'unknown_action',
+					message: `Unknown action '${h.action}'. Create it with upsert_action first.`,
+				});
+			} else if (fn.trigger.recordType || fn.trigger.bulk) {
+				errors.push({
+					path: `headerActions.${i}.action`,
+					code: 'invalid',
+					message: `Header action '${h.action}' runs without selecting a record — omit 'recordType' (and 'bulk') on the action, or put it in rowActions / bulkActions.`,
+				});
+			}
+		});
 		if (view.groupBy) need('groupBy', view.groupBy);
 		view.highlights?.forEach((h, i) => {
 			errors.push(...validateFilter(h.when, table.fields, { path: `highlights.${i}.when` }));
@@ -1047,6 +1064,22 @@ export function validatePage(page: PageDef, ctx: DefinitionContext): PathError[]
 				code: 'unknown_record_type',
 				message: `Unknown record type '${target.recordType}'.`,
 			});
+		if (target.kind === 'action' && ctx.functions) {
+			const fn = ctx.functions.get(target.action);
+			if (fn?.trigger.kind !== 'action') {
+				errors.push({
+					path: `${at}.action`,
+					code: 'unknown_action',
+					message: `Unknown action '${target.action}'. Create it with upsert_action first.`,
+				});
+			} else if (fn.trigger.recordType || fn.trigger.bulk) {
+				errors.push({
+					path: `${at}.action`,
+					code: 'invalid',
+					message: `Page action '${target.action}' runs without selecting a record — omit 'recordType' (and 'bulk') on standalone/create actions.`,
+				});
+			}
+		}
 	};
 	const checkBlock = (b: PageDef['layout']['rows'][number]['cells'][number]['block'], at: string) => {
 		if (!b) return;

@@ -52,11 +52,18 @@ export interface WorkflowRunInput {
 	};
 	hook?: Record<string, unknown>;
 	event?: Record<string, unknown>;
+	/** Optional step list override (used by mid-flow Screen Flow `screen.steps`). */
+	stepsOverride?: WorkflowStep[];
+	/** Previously collected mid-flow step outputs merged into `scope.steps`. */
+	initialSteps?: Record<string, unknown>;
+	/** When true, rejects any side-effecting step (create/update/delete/sendNotification/respond). */
+	readOnly?: boolean;
 }
 
 export interface WorkflowRunOutput {
 	ok: boolean;
 	output?: unknown;
+	steps?: Record<string, unknown>;
 	error?: string;
 	logs: unknown[];
 }
@@ -150,7 +157,7 @@ export async function runDeclarativeWorkflow(
 	input: WorkflowRunInput,
 ): Promise<WorkflowRunOutput> {
 	const { p, app, fn, trigger, draft, now } = input;
-	const steps = fn.steps ?? [];
+	const steps = input.stepsOverride ?? fn.steps ?? [];
 	const timeZone = p.timeZone ?? 'UTC';
 	const logs: { level: 'info' | 'warn'; message: string; at: string }[] = [];
 	const log = (message: string, level: 'info' | 'warn' = 'info') =>
@@ -226,7 +233,7 @@ export async function runDeclarativeWorkflow(
 		record: primaryRecord,
 		records: input.action?.records,
 		input: input.action?.input ?? {},
-		steps: {},
+		steps: { ...(input.initialSteps ?? {}) },
 		event: input.event,
 		user: { id: member.id, name: member.display_name, email: member.email },
 		today: dateInZone(now, timeZone),
@@ -252,6 +259,16 @@ export async function runDeclarativeWorkflow(
 		for (const s of list) {
 			if (++stepCount > MAX_STEPS) {
 				throw new Error(`Stopped after ${MAX_STEPS} steps to prevent an infinite loop.`);
+			}
+			if (
+				input.readOnly &&
+				(s.step === 'createRecord' ||
+					s.step === 'updateRecord' ||
+					s.step === 'deleteRecord' ||
+					s.step === 'sendNotification' ||
+					s.step === 'respond')
+			) {
+				throw new ProblemError('forbidden', `Mid-flow screen steps cannot run '${s.step}'.`);
 			}
 			switch (s.step) {
 				case 'createRecord': {
@@ -452,10 +469,11 @@ export async function runDeclarativeWorkflow(
 
 	await runList(steps);
 
-	if (isBeforeHook) return { ok: true, output: beforePatch, logs };
+	if (isBeforeHook) return { ok: true, output: beforePatch, steps: scope.steps, logs };
 	return {
 		ok: true,
 		output: responded ?? (logs.length ? logs[logs.length - 1].message : `${fn.label} finished.`),
+		steps: scope.steps,
 		logs,
 	};
 }

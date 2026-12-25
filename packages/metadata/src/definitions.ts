@@ -384,6 +384,16 @@ export const ActionRef = z.union([
 ]);
 export type ActionRef = z.infer<typeof ActionRef>;
 
+/** A standalone action button rendered in a list view's header toolbar (runs without selecting a record). */
+export const ListHeaderAction = z
+	.object({
+		action: z.string().min(1),
+		label: z.string().min(1).optional(),
+		variant: z.enum(['primary', 'secondary', 'soft']).optional(),
+	})
+	.strict();
+export type ListHeaderAction = z.infer<typeof ListHeaderAction>;
+
 export const ListMode = z.enum(['table', 'cards', 'board', 'calendar', 'timeline', 'tree']);
 export type ListMode = z.infer<typeof ListMode>;
 const SortSpec = z.object({ field: z.string(), direction: z.enum(['asc', 'desc']) });
@@ -462,6 +472,7 @@ export const ListViewDef = z.object({
 	/** Hierarchical tree view over a self-referencing parent `reference` field. */
 	tree: z.object({ parentField: z.string() }).optional(),
 	pageSize: z.number().int().min(1).max(500).optional(),
+	headerActions: z.array(ListHeaderAction).optional(),
 	rowActions: z.array(ActionRef).optional(),
 	bulkActions: z.array(ActionRef).optional(),
 	open: z.object({ detailView: z.string().optional(), formView: z.string().optional() }).optional(),

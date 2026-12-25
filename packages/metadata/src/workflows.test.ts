@@ -212,4 +212,65 @@ describe('declarative workflows and actions', () => {
 		expect(FieldConstraints.parse({ capture: 'user' })).toEqual({ capture: 'user' });
 		expect(() => FieldConstraints.parse({ capture: 'rear' })).toThrow();
 	});
+
+	it('validates mid-flow Screen Flow read-only steps and rejects writes inside screen.steps', () => {
+		const validFlow: FunctionDef = {
+			id: 'fn_scan',
+			name: 'scan_receipt',
+			label: 'Scan Receipt',
+			trigger: { kind: 'action', label: 'Scan Receipt' },
+			capabilities: { data: { deal: ['create'] }, ai: true },
+			screens: [
+				{
+					id: 'take_photo',
+					title: 'Take Photo',
+					inputs: [{ name: 'photo', label: 'Photo', type: 'file', required: true }],
+					steps: [
+						{
+							step: 'ai',
+							id: 'ai_scan',
+							prompt: 'Extract receipt details',
+							attachments: [{ ref: 'input.photo' }],
+							output: { amount: { type: 'number', required: true }, vendor: { type: 'text' } },
+						},
+					],
+					next: 'review',
+				},
+				{
+					id: 'review',
+					title: 'Review Details',
+					banner: 'Extracted from {{ steps.ai_scan.vendor }}',
+					inputs: [
+						{ name: 'title', label: 'Title', type: 'text', default: { ref: 'steps.ai_scan.vendor' }, required: true },
+						{ name: 'amount', label: 'Amount', type: 'currency', default: { ref: 'steps.ai_scan.amount' } },
+					],
+					next: 'submit',
+				},
+			],
+			steps: [
+				{
+					step: 'createRecord',
+					recordType: 'deal',
+					values: { title: { ref: 'input.title' }, amount: { ref: 'input.amount' } },
+				},
+			],
+		};
+		expect(validateFunction(validFlow, ctx)).toEqual([]);
+
+		// Mid-flow screen steps must be read-only (no createRecord / updateRecord / deleteRecord / sendNotification).
+		const writeInScreen: FunctionDef = {
+			...validFlow,
+			screens: [
+				{
+					id: 'take_photo',
+					title: 'Take Photo',
+					inputs: [{ name: 'photo', label: 'Photo', type: 'file' }],
+					steps: [{ step: 'createRecord', recordType: 'deal', values: { title: 'Oops' } }],
+					next: 'submit',
+				},
+			],
+		};
+		const writeErrors = validateFunction(writeInScreen, ctx);
+		expect(writeErrors.some((e) => e.path === 'screens.0.steps.0.step' && /read-only/i.test(e.message))).toBe(true);
+	});
 });

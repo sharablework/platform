@@ -327,7 +327,7 @@ const MAX_NESTING_DEPTH = 4;
 export function validateWorkflowSteps(
 	steps: WorkflowStep[],
 	ctx: DefinitionContext,
-	opts: { when?: Filter; primaryRecordType?: string } = {},
+	opts: { when?: Filter; primaryRecordType?: string; prefix?: string; readOnly?: boolean } = {},
 ): PathError[] {
 	const errors: PathError[] = [];
 	if (opts.when && opts.primaryRecordType) {
@@ -344,6 +344,21 @@ export function validateWorkflowSteps(
 		}
 		list.forEach((s, i) => {
 			const at = `${prefix}.${i}`;
+			if (
+				opts.readOnly &&
+				(s.step === 'createRecord' ||
+					s.step === 'updateRecord' ||
+					s.step === 'deleteRecord' ||
+					s.step === 'sendNotification' ||
+					s.step === 'respond')
+			) {
+				errors.push({
+					path: `${at}.step`,
+					code: 'invalid',
+					message: `Mid-flow screen steps are read-only ('ai', 'findRecords', 'if') so Back/Next never creates duplicate writes. Put '${s.step}' in the action's top-level 'steps' to run on final Submit.`,
+				});
+				return;
+			}
 			if ('id' in s && s.id) {
 				if (seenIds.has(s.id))
 					errors.push({ path: `${at}.id`, code: 'duplicate', message: `Two steps use the id '${s.id}'.` });
@@ -462,7 +477,7 @@ export function validateWorkflowSteps(
 			}
 		});
 	};
-	walk(steps, 'steps', 0);
+	walk(steps, opts.prefix ?? 'steps', 0);
 	return errors;
 }
 

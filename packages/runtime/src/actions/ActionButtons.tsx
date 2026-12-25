@@ -56,12 +56,16 @@ export function ActionButtons({
 		(a) => a.recordType === recordType && a.bulk === bulk && (!only || only.includes(a.name)),
 	);
 	if (!actions.length) return null;
-	const run = async (a: Action, values: Record<string, unknown>) => {
+	const run = async (a: Action, values: Record<string, unknown>, steps?: Record<string, unknown>) => {
 		setBusy(a.name);
 		try {
 			const r = await api.post<{ output?: unknown }>(
 				`${env.source.base}/_actions/${a.name}`,
-				bulk ? { recordIds: ids, input: values } : { recordId: id, input: values },
+				{
+					...(bulk ? { recordIds: ids } : { recordId: id }),
+					input: values,
+					...(steps && Object.keys(steps).length ? { steps } : {}),
+				},
 				env.source.as ? { headers: { 'sharable-preview-as': env.source.as } } : undefined,
 			);
 			notify(a.label, { tone: 'success', description: resultWords(r.output) });
@@ -103,9 +107,11 @@ export function ActionButtons({
 					<ActionFlowDialog
 						action={asking}
 						record={record}
+						recordId={id}
+						recordIds={ids}
 						busy={busy === asking.name}
 						onClose={() => setAsking(null)}
-						onSubmit={(values) => run(asking, values)}
+						onSubmit={(values, steps) => run(asking, values, steps)}
 					/>
 				</Suspense>
 			)}

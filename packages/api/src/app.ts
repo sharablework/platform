@@ -1472,6 +1472,9 @@ export function createApp(
 			{
 				recordIds: ids,
 				input: (body.input ?? {}) as Record<string, unknown>,
+				...(body.steps && typeof body.steps === 'object' && !Array.isArray(body.steps)
+					? { steps: body.steps as Record<string, unknown> }
+					: {}),
 				draft,
 				channel: c.get('principal').apiKey ? 'api' : 'ui',
 			},
@@ -1486,7 +1489,34 @@ export function createApp(
 			run.status === 'succeeded' ? 200 : 422,
 		);
 	};
+	const runActionScreen = (draft: boolean) => async (c: Context<Env>) => {
+		const body = await jsonBody(c);
+		const screenId = typeof body.screenId === 'string' ? body.screenId : '';
+		if (!screenId) throw new ProblemError('validation', "Provide 'screenId' to run screen steps.");
+		const ids = Array.isArray(body.recordIds)
+			? body.recordIds.map(String)
+			: typeof body.recordId === 'string'
+				? [body.recordId]
+				: [];
+		const result = await core.functions.runActionScreen(
+			c.get('principal'),
+			c.req.param('app') ?? '',
+			c.req.param('name') ?? '',
+			{
+				screenId,
+				recordIds: ids,
+				input: (body.input ?? {}) as Record<string, unknown>,
+				...(body.steps && typeof body.steps === 'object' && !Array.isArray(body.steps)
+					? { steps: body.steps as Record<string, unknown> }
+					: {}),
+				draft,
+				channel: c.get('principal').apiKey ? 'api' : 'ui',
+			},
+		);
+		return c.json(result);
+	};
 	ws.post('/apps/:app/v1/_actions/:name', runAction(false));
+	ws.post('/apps/:app/v1/_actions/:name/_screen', runActionScreen(false));
 	// Declarative email, Slack, and printable document templates (Phase 11c)
 	const templateRoutes = (draft: boolean) => {
 		const r = new Hono<Env>();
@@ -1838,6 +1868,7 @@ export function createApp(
 	ws.route('/apps/:app/preview/v1/_exports', exportRoutes(true));
 	ws.route('/apps/:app/preview/v1/_files', recordFileRoutes(true));
 	ws.post('/apps/:app/preview/v1/_actions/:name', runAction(true));
+	ws.post('/apps/:app/preview/v1/_actions/:name/_screen', runActionScreen(true));
 	ws.route('/apps/:app/preview/v1/_templates', templateRoutes(true));
 	ws.get('/apps/:app/preview/v1/_events', appEventsStream(true));
 	ws.route('/apps/:app/preview/v1/:dataType/:id/_comments', commentRoutes(true));

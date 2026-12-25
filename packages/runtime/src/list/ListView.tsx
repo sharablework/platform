@@ -37,6 +37,7 @@ import { useNarrowContainer, usePhone } from './phone.ts';
 import { DisplayMenu, FilterChips, FilterMenu } from './toolbar.tsx';
 
 const ExportButton = lazy(() => import('../actions/ExportButton.tsx').then((m) => ({ default: m.ExportButton })));
+const ListHeaderActions = lazy(() => import('../actions/ListHeaderActions.tsx'));
 const CardsMode = lazy(() => import('./cards.tsx').then((m) => ({ default: m.CardsMode })));
 const PhoneList = lazy(() => import('./cards.tsx').then((m) => ({ default: m.PhoneList })));
 const BoardMode = lazy(() => import('./dnd.tsx').then((m) => ({ default: m.BoardMode })));
@@ -236,6 +237,11 @@ export function ListView({
 							<ExportButton base={env.source.base} recordType={rt.name} filter={filter} search={search} sort={sort} />
 						</Suspense>
 					)}
+					{view.headerActions?.length ? (
+						<Suspense fallback={null}>
+							<ListHeaderActions items={view.headerActions} />
+						</Suspense>
+					) : null}
 					{rt.operations.create &&
 						(() => {
 							const createForm = Object.values(env.runtime.views).find(
