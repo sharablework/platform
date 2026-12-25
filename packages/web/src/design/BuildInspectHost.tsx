@@ -264,12 +264,12 @@ function StudioBlockConfig({
 					</Stack>
 				);
 			case 'table':
-				return <TableEditor ws={ws} table={name} withShare />;
+				return <TableEditor ws={ws} table={name} withShare onOpenBlock={opts?.onOpenBlock} />;
 			case 'dataFlow':
 				return (
 					<Stack gap="sm">
-						<WorkspaceNote thing="data flow" usedBy={block.usedBy} />
-						<DataFlowEditor ws={ws} name={name} />
+						{block.shared && <WorkspaceNote thing="data flow" usedBy={block.usedBy} />}
+						<DataFlowEditor ws={ws} app={app} name={name} onOpenBlock={opts?.onOpenBlock} />
 					</Stack>
 				);
 			case 'connection':

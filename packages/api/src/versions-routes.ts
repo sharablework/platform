@@ -117,9 +117,31 @@ export function versionRoutes(admin: Hono<Env>, core: Core): void {
 	admin.get('/assets/:asset', async (c) =>
 		c.json(await core.versions.getAsset(c.get('principal'), c.req.param('asset'))),
 	);
-	admin.post('/assets/:asset/share', async (c) =>
-		c.json(await core.versions.shareAsset(c.get('principal'), c.req.param('asset'), { origin: origin(c) }), 201),
-	);
+	admin.post('/assets/:asset/share', async (c) => {
+		let mode: 'output' | 'flow' | 'full' | undefined;
+		const raw = await c.req.text();
+		if (raw.trim()) {
+			let body: Record<string, unknown>;
+			try {
+				body = JSON.parse(raw) as Record<string, unknown>;
+			} catch {
+				throw new ProblemError('validation', 'Request body must be valid JSON.');
+			}
+			if (body.mode !== undefined) {
+				if (body.mode !== 'output' && body.mode !== 'flow' && body.mode !== 'full') {
+					throw new ProblemError(
+						'validation',
+						`'${String(body.mode)}' is not a valid sharing mode. Use 'output', 'flow', or 'full'.`,
+					);
+				}
+				mode = body.mode;
+			}
+		}
+		return c.json(
+			await core.versions.shareAsset(c.get('principal'), c.req.param('asset'), { origin: origin(c), mode }),
+			201,
+		);
+	});
 	admin.get('/assets/:asset/preview', async (c) =>
 		c.json(await core.versions.previewAssetChange(c.get('principal'), c.req.param('asset'))),
 	);

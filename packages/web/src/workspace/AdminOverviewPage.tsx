@@ -1,13 +1,12 @@
 /**
  * Admin overview home page (`/w/:ws/workspace`): orients workspace admins with a flat, interactive architectural
- * diagram showing how external connections, data flows, tables, reusable library assets, team/sign-in settings,
- * and security & governance fit together. Every block in the diagram navigates directly to its Admin section.
+ * diagram showing how external connections, tables, reusable library assets (including shared data flows),
+ * team/sign-in settings, and security & governance fit together. Every block navigates directly to its Admin section.
  */
 import { Box, Group, Paper, SimpleGrid, Stack, Text, Title, UnstyledButton } from '@mantine/core';
 import { api } from '@sharablework/renderer';
 import {
 	IconActivity,
-	IconArrowsShuffle,
 	IconBooks,
 	IconCreditCard,
 	IconKey,
@@ -49,15 +48,9 @@ const SECTION_GROUPS: { title: string; items: SectionSummary[] }[] = [
 				icon: IconPlugConnected,
 			},
 			{
-				slug: 'data-flows',
-				label: 'Data flows',
-				description: 'Pipelines that clean, combine, and transform tables into new derived tables.',
-				icon: IconArrowsShuffle,
-			},
-			{
 				slug: 'library',
 				label: 'Library',
-				description: 'Reusable building blocks shared across multiple apps.',
+				description: 'Reusable tables, data types, and data flows shared across multiple apps.',
 				icon: IconBooks,
 			},
 			{
@@ -360,7 +353,7 @@ export function AdminOverviewPage({
 							<rect
 								x="318"
 								y="174"
-								width="216"
+								width="290"
 								height="136"
 								rx="8"
 								className="sharable-arch-card sharable-arch-card-primary"
@@ -384,6 +377,10 @@ export function AdminOverviewPage({
 								<text x="477" y="250.5" textAnchor="middle" className="sharable-arch-tag-text">
 									Synced
 								</text>
+								<rect x="512" y="236" width="80" height="22" rx="5" className="sharable-arch-tag" />
+								<text x="552" y="250.5" textAnchor="middle" className="sharable-arch-tag-text">
+									Data flows
+								</text>
 							</g>
 							<rect
 								x="334"
@@ -398,35 +395,21 @@ export function AdminOverviewPage({
 							</text>
 						</a>
 
-						{/* Column 3: Data Flows (Transforms Native/Synced Tables → Derived Tables) */}
-						<a href={`${root}/data-flows`} onClick={go(`${root}/data-flows`)} className="sharable-arch-node">
-							<rect x="602" y="174" width="158" height="136" rx="8" className="sharable-arch-card" />
-							<text x="618" y="200" className="sharable-arch-title">
-								Data flows
-							</text>
-							<text x="618" y="218" className="sharable-arch-sub">
-								Clean, join &amp;
-							</text>
-							<text x="618" y="234" className="sharable-arch-sub">
-								transform tables
-							</text>
-							<rect x="618" y="256" width="92" height="22" rx="5" className="sharable-arch-tag" />
-							<text x="664" y="270.5" textAnchor="middle" className="sharable-arch-tag-text">
-								Derived tables
-							</text>
-						</a>
-
-						{/* Column 4: Library */}
+						{/* Column 3: Library (reusable tables, data types & shared data flows) */}
 						<a href={`${root}/library`} onClick={go(`${root}/library`)} className="sharable-arch-node">
-							<rect x="782" y="174" width="148" height="136" rx="8" className="sharable-arch-card" />
-							<text x="798" y="200" className="sharable-arch-title">
+							<rect x="684" y="174" width="246" height="136" rx="8" className="sharable-arch-card" />
+							<text x="700" y="200" className="sharable-arch-title">
 								Library
 							</text>
-							<text x="798" y="218" className="sharable-arch-sub">
-								Reusable blocks
+							<text x="700" y="218" className="sharable-arch-sub">
+								Reusable tables, data types
 							</text>
-							<text x="798" y="234" className="sharable-arch-sub">
-								&amp; shared assets
+							<text x="700" y="234" className="sharable-arch-sub">
+								&amp; shared data flows
+							</text>
+							<rect x="700" y="256" width="124" height="22" rx="5" className="sharable-arch-tag" />
+							<text x="762" y="270.5" textAnchor="middle" className="sharable-arch-tag-text">
+								Shared across apps
 							</text>
 						</a>
 
@@ -448,15 +431,17 @@ export function AdminOverviewPage({
 						<text x="275" y="272" textAnchor="middle" className="sharable-arch-wire-label">
 							live read
 						</text>
-						{/* Tables → Data flows (read Native/Synced tables) */}
-						<line x1="534" y1="224" x2="598" y2="224" className="sharable-arch-wire" markerEnd="url(#arch-arrow)" />
-						<text x="566" y="216" textAnchor="middle" className="sharable-arch-wire-label">
-							read
-						</text>
-						{/* Data flows → Tables (writes derived Native table) */}
-						<line x1="602" y1="264" x2="538" y2="264" className="sharable-arch-wire" markerEnd="url(#arch-arrow)" />
-						<text x="570" y="256" textAnchor="middle" className="sharable-arch-wire-label">
-							new table
+						{/* Tables → Library (share to Library) */}
+						<line
+							x1="608"
+							y1="242"
+							x2="680"
+							y2="242"
+							className="sharable-arch-wire sharable-arch-wire-dashed"
+							markerEnd="url(#arch-arrow)"
+						/>
+						<text x="644" y="234" textAnchor="middle" className="sharable-arch-wire-label">
+							share
 						</text>
 					</g>
 
@@ -466,7 +451,7 @@ export function AdminOverviewPage({
 						powers apps
 					</text>
 					<path
-						d="M 856 174 L 856 126 L 496 126 L 496 112"
+						d="M 807 174 L 807 126 L 496 126 L 496 112"
 						fill="none"
 						className="sharable-arch-wire sharable-arch-wire-dashed"
 						markerEnd="url(#arch-arrow)"

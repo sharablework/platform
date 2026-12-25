@@ -1299,13 +1299,41 @@ export function createApp(
 		await core.adminRequests.dismiss(c.get('principal'), c.req.param('id'));
 		return c.body(null, 204);
 	});
-	// Pipelines (§13.3): saving one keeps its output table; runs and their history.
-	admin.get('/pipelines', async (c) => c.json({ items: await core.pipelines.list(c.get('principal')) }));
-	admin.put('/pipelines/:name', async (c) =>
+	// Pipelines (§13.3, ADR 0003): app-owned data flows (plus workspace-level routes for compatibility).
+	admin.get('/apps/:app/pipelines', async (c) =>
+		c.json({ items: await core.pipelines.list(c.get('principal'), { app: c.req.param('app') }) }),
+	);
+	admin.put('/apps/:app/pipelines/:name', async (c) =>
 		c.json(
-			await core.pipelines.save(c.get('principal'), c.req.param('name'), await jsonBody(c), { origin: origin(c) }),
+			await core.pipelines.save(c.get('principal'), c.req.param('name'), await jsonBody(c), {
+				origin: origin(c),
+				app: c.req.param('app'),
+			}),
 		),
 	);
+	admin.delete('/apps/:app/pipelines/:name', async (c) =>
+		c.json(
+			await core.pipelines.remove(c.get('principal'), c.req.param('name'), {
+				origin: origin(c),
+				app: c.req.param('app'),
+			}),
+		),
+	);
+	admin.get('/apps/:app/pipelines/:name/runs', async (c) =>
+		c.json(await core.pipelines.status(c.get('principal'), c.req.param('name'))),
+	);
+	admin.post('/apps/:app/pipelines/:name/run', async (c) =>
+		c.json(await core.pipelines.runNow(c.get('principal'), c.req.param('name')), 202),
+	);
+	admin.get('/pipelines', async (c) =>
+		c.json({ items: await core.pipelines.list(c.get('principal'), { app: c.req.query('app') || undefined }) }),
+	);
+	admin.put('/pipelines/:name', async (c) => {
+		const raw = await jsonBody(c);
+		const app = typeof raw.app === 'string' && raw.app.trim() ? raw.app.trim() : undefined;
+		const { app: _a, ...body } = raw;
+		return c.json(await core.pipelines.save(c.get('principal'), c.req.param('name'), body, { origin: origin(c), app }));
+	});
 	admin.get('/pipelines/:name/runs', async (c) =>
 		c.json(await core.pipelines.status(c.get('principal'), c.req.param('name'))),
 	);

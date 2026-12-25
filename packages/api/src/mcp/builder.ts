@@ -257,9 +257,10 @@ export function builderTools(core: Core): ToolDef[] {
 			readOnly: true,
 			async run(ctx, { app }) {
 				const def = await core.definitions.get(ctx.principal, 'app', app);
-				const [versions, notices] = await Promise.all([
+				const [versions, notices, dataFlows] = await Promise.all([
 					core.versions.versions(ctx.principal, app),
 					core.versions.listUpgrades(ctx.principal, app),
+					core.pipelines.list(ctx.principal, { app }),
 				]);
 				return {
 					app: def.definition,
@@ -267,6 +268,7 @@ export function builderTools(core: Core): ToolDef[] {
 					versions: versions
 						.slice(0, 10)
 						.map((v) => ({ number: v.number, note: v.note, createdBy: v.createdBy, live: v.live })),
+					dataFlows,
 					notices: notices.map((n) => ({
 						id: n.id,
 						kind: n.kind,
@@ -768,16 +770,17 @@ export function builderTools(core: Core): ToolDef[] {
 				};
 			},
 		}),
-		// Pipelines (§13.3) ---------------------------------------------------------------------------
+		// Pipelines (§13.3, ADR 0003) -----------------------------------------------------------------
 		defineTool({
 			name: 'create_pipeline',
-			title: 'Make or change a pipeline',
+			title: 'Make or change a data flow',
 			description:
-				'A pipeline makes a table from other tables and keeps it up to date: it reads the sources (native or copied tables, not live ones), renames their columns, runs steps in order, and writes the output table, which people can read but not change. Steps: normalise {columns, options: {trim, case, emailDomain, phoneE164}}; filter {filter}; dedupe {keys, keep: first|last|mostComplete}; combine {matchKey, columnOwners: [{column, sources}]} to merge rows from several sources; aggregate {groupBy, measures: [{to, fn: count|sum|min|max|avg, column}]}; mask {columns: [{column, strategy: full|partial|hash}]}. It runs shortly after its sources change, on an optional schedule (cron), and with run_pipeline. Saving runs it once; check with list_runs. Sensitive columns keep their classification in the output. Use it for clean or combined copies of data, summaries other apps share, or masked copies.',
+				'A data flow (pipeline) belongs to an app, makes a table from other tables, and keeps it up to date: it reads the sources (native or copied tables, not live ones), renames their columns, runs steps in order, and writes a read-only output table. Always pass `app` so the data flow and its output data type are attached to the app (visible on Floor 3 of 3D Inspect and versioned with the app). Steps: normalise {columns, options: {trim, case, emailDomain, phoneE164}}; filter {filter}; dedupe {keys, keep: first|last|mostComplete}; combine {matchKey, columnOwners: [{column, sources}]} to merge rows from several sources; aggregate {groupBy, measures: [{to, fn: count|sum|min|max|avg, column}]}; mask {columns: [{column, strategy: full|partial|hash}]}; function {function, columns?}. It runs shortly after its sources change, on an optional schedule (cron), and with run_pipeline. Saving runs it once; check with list_runs. Sensitive columns keep their classification in the output. Share with share_asset("pipeline:<name>", mode: "output" | "flow" | "full") when another app should reuse it.',
 			servers: ['builder'],
 			destructive: true,
 			input: {
 				workspace: ws,
+				app: appArg.optional().describe('App slug that owns this data flow (recommended)'),
 				name: z.string().describe('lower_snake_case'),
 				label: z.string(),
 				description: z.string().optional(),
@@ -801,26 +804,49 @@ export function builderTools(core: Core): ToolDef[] {
 			},
 			next: 'list_runs',
 			async run(ctx, a) {
-				const { workspace: _w, name, ...body } = a;
-				const r = await core.pipelines.save(ctx.principal, name, body as Record<string, unknown>, opts(ctx));
+				const { workspace: _w, app, name, ...body } = a;
+				const r = await core.pipelines.save(ctx.principal, name, body as Record<string, unknown>, {
+					...opts(ctx),
+					...(app ? { app } : {}),
+				});
 				return { ...r, next: 'list_runs shows the first run in a few seconds.' };
 			},
 		}),
 		defineTool({
 			name: 'list_pipelines',
-			title: 'List pipelines',
-			description: 'The workspace’s pipelines: what each reads, its steps, when it runs, and how its last run went.',
+			title: 'List data flows',
+			description:
+				'Data flows for one app (pass `app`) or across the workspace: what each reads, its steps, sharing status, when it runs, and how its last run went.',
 			servers: ['builder'],
-			input: { workspace: ws },
+			input: {
+				workspace: ws,
+				app: appArg.optional().describe('Filter to data flows belonging to or used by this app'),
+			},
 			readOnly: true,
-			async run(ctx) {
-				return { pipelines: await core.pipelines.list(ctx.principal) };
+			async run(ctx, a) {
+				return { pipelines: await core.pipelines.list(ctx.principal, { app: a.app }) };
+			},
+		}),
+		defineTool({
+			name: 'delete_pipeline',
+			title: 'Delete a data flow',
+			description:
+				'Remove an unshared data flow and detach it from its app. Shared data flows in the Library must be retired with deprecate_asset instead.',
+			servers: ['builder'],
+			destructive: true,
+			input: {
+				workspace: ws,
+				app: appArg.optional().describe('Owning app slug'),
+				pipeline: z.string(),
+			},
+			async run(ctx, a) {
+				return core.pipelines.remove(ctx.principal, a.pipeline, { ...opts(ctx), ...(a.app ? { app: a.app } : {}) });
 			},
 		}),
 		defineTool({
 			name: 'run_pipeline',
-			title: 'Run a pipeline now',
-			description: 'Run a pipeline now instead of waiting for its sources or schedule. Then list_runs.',
+			title: 'Run a data flow now',
+			description: 'Run a data flow now instead of waiting for its sources or schedule. Then list_runs.',
 			servers: ['builder'],
 			destructive: true,
 			input: { workspace: ws, pipeline: z.string() },
@@ -831,9 +857,9 @@ export function builderTools(core: Core): ToolDef[] {
 		}),
 		defineTool({
 			name: 'list_runs',
-			title: 'A pipeline’s runs',
+			title: 'A data flow’s runs',
 			description:
-				'A pipeline’s recent runs: when, why, how many rows it read and made, what it changed in its output, and any error.',
+				'A data flow’s recent runs: when, why, how many rows it read and made, what it changed in its output, and any error.',
 			servers: ['builder'],
 			input: { workspace: ws, pipeline: z.string() },
 			readOnly: true,
@@ -2798,18 +2824,25 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'share_asset',
 			title: 'Share an asset',
 			description:
-				'Share a data type or table with the whole workspace (with the tables it depends on). It gets version 1.0.0 and appears in the Library.',
+				'Share a data type, table, or data flow with the whole workspace in the Library (version 1.0.0). For a data flow ("pipeline:<name>"), choose one of three mutually-exclusive `mode` presets: "output" (output table only — keeps the flow and raw source tables private), "flow" (default — data flow and output table, keeping raw source tables private), or "full" (source tables, data flow, and output table together).',
 			servers: ['builder'],
-			input: { workspace: ws, asset: z.string().describe('e.g. "recordType:deal"') },
+			input: {
+				workspace: ws,
+				asset: z.string().describe('e.g. "recordType:deal" or "pipeline:contact_directory"'),
+				mode: z
+					.enum(['output', 'flow', 'full'])
+					.optional()
+					.describe('For pipeline:<name> only: "output" | "flow" (default) | "full"'),
+			},
 			async run(ctx, a) {
-				return core.versions.shareAsset(ctx.principal, a.asset, opts(ctx));
+				return core.versions.shareAsset(ctx.principal, a.asset, { ...opts(ctx), ...(a.mode ? { mode: a.mode } : {}) });
 			},
 		}),
 		defineTool({
 			name: 'use_asset',
 			title: 'Use a shared asset in an app',
 			description:
-				'Add a shared data type to an app with a version range. Creates the app’s own list, detail and form views and a menu item.',
+				'Add a shared data type or data flow ("pipeline:<name>") to an app with a version range. Creates the app’s own list, detail and form views and a menu item for the data type (or the flow’s shared output data type).',
 			servers: ['builder'],
 			input: {
 				workspace: ws,

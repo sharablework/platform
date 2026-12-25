@@ -128,6 +128,7 @@ interface ComputedPlan {
 	toDeleteIds: string[];
 	toDeleteTables: TableDef[];
 	toDeleteRecordTypeNames: string[];
+	toDeletePipelineIds: string[];
 	toDeletePipelineNames: string[];
 	toDeleteFunctionNames: string[];
 	toKeepKeys: AssetKey[];
@@ -392,12 +393,13 @@ export class AppDeleteService {
 					.where('target', 'in', tableIds)
 					.execute();
 			}
-			if (computed.toDeletePipelineNames.length) {
+			const pipelineTargets = [...computed.toDeletePipelineIds, ...computed.toDeletePipelineNames];
+			if (pipelineTargets.length) {
 				await tx
 					.deleteFrom('runs')
 					.where('workspace_id', '=', wsId)
 					.where('kind', '=', 'pipeline')
-					.where('target', 'in', computed.toDeletePipelineNames)
+					.where('target', 'in', pipelineTargets)
 					.execute();
 			}
 			await sql`delete from runs where workspace_id = ${wsId} and kind = 'export' and result->>'app' = ${app.slug}`.execute(
@@ -720,6 +722,7 @@ export class AppDeleteService {
 			const toDeleteOther: AppDeleteAssetItem[] = [];
 			const toDeleteIds: string[] = [];
 			const toDeleteRecordTypeNames: string[] = [];
+			const toDeletePipelineIds: string[] = [];
 			const toDeletePipelineNames: string[] = [];
 			const toDeleteFunctionNames: string[] = [];
 
@@ -733,7 +736,10 @@ export class AppDeleteService {
 				} else {
 					toDeleteOther.push({ id: m.id, kind: m.kind, name: m.name, label: labelOf(draft, m.kind, m.name) });
 					if (m.kind === 'recordType') toDeleteRecordTypeNames.push(m.name);
-					if (m.kind === 'pipeline') toDeletePipelineNames.push(m.name);
+					if (m.kind === 'pipeline') {
+						toDeletePipelineIds.push(m.id);
+						toDeletePipelineNames.push(m.name);
+					}
 					if (m.kind === 'function') toDeleteFunctionNames.push(m.name);
 				}
 			}
@@ -943,6 +949,7 @@ export class AppDeleteService {
 				toDeleteIds,
 				toDeleteTables,
 				toDeleteRecordTypeNames,
+				toDeletePipelineIds,
 				toDeletePipelineNames,
 				toDeleteFunctionNames,
 				toKeepKeys: [...keptReasons.keys()],

@@ -260,6 +260,7 @@ export class AppsService {
 				.where('status', '=', 'open')
 				.execute();
 			const tableByName = new Map([...snap.tables.values()].map((t) => [t.name, t]));
+			const pipelineByName = new Map([...snap.pipelines.values()].map((pl) => [pl.name, pl]));
 			const countedIds = machine.layers
 				.flatMap((l) => l.blocks)
 				.filter((b) => b.kind === 'table')
@@ -267,6 +268,24 @@ export class AppsService {
 				.filter((t): t is NonNullable<typeof t> => Boolean(t && t.storage !== 'live'))
 				.map((t) => t.id);
 			const rowCountById = await countTableRecords(tx, p.workspaceId, p.environment, countedIds);
+			const pipelineIds = machine.layers
+				.flatMap((l) => l.blocks)
+				.filter((b) => b.kind === 'dataFlow')
+				.map((b) => pipelineByName.get(b.ref.slice(9))?.id)
+				.filter((id): id is string => Boolean(id));
+			const lastPipelineRunById = new Map<string, { status: string; error: string | null }>();
+			if (pipelineIds.length) {
+				const runRows = await tx
+					.selectFrom('runs')
+					.select(['target', 'status', 'error'])
+					.where('kind', '=', 'pipeline')
+					.where('target', 'in', pipelineIds)
+					.orderBy('started_at', 'desc')
+					.execute();
+				for (const r of runRows)
+					if (!lastPipelineRunById.has(r.target))
+						lastPipelineRunById.set(r.target, { status: r.status, error: r.error?.message ?? null });
+			}
 			for (const layer of machine.layers)
 				for (const b of layer.blocks) {
 					if (b.kind === 'connection') {
@@ -279,6 +298,16 @@ export class AppsService {
 					if (b.kind === 'table') {
 						const t = tableByName.get(b.ref.slice(6));
 						if (t && t.storage !== 'live') b.recordCount = rowCountById.get(t.id) ?? 0;
+					}
+					if (b.kind === 'dataFlow') {
+						const pl = pipelineByName.get(b.ref.slice(9));
+						const last = pl ? lastPipelineRunById.get(pl.id) : undefined;
+						if (last?.status === 'failed') {
+							b.warnings = [
+								...(b.warnings ?? []),
+								last.error ? `Last run failed: ${last.error}` : 'Last run did not finish',
+							];
+						}
 					}
 					const [kind, name] = [b.ref.split(':')[0], b.ref.split(':').slice(1).join(':')];
 					if (notices.some((n) => n.asset === `${kind}:${name}` || n.asset === name))

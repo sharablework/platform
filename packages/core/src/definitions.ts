@@ -445,6 +445,15 @@ export class DefinitionsService {
 				if (n !== name && t.fields.some((f) => f.reference?.targets.includes(name)))
 					out.push({ kind: 'table', name: n });
 			}
+			for (const [n, pl] of snap.pipelines) {
+				if (pl.output === name || pl.sources.some((s) => s.table === name)) out.push({ kind: 'pipeline', name: n });
+			}
+		}
+		if (kind === 'function') {
+			for (const [n, pl] of snap.pipelines) {
+				if (pl.steps.some((st) => st.step === 'function' && st.function === name))
+					out.push({ kind: 'pipeline', name: n });
+			}
 		}
 		if (kind === 'recordType') {
 			for (const [n, v] of snap.storedViews) if (v.recordType === name) out.push({ kind: 'view', name: n });

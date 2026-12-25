@@ -57,6 +57,28 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 	const isShared = (kind: string, name: string) => snap.meta.get(`${kind}:${name}`)?.scope === 'workspace';
 	const otherApps = (rtName: string) =>
 		[...snap.apps.values()].filter((a) => a.id !== app.id && appRecordTypes(a).has(rtName)).map((a) => a.name);
+	const otherAppsForTable = (tableName: string) =>
+		[...snap.apps.values()]
+			.filter((a) => {
+				if (a.id === app.id) return false;
+				for (const rtName of appRecordTypes(a)) {
+					if (snap.recordType(rtName)?.table === tableName) return true;
+				}
+				return false;
+			})
+			.map((a) => a.name);
+	const otherAppsForPipeline = (plName: string, outTable: string) =>
+		[...snap.apps.values()]
+			.filter((a) => {
+				if (a.id === app.id) return false;
+				const key = `pipeline:${plName}`;
+				if (a.assets.includes(key) || a.uses.some((u) => u.asset === key)) return true;
+				for (const rtName of appRecordTypes(a)) {
+					if (snap.recordType(rtName)?.table === outTable) return true;
+				}
+				return false;
+			})
+			.map((a) => a.name);
 
 	// Data types, and the tables and storage under them.
 	const rtNames = [...appRecordTypes(app)].filter((n) => snap.storedRecordTypes.has(n));
@@ -138,6 +160,7 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 		const sensitive = table.fields.filter(
 			(f) => f.classification && f.classification.level !== 'internal' && f.classification.level !== 'public',
 		);
+		const tableUsedBy = otherAppsForTable(table.name);
 		add({
 			ref: `table:${table.name}`,
 			layer: 'tables',
@@ -145,16 +168,21 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 			label: table.pluralLabel,
 			sub:
 				table.storage === 'native'
-					? plural(table.fields.length, 'column')
+					? table.pipeline
+						? `Data flow output · ${plural(table.fields.length, 'column')}`
+						: plural(table.fields.length, 'column')
 					: `${table.storage === 'live' ? 'Live' : 'Copied'} · ${plural(table.fields.length, 'column')}`,
 			shared: isShared('table', table.name),
+			...(tableUsedBy.length ? { usedBy: tableUsedBy } : {}),
 			summary: [
 				{ label: 'Columns', value: String(table.fields.length) },
 				{
 					label: 'Kept',
 					value:
 						table.storage === 'native'
-							? 'In Sharable'
+							? table.pipeline
+								? `Built by data flow "${snap.pipelines.get(table.pipeline)?.label ?? table.pipeline}"`
+								: 'In Sharable'
 							: table.storage === 'live'
 								? 'In its system, read live'
 								: 'Copied from its system',
@@ -188,19 +216,47 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 				{ label: 'Deleted rows', value: 'Restorable for 90 days' },
 			],
 		});
-	// Data flows that make one of these tables.
+	// Data flows owned by or used by this app, or feeding one of its tables.
 	for (const pl of snap.pipelines.values()) {
-		const out = (pl as { output?: { table?: string } }).output?.table;
-		if (!out || !tables.has(out)) continue;
+		const out = pl.output;
+		const plKey = `pipeline:${pl.name}`;
+		const meta = snap.meta.get(plKey);
+		const inApp =
+			app.assets.includes(plKey) ||
+			app.uses.some((u) => u.asset === plKey) ||
+			meta?.scope === app.id ||
+			(Boolean(out) && tables.has(out));
+		if (!inApp) continue;
+		const plUsedBy = otherAppsForPipeline(pl.name, out);
+		const sourceLabels = pl.sources.map((s) => snap.table(s.table)?.pluralLabel ?? s.table);
+		const stepCount = pl.steps?.length ?? 0;
+		const refreshParts = [
+			(pl.refresh?.afterSources ?? true) ? 'After sources change' : '',
+			pl.refresh?.schedule ? `Scheduled (${pl.refresh.schedule.cron})` : '',
+		].filter(Boolean);
 		add({
-			ref: `pipeline:${pl.name}`,
+			ref: plKey,
 			layer: 'tables',
 			kind: 'dataFlow',
-			label: (pl as { label?: string }).label ?? pl.name,
-			sub: 'Data flow',
-			summary: [{ label: 'Makes', value: tables.get(out)?.pluralLabel ?? out }],
+			label: pl.label || pl.name,
+			sub: stepCount ? `Data flow · ${plural(stepCount, 'step')}` : 'Data flow',
+			shared: isShared('pipeline', pl.name),
+			...(plUsedBy.length ? { usedBy: plUsedBy } : {}),
+			summary: [
+				{ label: 'Reads', value: sourceLabels.join(', ') },
+				{ label: 'Makes', value: snap.table(out)?.pluralLabel ?? out },
+				...(stepCount ? [{ label: 'Steps', value: plural(stepCount, 'step') }] : []),
+				{ label: 'Runs', value: refreshParts.length ? refreshParts.join(' · ') : 'Manual' },
+			],
 		});
-		wire(`pipeline:${pl.name}`, `table:${out}`);
+		// Dependent → dependency direction so sidebar "Uses" shows source tables & code steps, and "Used by" shows the output table.
+		if (out && tables.has(out)) wire(`table:${out}`, plKey);
+		for (const s of pl.sources) {
+			if (tables.has(s.table)) wire(plKey, `table:${s.table}`);
+		}
+		for (const st of pl.steps ?? []) {
+			if (st.step === 'function' && snap.functions.has(st.function)) wire(plKey, `function:${st.function}`);
+		}
 	}
 
 	// Data rules that shape any of these tables' fields, on any channel.

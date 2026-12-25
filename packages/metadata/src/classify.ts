@@ -8,7 +8,16 @@
  */
 import type { Level } from './semver.ts';
 
-export type AssetKind = 'table' | 'recordType' | 'view' | 'query' | 'page' | 'function' | 'component' | 'connector';
+export type AssetKind =
+	| 'table'
+	| 'recordType'
+	| 'view'
+	| 'query'
+	| 'page'
+	| 'function'
+	| 'component'
+	| 'pipeline'
+	| 'connector';
 
 export interface ChangeItem {
 	path: string;
@@ -361,12 +370,21 @@ const PAGE_RULES: Rule[] = [
 	...PRESENTATION.map((p) => ({ match: p, level: 'patch' as const, reason: `${p} changed` })),
 ];
 
+const PIPELINE_RULES: Rule[] = [
+	{ match: 'output', level: 'major', reason: 'Output table changed' },
+	{ match: 'sources.**', level: 'major', reason: 'Source tables or columns changed' },
+	{ match: 'steps.**', level: 'major', reason: 'Transform steps changed' },
+	{ match: 'refresh.**', level: 'patch', reason: 'Refresh schedule changed' },
+	...PRESENTATION.map((p) => ({ match: p, level: 'patch' as const, reason: `${p} changed` })),
+];
+
 const RULES: Partial<Record<AssetKind, Rule[]>> = {
 	table: TABLE_RULES,
 	recordType: RT_RULES,
 	view: VIEW_RULES,
 	query: QUERY_RULES,
 	page: PAGE_RULES,
+	pipeline: PIPELINE_RULES,
 };
 
 function fieldName(f: unknown): string {

@@ -1,7 +1,8 @@
 # Data flows (pipelines)
 
-A data flow makes a table from other tables and keeps it up to date. People call them **data flows**; the tools
-call them pipelines. Use one when the person wants:
+A data flow belongs to an app, makes a table from other tables, and keeps it up to date. People call them **data
+flows**; the tools call them pipelines. Makers see and manage them on Floor 3 (Data Vaults) inside **Inspect**, and can
+share them to the Library just like tables. Use one when the person wants:
 - one clean list built from messy or duplicated data (tidy emails and phone numbers, then remove duplicates);
 - one list from two systems, matched on a key (`combine`): for example customers from Salesforce and the shop;
 - totals another app or dashboard shares (`aggregate`), kept up to date without anyone recalculating;
@@ -12,8 +13,9 @@ For one app's own totals, a summary (`upsert_query`) is simpler: it needs no new
 How to make one:
 1. The sources are tables in Sharable: native ones, or copied (synced) ones. A table read live can't be a source;
    offer to switch it to copied (`install_table` with `storage: 'synced'`).
-2. `create_pipeline` with `sources`. Each source names its fields and what they're called in the flow
-   (`columns: [{from, to}]`). Columns with the same `to` from two sources stack together. Then add `steps`, in order:
+2. `create_pipeline` with **`app`** (the owning app slug) and `sources`. Each source names its fields and what they're
+   called in the flow (`columns: [{from, to}]`). Columns with the same `to` from two sources stack together. Then add
+   `steps`, in order:
    - `normalise`: trim spaces, change case, lower-case email domains, phone numbers in international form;
    - `filter`: keep matching rows;
    - `dedupe`: keep one row per key (`first`, `last` or `mostComplete`);
@@ -21,10 +23,21 @@ How to make one:
    - `aggregate`: group and summarise (`count`, `sum`, `min`, `max`, `avg`);
    - `mask`: hide values (`full`, `partial`, `hash`);
    - `function`: rows through code (a `pipelineStep` function, reference `automations`), for what the steps above can't do.
-3. `output` names the new table. Pick a name no table has. The flow makes the table; people can read it and use it in
-   apps like any table, but only the flow changes it. Sensitive columns stay sensitive in the output.
+3. `output` names the new table. Pick a name no table has. The flow makes the table and attaches both the data flow and
+   its output data type to the app; people can read it and use it in apps like any table, but only the flow changes it.
+   Sensitive columns stay sensitive in the output.
 4. It runs once when it's saved, then shortly after its sources change. Add `refresh.schedule.cron` for a fixed time.
-   `list_runs` says how each run went, and `run_pipeline` runs it now.
+   `list_runs` says how each run went, `run_pipeline` runs it now, and `delete_pipeline` removes an unshared flow.
+
+Sharing a data flow with other apps (`share_asset("pipeline:<name>", mode)`):
+Offer the person one of three clean presets (never mix and match):
+- `mode: "output"` — **Output table only**: shares just the derived table/data type in the Library; keeps the flow and
+  raw source tables private to this app (best for masked or aggregated outputs).
+- `mode: "flow"` (default) — **Data flow & output**: shares the flow and its output table so other apps can see and
+  reuse the flow, while keeping raw source tables private to this app.
+- `mode: "full"` — **Sources, data flow & output**: shares the source tables, flow, and output together as one reusable
+  Library bundle.
+Another app adds a shared data flow with `use_asset(app, "pipeline:<name>")`, which also scaffolds views for its output.
 
 Tell the person in words what the flow does: "Every time a contact changes, Sharable tidies the emails, removes
 duplicates and keeps the Contact directory table up to date." Never show them the steps as JSON.

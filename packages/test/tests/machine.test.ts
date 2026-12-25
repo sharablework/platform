@@ -156,4 +156,62 @@ describe('the machine', () => {
 		expect(crm.layers).toHaveLength(6);
 		expect(crm.today).toBeGreaterThan(0);
 	});
+
+	it('includes app-owned and shared data flows on the tables layer with wires and usedBy', async () => {
+		// Create an app-owned data flow in CRM reading `deal` and producing `deal_summary`.
+		await ok(
+			maker.request('PUT', admin('/apps/crm/pipelines/deal_summary_flow'), {
+				label: 'Deal summary',
+				output: 'deal_summary',
+				sources: [
+					{
+						table: 'deal',
+						columns: [
+							{ from: 'stage', to: 'stage' },
+							{ from: 'amount', to: 'amount' },
+						],
+					},
+				],
+				steps: [
+					{
+						step: 'aggregate',
+						groupBy: ['stage'],
+						measures: [{ to: 'total', fn: 'sum', column: 'amount' }],
+					},
+				],
+			}),
+		);
+		await env.runJobs();
+
+		const m1 = await ok(maker.request('GET', admin('/apps/crm/machine')));
+		const refs1 = checkShape(m1);
+		expect(refs1.has('pipeline:deal_summary_flow')).toBe(true);
+		expect(refs1.has('table:deal_summary')).toBe(true);
+		const tablesLayer = m1.layers.find((l: any) => l.id === 'tables');
+		const flowBlock1 = tablesLayer.blocks.find((b: any) => b.ref === 'pipeline:deal_summary_flow');
+		expect(flowBlock1).toMatchObject({
+			kind: 'dataFlow',
+			label: 'Deal summary',
+			shared: false,
+		});
+		// Wires: output table depends on data flow; data flow depends on source table.
+		expect(m1.wires).toContainEqual({ from: 'table:deal_summary', to: 'pipeline:deal_summary_flow' });
+		expect(m1.wires).toContainEqual({ from: 'pipeline:deal_summary_flow', to: 'table:deal' });
+
+		// Share flow + output (`mode: 'flow'`) and reuse it in Feedback Portal.
+		await ok(maker.request('POST', admin('/assets/pipeline:deal_summary_flow/share'), { mode: 'flow' }));
+		await ok(maker.request('POST', admin('/apps/feedback-portal/uses'), { asset: 'pipeline:deal_summary_flow' }));
+
+		const m2 = await ok(maker.request('GET', admin('/apps/crm/machine')));
+		const flowBlock2 = m2.layers
+			.find((l: any) => l.id === 'tables')
+			.blocks.find((b: any) => b.ref === 'pipeline:deal_summary_flow');
+		expect(flowBlock2.shared).toBe(true);
+		expect(flowBlock2.usedBy).toContain('Feedback Portal');
+
+		const mConsumer = await ok(maker.request('GET', admin('/apps/feedback-portal/machine')));
+		const consumerRefs = checkShape(mConsumer);
+		expect(consumerRefs.has('pipeline:deal_summary_flow')).toBe(true);
+		expect(consumerRefs.has('table:deal_summary')).toBe(true);
+	});
 });

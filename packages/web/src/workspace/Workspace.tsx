@@ -31,7 +31,6 @@ import { loadFont } from '@sharablework/ui/fonts';
 import {
 	IconActivity,
 	IconArrowLeft,
-	IconArrowsShuffle,
 	IconBooks,
 	IconCreditCard,
 	IconKey,
@@ -78,7 +77,6 @@ const DataRulesPage = lazy(() => import('../studio/DataRulesPage.tsx').then((m) 
 const LibraryPage = lazy(() => import('../studio/LibraryPage.tsx').then((m) => ({ default: m.LibraryPage })));
 const AssetPage = lazy(() => import('../studio/LibraryPage.tsx').then((m) => ({ default: m.AssetPage })));
 const MembersPage = lazy(() => import('../studio/MembersPage.tsx').then((m) => ({ default: m.MembersPage })));
-const PipelinesPage = lazy(() => import('../studio/PipelinesPage.tsx').then((m) => ({ default: m.PipelinesPage })));
 const PrivacyPage = lazy(() => import('../studio/PrivacyPage.tsx').then((m) => ({ default: m.PrivacyPage })));
 const SecretsPage = lazy(() => import('../studio/SecretsPage.tsx').then((m) => ({ default: m.SecretsPage })));
 const SharedTablesPage = lazy(() =>
@@ -112,7 +110,6 @@ const NAV_GROUPS: { title: string; items: NavItemDef[] }[] = [
 				icon: IconPlugConnected,
 				matches: (rel) => rel.startsWith('/connections') || rel.startsWith('/admin-requests'),
 			},
-			{ slug: 'data-flows', label: 'Data flows', icon: IconArrowsShuffle },
 			{ slug: 'library', label: 'Library', icon: IconBooks },
 			{ slug: 'shared-tables', label: 'Shared tables', icon: IconTableShare },
 		],
@@ -299,7 +296,7 @@ export function Workspace() {
 									<Route path="library/:asset" element={<AssetPage ws={ws} />} />
 									<Route path="connections" element={<ConnectionsPage ws={ws} />} />
 									<Route path="admin-requests/:id" element={<AdminRequestPage ws={ws} />} />
-									<Route path="data-flows" element={<PipelinesPage ws={ws} />} />
+									<Route path="data-flows" element={<Navigate to={`${root}/library`} replace />} />
 									<Route path="data-rules" element={<DataRulesPage ws={ws} />} />
 									<Route path="secrets" element={<SecretsPage ws={ws} />} />
 									<Route path="shared-tables" element={<SharedTablesPage ws={ws} />} />

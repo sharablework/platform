@@ -36,9 +36,12 @@ import { problemLines, useAssetLabel } from './problem.ts';
 const KIND_WORDS: Record<string, string> = {
 	recordType: 'Data type',
 	table: 'Table',
+	pipeline: 'Data flow',
 	view: 'View',
 	query: 'Summary',
 	page: 'Page',
+	function: 'Automation',
+	component: 'Custom block',
 };
 
 interface Deprecation {

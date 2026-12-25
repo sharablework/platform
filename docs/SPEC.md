@@ -1215,7 +1215,7 @@ interface AppTheme {
 3. **Floor 3 — Data Vaults** ("where records live"): native tables, live/synced table vaults (with stored row counts), and data flows.
 4. **Floor 4 — External Systems** ("connected apps & databases"): shown automatically beneath Floor 3 whenever the app connects to external systems (Salesforce, Snowflake, Google Sheets, Airtable, custom connectors).
 
-Only real captured write transactions appear as curved port-to-port flow lines passing through each block, and clicking any flow line or dot plays that transaction step-by-step across Floors 1 → 2 → 3 (→ 4). Clicking any block zooms into its configuration editor in place. At the workspace level, **Admin Overview** (`/w/:ws/workspace`) provides a matching flat architectural map linking Connections, Shared Tables, Tables, Data Flows, Library, Team, and Governance.
+Only real captured write transactions appear as curved port-to-port flow lines passing through each block, and clicking any flow line or dot plays that transaction step-by-step across Floors 1 → 2 → 3 (→ 4). Clicking any block zooms into its configuration editor in place. At the workspace level, **Admin Overview** (`/w/:ws/workspace`) provides a matching flat architectural map linking Connections, Shared Tables, Tables, Library, Team, and Governance (data flows live inside each app's 3D Inspect view and enter the Library when shared; see ADR 0003).
 
 #### 7.11.1 Underlying machine layers and blocks
 
@@ -1421,7 +1421,7 @@ Metadata change verification protects collaborators from breaking changes by ass
 - Owners **publish freely**.
 - Breaking changes reach each consumer as an **upgrade notice** that the consumer acts on when ready, with AI help.
 
-**Asset kinds:** `table`, `recordType`, `view`, `query`, `page`, `function`, `component` (including render functions) and `connector` (custom connectors). An app is a consumer of assets, not an asset itself. **Pipelines** are consumers too: they pin the source tables they read, and the pipeline owns its output table as an asset.
+**Asset kinds:** `table`, `recordType`, `view`, `query`, `page`, `function`, `component` (including render functions), `pipeline` (data flows) and `connector` (custom connectors). An app is a consumer of assets, not an asset itself. Data flows (`pipeline`) are owned by an app by default and shared to the Library via three explicit, mutually-exclusive modes (`output` — output table only; `flow` — data flow & output while keeping raw source tables private; `full` — source tables, data flow & output; see ADR 0003).
 
 ```ts
 interface Asset {
@@ -1442,7 +1442,7 @@ interface AssetVersion {
   change: { level: 'patch' | 'minor' | 'major'; items: ChangeItem[]; notes?: string };
 }
 
-type AssetKind = 'table' | 'recordType' | 'view' | 'query' | 'page' | 'function' | 'component' | 'connector';
+type AssetKind = 'table' | 'recordType' | 'view' | 'query' | 'page' | 'function' | 'component' | 'pipeline' | 'connector';
 
 interface ChangeItem { path: string; kind: 'added' | 'removed' | 'changed' | 'renamed'; breaking: boolean; reason: string }
 

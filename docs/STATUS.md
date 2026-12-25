@@ -111,8 +111,9 @@ and functions (`sharable_app`, `sharable_ws()`), OAuth scope (`sharable`), API k
   opens its full settings in place. Legacy `/w/:ws/studio/apps/:app/*` routes redirect into Build with AI (`?inspect=1`
   or `?panel=…`).
 - **Where the build differs from §7.11:** a block's raw definition isn't shown under Advanced inside Inspect. **Used by**
-  names the other apps without linking to their machines, and a workspace data flow or connection can't yet name the
-  apps using it (there is no lookup for that). A summary has no editor of its own (it is changed on its dashboard or by
+  names the other apps without linking to their machines, and a workspace connection can't yet name the apps using it
+  (app-owned & shared data flows now report `shared`, `usedBy`, and failed-run warnings on Floor 3; animated record trails
+  for pipeline runs remain Phase 2). A summary has no editor of its own (it is changed on its dashboard or by
   the AI); a custom block's code is shown, not edited; storage has nothing to set. The Data API's and AI assistants'
   audience pickers don't offer specific people. The workspace home shows only the apps a person can open, and the counts
   of what moved through an app today are for builders only.
@@ -234,8 +235,9 @@ These pass their tests against fakes or stand-ins; their first real run is still
 - **Customer code** can't use npm packages; connectors in code sign in with an API key or nothing, not OAuth.
 - **Site domains** serve public apps only, under the app's own path (`/w/…/a/…`) rather than at the domain's root.
 - **Long runs** can't be cancelled by a person, and their output is capped at about 200 KB.
-- **Data flows:** no version pinning of their sources; sandbox samples are a built-in fill, not a data flow with
-  mask steps.
+- **Data flows:** now app-owned and sharable in three explicit modes (`output`, `flow`, `full` — ADR 0003) inside 3D Inspect;
+  runs still execute against draft snapshots without source-version pinning, and sandbox samples remain a built-in fill
+  rather than a data flow with mask steps.
 - **The Studio assistant** on Bedrock (DeepSeek V3.2) writes at most 8,192 tokens per response, so a long step can be
   cut off (it then asks to continue); selecting an element in the preview to talk about it isn't built.
 - **MCP:** no Client ID Metadata Documents or per-tool scopes; anonymous calls to a `public` App MCP endpoint aren't

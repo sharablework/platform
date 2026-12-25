@@ -27,6 +27,7 @@ import {
 	IconAlertTriangle,
 	IconArrowDownRight,
 	IconArrowUpRight,
+	IconBooks,
 	IconMinus,
 	IconPlus,
 	IconSettings,
@@ -1844,12 +1845,25 @@ export function InspectWorld({
 				<NodePorts />
 				<div className="flex items-center gap-1.5">
 					<BlockIcon kind={nodeIconKind(node)} size={13} className="shrink-0 opacity-75" />
-					<span className="line-clamp-1 text-[11px] leading-tight font-semibold">{node.label}</span>
+					<span className="line-clamp-1 flex-1 text-[11px] leading-tight font-semibold">{node.label}</span>
+					{node.shared && (
+						<span title="Shared in the Library" className="shrink-0 text-muted opacity-80">
+							<IconBooks size={11} />
+						</span>
+					)}
 				</div>
 				<span className="line-clamp-1 text-[9.5px] text-muted">{node.sub}</span>
 				{isStuck ? (
 					<span className="mt-0.5 inline-flex w-fit items-center gap-1 rounded-full bg-danger px-1.5 py-0.5 text-[9px] font-bold text-white">
 						✕ {node.stopped} stuck
+					</span>
+				) : node.warnings?.length ? (
+					<span
+						title={node.warnings.join(' · ')}
+						className="mt-0.5 inline-flex w-fit max-w-full items-center gap-1 rounded-full bg-warning/15 px-1.5 py-0.5 text-[9px] font-semibold text-warning"
+					>
+						<IconAlertTriangle size={10} className="shrink-0" />
+						<span className="truncate">{node.warnings[0]}</span>
 					</span>
 				) : node.recordCount !== undefined ? (
 					<span className="mt-0.5 inline-flex w-fit items-center rounded-full bg-subtle px-1.5 py-0.5 text-[9px] font-semibold text-muted tabular-nums">

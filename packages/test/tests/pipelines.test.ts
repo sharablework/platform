@@ -213,4 +213,173 @@ describe('pipelines', () => {
 		expect(back.status).toBe(422);
 		expect(JSON.stringify(back.body)).toMatch(/run each other forever/);
 	});
+
+	it('owns data flows inside an app, exports them, explains them, and supports all 3 sharing modes (output, flow, full)', async () => {
+		// Create two dedicated apps so each sharing preset starts from fresh private tables.
+		const createTable = async (name: string, label: string) => {
+			const r = await maker.request('PUT', admin(`/tables/${name}`), {
+				label,
+				pluralLabel: `${label}s`,
+				storage: 'native',
+				fields: [
+					{ name: 'name', label: 'Name', type: 'text', required: true },
+					{ name: 'secret', label: 'Secret', type: 'text' },
+				],
+			});
+			expect(r.status).toBe(201);
+		};
+		await createTable('src_out_only', 'Source A');
+		await createTable('src_flow_only', 'Source B');
+		await createTable('src_full_mode', 'Source C');
+		await createTable('consumer_note', 'Consumer Note');
+
+		const ownerApp = await maker.request('PUT', admin('/apps/flow-owner'), {
+			name: 'Flow Owner',
+			assets: ['recordType:src_out_only', 'recordType:src_flow_only', 'recordType:src_full_mode'],
+			navigation: [{ kind: 'view', view: 'src_out_only_list', label: 'Source As' }],
+		});
+		expect(ownerApp.status).toBe(201);
+		const consumerApp = await maker.request('PUT', admin('/apps/flow-consumer'), {
+			name: 'Flow Consumer',
+			assets: ['recordType:consumer_note'],
+			navigation: [{ kind: 'view', view: 'consumer_note_list', label: 'Notes' }],
+		});
+		expect(consumerApp.status).toBe(201);
+
+		// Create 3 app-owned data flows via app-scoped endpoint.
+		for (const [flowName, src, out] of [
+			['flow_output_only', 'src_out_only', 'out_only_tbl'],
+			['flow_and_output', 'src_flow_only', 'flow_out_tbl'],
+			['flow_full_bundle', 'src_full_mode', 'full_out_tbl'],
+		] as const) {
+			const res = await maker.request('PUT', admin(`/apps/flow-owner/pipelines/${flowName}`), {
+				label: flowName,
+				output: out,
+				sources: [
+					{
+						table: src,
+						columns: [
+							{ from: 'name', to: 'name' },
+							{ from: 'secret', to: 'secret' },
+						],
+					},
+				],
+				steps: [{ step: 'mask', columns: [{ column: 'secret', strategy: 'partial' }] }],
+			});
+			expect(res.status).toBe(200);
+			expect(res.body).toMatchObject({ pipeline: flowName, output: out, app: 'flow-owner' });
+		}
+		await env.runJobs();
+
+		// App-scoped list shows all 3 flows, all private initially, and app.assets includes them.
+		const appFlows = (await maker.request('GET', admin('/apps/flow-owner/pipelines'))).body.items;
+		expect(appFlows.map((f: any) => f.name).sort()).toEqual([
+			'flow_and_output',
+			'flow_full_bundle',
+			'flow_output_only',
+		]);
+		for (const f of appFlows) {
+			expect(f.shareStatus).toBe('private');
+			expect(f.shared).toBe(false);
+		}
+		// Publish owner app — stamps scope = app.id on local flows & tables, exports pipelines/*.yaml, names flow in explain.
+		const pubOwner = await maker.request('POST', admin('/apps/flow-owner/publish'));
+		expect(pubOwner.status).toBe(201);
+		const pkg = await maker.request('GET', admin('/apps/flow-owner/package'));
+		expect(pkg.status).toBe(200);
+		expect(pkg.body.files['pipelines/flow-and-output.yaml']).toContain('output: flow_out_tbl');
+		const explain = await maker.request('GET', admin('/apps/flow-owner/explain'));
+		expect(explain.status).toBe(200);
+		const outExplain = explain.body.data.find((d: any) => d.recordType === 'flow_out_tbl');
+		expect(outExplain?.source).toContain('Built by data flow');
+
+		// Reject invalid sharing mode.
+		const badMode = await maker.request('POST', admin('/assets/pipeline:flow_output_only/share'), { mode: 'custom' });
+		expect(badMode.status).toBe(422);
+
+		// Mode 1: 'output' — shares only the output data type & table; flow and source stay private.
+		const shareOut = await maker.request('POST', admin('/assets/pipeline:flow_output_only/share'), { mode: 'output' });
+		expect(shareOut.status).toBe(201);
+		expect(shareOut.body.mode).toBe('output');
+		expect(shareOut.body.shared.map((s: any) => s.asset)).toEqual(
+			expect.arrayContaining(['table:out_only_tbl', 'recordType:out_only_tbl']),
+		);
+		expect(shareOut.body.shared.some((s: any) => s.asset === 'pipeline:flow_output_only')).toBe(false);
+		expect(shareOut.body.shared.some((s: any) => s.asset === 'table:src_out_only')).toBe(false);
+		const afterOut = (await maker.request('GET', admin('/apps/flow-owner/pipelines'))).body.items.find(
+			(f: any) => f.name === 'flow_output_only',
+		);
+		expect(afterOut.shareStatus).toBe('output');
+
+		// Mode 2: 'flow' — shares the data flow and output, keeping raw source table private to flow-owner.
+		const shareFlow = await maker.request('POST', admin('/assets/pipeline:flow_and_output/share'), { mode: 'flow' });
+		expect(shareFlow.status).toBe(201);
+		expect(shareFlow.body.mode).toBe('flow');
+		expect(shareFlow.body.shared.map((s: any) => s.asset)).toEqual(
+			expect.arrayContaining(['pipeline:flow_and_output', 'table:flow_out_tbl', 'recordType:flow_out_tbl']),
+		);
+		expect(shareFlow.body.shared.some((s: any) => s.asset === 'table:src_flow_only')).toBe(false);
+		const afterFlow = (await maker.request('GET', admin('/apps/flow-owner/pipelines'))).body.items.find(
+			(f: any) => f.name === 'flow_and_output',
+		);
+		expect(afterFlow.shareStatus).toBe('flow');
+
+		// Consumer app uses the shared 'flow'-mode pipeline and publishes WITHOUT hitting not_shared on private source table.
+		const useFlow = await maker.request('POST', admin('/apps/flow-consumer/uses'), {
+			asset: 'pipeline:flow_and_output',
+		});
+		expect(useFlow.status).toBe(200);
+		expect(useFlow.body.createdViews.length).toBeGreaterThan(0);
+		const pubConsumer = await maker.request('POST', admin('/apps/flow-consumer/publish'));
+		expect(pubConsumer.status).toBe(201);
+		const consumerFlows = (await maker.request('GET', admin('/apps/flow-consumer/pipelines'))).body.items;
+		expect(consumerFlows.some((f: any) => f.name === 'flow_and_output')).toBe(true);
+
+		// Promote 'flow' → 'full': now shares the remaining private source table & its record type.
+		const promote = await maker.request('POST', admin('/assets/pipeline:flow_and_output/share'), { mode: 'full' });
+		expect(promote.status).toBe(201);
+		expect(promote.body.shared.map((s: any) => s.asset)).toEqual(
+			expect.arrayContaining(['table:src_flow_only', 'recordType:src_flow_only']),
+		);
+		const afterPromote = (await maker.request('GET', admin('/apps/flow-owner/pipelines'))).body.items.find(
+			(f: any) => f.name === 'flow_and_output',
+		);
+		expect(afterPromote.shareStatus).toBe('full');
+
+		// Mode 3: 'full' from scratch — shares sources, flow, and output in one call.
+		const shareFull = await maker.request('POST', admin('/assets/pipeline:flow_full_bundle/share'), { mode: 'full' });
+		expect(shareFull.status).toBe(201);
+		expect(shareFull.body.shared.map((s: any) => s.asset)).toEqual(
+			expect.arrayContaining([
+				'table:src_full_mode',
+				'recordType:src_full_mode',
+				'table:full_out_tbl',
+				'recordType:full_out_tbl',
+				'pipeline:flow_full_bundle',
+			]),
+		);
+
+		// Forking a shared data flow gives it a fresh output table name.
+		const forked = await maker.request('POST', admin('/assets/pipeline:flow_full_bundle/fork'), {
+			name: 'flow_full_copy',
+		});
+		expect(forked.status).toBe(201);
+		expect(forked.body.asset).toBe('pipeline:flow_full_copy');
+		const forkedDef = (await maker.request('GET', admin('/pipelines/flow_full_copy'))).body.definition;
+		expect(forkedDef.output).toBe('flow_full_copy');
+
+		// Deleting an unshared data flow detaches it from its app; deleting a shared one is refused.
+		const delShared = await maker.request('DELETE', admin('/apps/flow-owner/pipelines/flow_full_bundle'));
+		expect(delShared.status).toBe(422);
+		const tempFlow = await maker.request('PUT', admin('/apps/flow-owner/pipelines/temp_flow'), {
+			label: 'Temp Flow',
+			output: 'temp_flow_out',
+			sources: [{ table: 'src_full_mode', columns: [{ from: 'name', to: 'name' }] }],
+		});
+		expect(tempFlow.status).toBe(200);
+		const delTemp = await maker.request('DELETE', admin('/apps/flow-owner/pipelines/temp_flow'));
+		expect(delTemp.status).toBe(200);
+		const ownerAfterDel = (await maker.request('GET', admin('/apps/flow-owner'))).body.definition;
+		expect(ownerAfterDel.assets).not.toContain('pipeline:temp_flow');
+	});
 });
