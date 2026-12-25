@@ -73,7 +73,7 @@ export const KIND_WORDS: Record<MachineBlockKind, { one: string; many: string; w
 		what: "A workspace rule about who sees what. It's the workspace's.",
 	},
 	table: { one: 'Table', many: 'tables', what: 'Where the records are kept, and their fields.' },
-	dataFlow: { one: 'Data flow', many: 'data flows', what: 'Data brought in from somewhere else on a schedule.' },
+	dataFlow: { one: 'Data flow', many: 'data flows', what: 'Builds and keeps a table up to date from other tables.' },
 	storage: { one: 'Storage', many: 'storage', what: 'Where the data lives.' },
 	connection: { one: 'Connection', many: 'connections', what: 'Another system the data comes from or goes to.' },
 };

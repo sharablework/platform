@@ -1,10 +1,12 @@
 # Shared building blocks (the Library)
 
-- Assets are named `kind:name`: `recordType:deal`, `table:company`.
-- `share_asset` shares a data type or table with the workspace, with the tables it needs. It gets its first version.
-  Sharing makes it reusable by builders; it grants no access to data (each app keeps its own audience).
-- `use_asset` adds a shared data type to another app with a range on its current major version, and creates that
-  app's own list, detail and form views.
+- Assets are named `kind:name`: `recordType:deal`, `table:company`, `pipeline:contact_directory`.
+- `share_asset` shares a data type, table, or data flow with the workspace. For `pipeline:<name>`, pick one of three
+  explicit modes: `"output"` (output table only), `"flow"` (data flow & output; raw sources stay private), or `"full"`
+  (source tables, data flow & output). Sharing makes it reusable by builders; it grants no access to data (each app
+  keeps its own audience).
+- `use_asset` adds a shared data type or data flow to another app with a range on its current major version, and creates
+  that app's own list, detail and form views.
 - Apps keep using the version they were published with (their pin). Changes reach them as:
   - **Fix / Update** (compatible): applied automatically for apps with `updates: "compatible"` (the default).
   - **Breaking update** (a column removed or renamed, a type changed, a rule added…): the app keeps working on its pin

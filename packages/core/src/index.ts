@@ -219,6 +219,9 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 	records.onTableChanged = (ws, env, table) => pipelines.sourceChanged(ws, env, table);
 	streams.onTableChanged = (ws, env, table) => pipelines.sourceChanged(ws, env, table);
 	const packages = new PackagesService(db, definitions, versions);
+	packages.savePipeline = (p, name, input, o) => pipelines.save(p, name, input, o);
+	const collaboration = new CollaborationService(db, definitions, versions);
+	collaboration.savePipeline = (p, name, input, o) => pipelines.save(p, name, input, o);
 	const fnConfig =
 		opts.functions ??
 		(() => {
@@ -303,7 +306,7 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 		sessionFeedback,
 		appDelete,
 		versions,
-		collaboration: new CollaborationService(db, definitions, versions),
+		collaboration,
 		packages,
 		proposals,
 		approvals: new ApprovalsService(db, records),

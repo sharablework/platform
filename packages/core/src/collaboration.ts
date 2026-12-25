@@ -82,6 +82,14 @@ function overwrites(doc: Record<string, unknown>, patch: Operation[]): boolean {
 }
 
 export class CollaborationService {
+	/** Optional hook wired by `createCore` so forking a data flow also creates & populates its new output table. */
+	savePipeline?: (
+		p: Principal,
+		name: string,
+		input: Record<string, unknown>,
+		opts?: CollaborationOptions & { summary?: string },
+	) => Promise<unknown>;
+
 	constructor(
 		private readonly db: Db,
 		private readonly definitions: DefinitionsService,
@@ -126,12 +134,38 @@ export class CollaborationService {
 			if (typeof input[k] === 'string') input[k] = k === 'label' && opts.label ? opts.label : `${input[k]} (copy)`;
 		}
 		if (opts.label && typeof src.authored.label !== 'string') input.label = opts.label;
-		await this.definitions.put(p, src.kind, target, input, {
-			...opts,
-			summary: `Copied from ${src.name} ${src.version}`,
-		});
+		if (src.kind === 'pipeline') {
+			// A forked data flow needs its own output table name; also require source tables to be shared (or editable).
+			const sources = (input.sources as { table: string }[] | undefined) ?? [];
+			const privateSources = sources
+				.map((s) => s.table)
+				.filter((t) => {
+					const tm = src.draft.meta.get(`table:${t}`);
+					return tm?.scope && tm.scope !== 'workspace' && !isAdmin(p) && tm.owner !== p.memberId;
+				});
+			if (privateSources.length) {
+				throw new ProblemError(
+					'forbidden',
+					`Can't copy '${src.name}': its source table${privateSources.length > 1 ? 's' : ''} (${privateSources.join(', ')}) ${privateSources.length > 1 ? 'are' : 'is'} private to another app. Ask the owner to share sources, data flow & output first.`,
+				);
+			}
+			let outTarget = target;
+			for (let i = 2; src.draft.meta.has(`table:${outTarget}`); i++) outTarget = `${target}_${i}`;
+			input.output = outTarget;
+		}
+		if (src.kind === 'pipeline' && this.savePipeline) {
+			await this.savePipeline(p, target, input, {
+				...opts,
+				summary: `Copied from ${src.name} ${src.version}`,
+			});
+		} else {
+			await this.definitions.put(p, src.kind, target, input, {
+				...opts,
+				summary: `Copied from ${src.name} ${src.version}`,
+			});
+		}
 		const key = `${src.kind}:${target}` as AssetKey;
-		await this.versions.shareAsset(p, key, opts);
+		await this.versions.shareAsset(p, key, src.kind === 'pipeline' ? { ...opts, mode: 'flow' } : opts);
 		const forkedFrom = { asset: src.key, version: src.version };
 		await this.db.writeAs(p).run(async (tx) => {
 			await tx

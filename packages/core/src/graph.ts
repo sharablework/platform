@@ -25,10 +25,10 @@ export function parseAssetRef(ref: string): { kind: DefinitionKind; name: string
 	const i = ref.indexOf(':');
 	const kind = (i > 0 ? ref.slice(0, i) : 'recordType') as DefinitionKind;
 	const name = i > 0 ? ref.slice(i + 1) : ref;
-	if (!['table', 'recordType', 'view', 'query', 'page', 'function', 'component'].includes(kind))
+	if (!['table', 'recordType', 'view', 'query', 'page', 'function', 'component', 'pipeline'].includes(kind))
 		throw new ProblemError(
 			'validation',
-			`'${ref}' is not an asset. Use table:, recordType:, view:, query:, page:, function: or component:.`,
+			`'${ref}' is not an asset. Use table:, recordType:, view:, query:, page:, function:, component: or pipeline:.`,
 		);
 	return { kind, name, key: assetKey(kind, name) };
 }
@@ -42,6 +42,7 @@ export const KIND_ORDER: DefinitionKind[] = [
 	'view',
 	'page',
 	'function',
+	'pipeline',
 	'app',
 ];
 
@@ -199,21 +200,30 @@ export function appGraph(snap: Snapshot, app: AppDef): AppGraph {
 		else if (m.scope && m.scope !== app.id) foreign.set(key, m.scope);
 		else local.add(key);
 		const [kind, ...rest] = key.split(':');
-		for (const d of dependenciesOf(snap, kind as DefinitionKind, rest.join(':'))) queue.push(d);
+		for (const d of dependenciesOf(snap, kind as DefinitionKind, rest.join(':'))) {
+			// A shared data flow shared in 'flow' mode keeps its raw source tables private to the owning app;
+			// consuming apps only pull in its workspace-shared dependencies (output table, shared functions/sources).
+			if (kind === 'pipeline' && m.scope === 'workspace' && snap.meta.get(d)?.scope !== 'workspace') continue;
+			queue.push(d);
+		}
 	};
 	while (queue.length) {
 		const next = queue.shift();
 		if (next) visit(next);
 		if (!queue.length) {
-			// Views and queries of the app's data types (local or shared) that are the app's own.
+			// Views, queries, and local data flows belonging to this app's data types / tables.
 			for (const [key, m] of snap.meta) {
 				if (seen.has(key as AssetKey)) continue;
-				if (m.kind !== 'view' && m.kind !== 'query') continue;
 				if (m.scope && m.scope !== app.id) continue;
-				const rtName =
-					m.kind === 'view' ? snap.storedViews.get(m.name)?.recordType : snap.storedQueries.get(m.name)?.recordType;
-				const rtKey = assetKey('recordType', rtName ?? '');
-				if (local.has(rtKey) || shared.has(rtKey)) queue.push(key as AssetKey);
+				if (m.kind === 'view' || m.kind === 'query') {
+					const rtName =
+						m.kind === 'view' ? snap.storedViews.get(m.name)?.recordType : snap.storedQueries.get(m.name)?.recordType;
+					const rtKey = assetKey('recordType', rtName ?? '');
+					if (local.has(rtKey) || shared.has(rtKey)) queue.push(key as AssetKey);
+				} else if (m.kind === 'pipeline' && m.scope === app.id) {
+					const pl = snap.pipelines.get(m.name);
+					if (pl?.output && local.has(assetKey('table', pl.output))) queue.push(key as AssetKey);
+				}
 			}
 		}
 	}

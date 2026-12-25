@@ -527,4 +527,65 @@ describe('3-floor architectural projection', () => {
 		]);
 		expect(stoppedHops[3].fromNodeId).toBe('table:opportunity');
 	});
+
+	it('places data flows on Floor 3 (Data Vaults) with shared, usedBy, warnings, and source/output pipes', () => {
+		const withFlow: Machine = {
+			...SAMPLE,
+			layers: SAMPLE.layers.map((l) =>
+				l.id === 'tables'
+					? {
+							...l,
+							blocks: [
+								...l.blocks,
+								{
+									ref: 'table:deal_summary',
+									layer: 'tables',
+									kind: 'table',
+									label: 'Deal summaries',
+									sub: 'Data flow output · 2 columns',
+									summary: [],
+								},
+								{
+									ref: 'pipeline:deal_summary_flow',
+									layer: 'tables',
+									kind: 'dataFlow',
+									label: 'Deal summary',
+									sub: 'Data flow · 1 step',
+									shared: true,
+									usedBy: ['Executive Dashboard'],
+									warnings: ['Last run failed: timeout'],
+									summary: [
+										{ label: 'Reads', value: 'Deals' },
+										{ label: 'Makes', value: 'Deal summaries' },
+									],
+								},
+							],
+						}
+					: l,
+			),
+			wires: [
+				...SAMPLE.wires,
+				{ from: 'table:deal_summary', to: 'pipeline:deal_summary_flow' },
+				{ from: 'pipeline:deal_summary_flow', to: 'table:deal' },
+			],
+		};
+
+		const arch = buildArchitecture(withFlow, undefined, undefined, 'page:dashboard');
+		const vaults = arch.floors.find((f) => f.id === 'vaults')!;
+		const flow = vaults.nodes.find((n) => n.id === 'pipeline:deal_summary_flow');
+		expect(flow).toMatchObject({
+			kind: 'dataFlow',
+			floor: 'vaults',
+			label: 'Deal summary',
+			shared: true,
+			usedBy: ['Executive Dashboard'],
+			warnings: ['Last run failed: timeout'],
+		});
+		expect(arch.pipes).toContainEqual(
+			expect.objectContaining({ from: 'table:deal_summary', to: 'pipeline:deal_summary_flow' }),
+		);
+		expect(arch.pipes).toContainEqual(
+			expect.objectContaining({ from: 'pipeline:deal_summary_flow', to: 'table:deal' }),
+		);
+	});
 });

@@ -88,8 +88,7 @@ Report progress in plain words ("Added the Deals table with stage, amount and cl
 
 ## 5. Shared building blocks
 
-- To make a data type reusable by other apps: `share_asset` (e.g. `"recordType:deal"`). It moves to the Library with
-  the tables it needs.
+- To make a data type or data flow reusable by other apps: `share_asset` (e.g. `"recordType:deal"`, or `"pipeline:clean_leads"` with `mode: "output" | "flow" | "full"`). It moves to the Library with the dependencies for that mode.
 - **Sharing is about reuse, not access.** It lets builders in this workspace use the building block in their own
   apps. It gives no one access to any data: people only see rows through apps they can open, and each app keeps its
   own audience ("Only me" stays only me). In a personal workspace there is no one else. So "it's just for me" is no

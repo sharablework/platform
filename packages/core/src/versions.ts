@@ -257,7 +257,33 @@ export function authoredOf(
 	return body;
 }
 
-function validateIn(snap: Snapshot, key: string): PathError[] {
+export const PIPELINE_SHARE_MODES = ['output', 'flow', 'full'] as const;
+export type PipelineShareMode = (typeof PIPELINE_SHARE_MODES)[number];
+export type PipelineShareStatus = 'private' | PipelineShareMode;
+
+/**
+ * Current Library sharing state of a data flow:
+ * - `private`: neither the flow nor its output table is shared
+ * - `output`: only the output table / data type is shared
+ * - `flow`: the data flow and its output are shared, while raw source tables stay private
+ * - `full`: source tables, data flow, and output are all shared in the Library
+ */
+export function pipelineShareStatus(snap: Snapshot, name: string): PipelineShareStatus {
+	const pl = snap.pipelines.get(name);
+	if (!pl) return 'private';
+	const flowShared = snap.meta.get(`pipeline:${name}`)?.scope === 'workspace';
+	const outputShared =
+		snap.meta.get(`table:${pl.output}`)?.scope === 'workspace' ||
+		snap.meta.get(`recordType:${pl.output}`)?.scope === 'workspace';
+	const allSourcesShared =
+		pl.sources.length > 0 && pl.sources.every((s) => snap.meta.get(`table:${s.table}`)?.scope === 'workspace');
+	if (flowShared && outputShared && allSourcesShared) return 'full';
+	if (flowShared && outputShared) return 'flow';
+	if (outputShared) return 'output';
+	return 'private';
+}
+
+function validateIn(snap: Snapshot, key: string, fallback?: Snapshot): PathError[] {
 	const { kind, name } = splitKey(key);
 	const def = snap.authored(kind, name);
 	if (!def) return [{ path: key, code: 'missing', message: `'${name}' is missing.` }];
@@ -281,9 +307,19 @@ function validateIn(snap: Snapshot, key: string): PathError[] {
 		case 'function':
 			errors = validateFunction(def as FunctionDef, snap);
 			break;
-		case 'pipeline':
-			errors = validatePipeline(def as PipelineDef, snap);
+		case 'pipeline': {
+			// A shared data flow shared in 'flow' mode keeps its raw source tables private to its owning app,
+			// so fall back to the workspace draft snapshot when resolving source tables during consumer builds.
+			const ctx = fallback
+				? {
+						table: (n: string) => snap.table(n) ?? fallback.table(n),
+						functions: snap.functions,
+						pipelines: snap.pipelines,
+					}
+				: snap;
+			errors = validatePipeline(def as PipelineDef, ctx);
 			break;
+		}
 		case 'component':
 			errors = validateComponent(def as ComponentDef);
 			break;
@@ -300,6 +336,9 @@ const KIND_WORDS: Record<string, string> = {
 	query: 'summary',
 	page: 'page',
 	function: 'automation',
+	component: 'display',
+	pipeline: 'data flow',
+	connector: 'connector',
 	app: 'app',
 };
 
@@ -761,8 +800,8 @@ export class VersionsService {
 		]);
 		const verrs: PathError[] = [];
 		for (const key of sortByKind([...graph.local, ...(Object.keys(lock) as AssetKey[])]))
-			verrs.push(...validateIn(snap, key));
-		verrs.push(...validateIn(snap, assetKey('app', app.slug)));
+			verrs.push(...validateIn(snap, key, draft));
+		verrs.push(...validateIn(snap, assetKey('app', app.slug), draft));
 		if (verrs.length)
 			throw validationProblem(verrs, `${verrs.length} problem${verrs.length > 1 ? 's' : ''} stop publishing.`);
 
@@ -1406,8 +1445,8 @@ export class VersionsService {
 			...byKey.values(),
 		]);
 		const errs: PathError[] = [];
-		for (const k of sortByKind(graph.local)) errs.push(...validateIn(snap, k));
-		errs.push(...validateIn(snap, assetKey('app', app.slug)));
+		for (const k of sortByKind(graph.local)) errs.push(...validateIn(snap, k, draft));
+		errs.push(...validateIn(snap, assetKey('app', app.slug), draft));
 		return errs.map((e) => ({ path: e.path, reason: e.message }));
 	}
 
@@ -1465,12 +1504,13 @@ export class VersionsService {
 			return x ? { ...m, body: x.body, version: x.version } : m;
 		});
 		const snap = new Snapshot(rows);
+		const fallback = Object.keys(lock).some((k) => k.startsWith('pipeline:')) ? await Snapshot.load(tx) : undefined;
 		const errs: PathError[] = [];
 		for (const k of sortByKind([
 			...row.local.map((l) => assetKey(l.kind as DefinitionKind, l.name)),
 			...(Object.keys(lock) as AssetKey[]),
 		]))
-			errs.push(...validateIn(snap, k));
+			errs.push(...validateIn(snap, k, fallback));
 		if (errs.length) return { ok: false, broken: errs.map((e) => ({ path: e.path, reason: e.message })) };
 		if (dryRun) return { ok: true, broken: [] };
 		const number = await this.nextNumber(tx, app.id);
@@ -1805,31 +1845,98 @@ export class VersionsService {
 	/**
 	 * Share an app-local definition with the workspace (§8.7): it and the definitions it depends on get version
 	 * 1.0.0, move to the Library, and apps listing them in `assets` now `use` them with `^1`.
+	 *
+	 * For a data flow (`pipeline:<name>`), `opts.mode` selects one of three mutually-exclusive presets (ADR 0003):
+	 * - `'output'`: share only the output data type & table (`recordType:<output>` + `table:<output>`)
+	 * - `'flow'` (default): share the data flow, its output table/data type, and any `pipelineStep` functions, keeping
+	 *   raw source tables private to the owning app
+	 * - `'full'`: share source tables (and their default data types), data flow, `pipelineStep` functions, and output
 	 */
-	async shareAsset(p: Principal, ref: string, opts: PublishOptions = {}) {
+	async shareAsset(p: Principal, ref: string, opts: PublishOptions & { mode?: PipelineShareMode } = {}) {
 		const { key, kind, name } = parseAssetRef(ref);
 		if (!canBuild(p)) throw new ProblemError('forbidden', 'Only builders can share.');
+		if (opts.mode !== undefined && !PIPELINE_SHARE_MODES.includes(opts.mode)) {
+			throw new ProblemError(
+				'validation',
+				`'${String(opts.mode)}' is not a valid sharing mode. Use 'output', 'flow', or 'full'.`,
+			);
+		}
 		return this.db.writeAs(p).run(async (tx) => {
 			const draft = await Snapshot.load(tx);
 			const m = draft.meta.get(key);
 			if (!m) throw new ProblemError('notFound', `There is no ${KIND_WORDS[kind]} '${name}'.`);
-			if (m.scope === 'workspace') throw new ProblemError('validation', `${name} is already shared.`);
 			if (kind === 'app') throw new ProblemError('validation', 'Apps use assets; they are not shared themselves.');
-			// The asset and everything it depends on that is not shared yet.
+			if (kind !== 'pipeline' && m.scope === 'workspace')
+				throw new ProblemError('validation', `${name} is already shared.`);
+
+			const mode: PipelineShareMode | undefined = kind === 'pipeline' ? (opts.mode ?? 'flow') : undefined;
 			const keys: AssetKey[] = [];
-			const queue: AssetKey[] = [key];
+			const queue: AssetKey[] = [];
+			const skipPipelineSources = kind === 'pipeline' && mode === 'flow';
+
+			if (kind === 'pipeline') {
+				const pl = draft.pipelines.get(name);
+				if (!pl) throw new ProblemError('notFound', `There is no data flow '${name}'.`);
+				const outRtKey = assetKey('recordType', pl.output);
+				const outTableKey = assetKey('table', pl.output);
+				if (mode === 'output') {
+					const target = draft.meta.has(outRtKey) ? outRtKey : outTableKey;
+					if (draft.meta.get(target)?.scope === 'workspace')
+						throw new ProblemError('validation', `${name}'s output table is already shared.`);
+					queue.push(target);
+				} else if (mode === 'flow') {
+					queue.push(key);
+					if (draft.meta.has(outRtKey)) queue.push(outRtKey);
+					queue.push(outTableKey);
+					for (const st of pl.steps) if (st.step === 'function') queue.push(assetKey('function', st.function));
+				} else {
+					// mode === 'full': sources (tables + default recordTypes), flow, function steps, and output.
+					queue.push(key);
+					if (draft.meta.has(outRtKey)) queue.push(outRtKey);
+					queue.push(outTableKey);
+					for (const s of pl.sources) {
+						queue.push(assetKey('table', s.table));
+						const srcRtKey = assetKey('recordType', s.table);
+						if (draft.meta.has(srcRtKey)) queue.push(srcRtKey);
+					}
+					for (const st of pl.steps) if (st.step === 'function') queue.push(assetKey('function', st.function));
+				}
+			} else {
+				queue.push(key);
+			}
+
 			while (queue.length) {
 				const k = queue.shift() as AssetKey;
 				if (keys.includes(k)) continue;
 				const mm = draft.meta.get(k);
 				if (!mm || mm.scope === 'workspace') continue;
 				keys.push(k);
-				queue.push(...dependenciesOf(draft, mm.kind, mm.name));
+				const deps = dependenciesOf(draft, mm.kind, mm.name);
+				if (skipPipelineSources && mm.kind === 'pipeline' && mm.name === name) {
+					const pl = draft.pipelines.get(name);
+					const sourceKeys = new Set((pl?.sources ?? []).map((s) => assetKey('table', s.table)));
+					for (const d of deps) if (!sourceKeys.has(d)) queue.push(d);
+				} else {
+					queue.push(...deps);
+				}
+			}
+			if (!keys.length) {
+				throw new ProblemError(
+					'validation',
+					mode === 'full' ? `${name} and its source tables are already shared.` : `${name} is already shared.`,
+				);
 			}
 			const errors = sortByKind(keys).flatMap((k) => validateIn(draft, k));
 			if (errors.length) throw validationProblem(errors, 'Fix these before sharing.');
-			const ownerApp = m.scope ? [...draft.apps.values()].find((a) => a.id === m.scope) : undefined;
-			const owner = ownerApp?.owner || m.owner || p.memberId || null;
+			const firstUnshared = draft.meta.get(keys[0]);
+			const ownerScope =
+				m.scope && m.scope !== 'workspace'
+					? m.scope
+					: firstUnshared?.scope && firstUnshared.scope !== 'workspace'
+						? firstUnshared.scope
+						: undefined;
+			const ownerApp = ownerScope ? [...draft.apps.values()].find((a) => a.id === ownerScope) : undefined;
+			const owner = ownerApp?.owner || m.owner || firstUnshared?.owner || p.memberId || null;
 			const shared: { asset: string; version: string }[] = [];
 			for (const k of sortByKind(keys)) {
 				const mm = draft.meta.get(k) as StoredDefinition;
@@ -1860,10 +1967,15 @@ export class VersionsService {
 			for (const app of draft.apps.values()) {
 				const own = app.assets.filter((a) => keys.includes(parseAssetRef(a).key));
 				if (!own.length) continue;
+				const existingUses = new Set(app.uses.map((u) => parseAssetRef(u.asset).key));
+				const addedUses = own
+					.map((a) => parseAssetRef(a).key)
+					.filter((k) => !existingUses.has(k))
+					.map((k) => ({ asset: k, range: '^1' }));
 				const next = {
 					...app,
 					assets: app.assets.filter((a) => !own.includes(a)),
-					uses: [...app.uses, ...own.map((a) => ({ asset: parseAssetRef(a).key, range: '^1' }))],
+					uses: [...app.uses, ...addedUses],
 				};
 				const row = await tx
 					.selectFrom('definitions')
@@ -1876,14 +1988,20 @@ export class VersionsService {
 					.where('id', '=', app.id)
 					.execute();
 			}
-			await audit(tx, p, { action: 'asset.share', targetKind: kind, targetId: m.id, detail: { shared } });
-			return { shared, owner };
+			await audit(tx, p, {
+				action: 'asset.share',
+				targetKind: kind,
+				targetId: m.id,
+				detail: { shared, ...(mode ? { mode } : {}) },
+			});
+			return { shared, owner, ...(mode ? { mode } : {}) };
 		});
 	}
 
 	/**
-	 * Add a shared asset to an app with a range (`use_asset`). For a data type, also scaffold the app's own list,
-	 * detail and form views, and a navigation entry, so the app can show it straight away.
+	 * Add a shared asset to an app with a range (`use_asset`). For a data type (or a shared data flow whose output
+	 * data type is also shared), also scaffold the app's own list, detail and form views, and a navigation entry, so
+	 * the app can show it straight away.
 	 */
 	async useAsset(
 		p: Principal,
@@ -1910,8 +2028,25 @@ export class VersionsService {
 		const uses = [...app.uses.filter((u) => parseAssetRef(u.asset).key !== key), { asset: key, range }];
 		const created: string[] = [];
 		let navigation = app.navigation;
-		if (kind === 'recordType' && opts.scaffold !== false) {
-			const rt = draft.recordType(name);
+
+		// For a shared pipeline, also attach its shared output data type so the app can immediately show its rows.
+		let scaffoldRtName: string | undefined = kind === 'recordType' ? name : undefined;
+		if (kind === 'pipeline') {
+			const pl = draft.pipelines.get(name);
+			if (pl) {
+				const outRtKey = assetKey('recordType', pl.output);
+				const outRtMeta = draft.meta.get(outRtKey);
+				if (outRtMeta?.scope === 'workspace' && outRtMeta.latest) {
+					if (!uses.some((u) => parseAssetRef(u.asset).key === outRtKey)) {
+						uses.push({ asset: outRtKey, range: caret(outRtMeta.latest) });
+					}
+					scaffoldRtName = pl.output;
+				}
+			}
+		}
+
+		if (scaffoldRtName && opts.scaffold !== false) {
+			const rt = draft.recordType(scaffoldRtName);
 			const table = rt && draft.table(rt.table);
 			if (rt && table) {
 				const prefix = app.slug.replace(/-/g, '_');
@@ -2149,7 +2284,7 @@ export class VersionsService {
 				return d ? { ...r, body: snap.toStored(d.kind, d.definition) as Record<string, unknown> } : r;
 			});
 			const after = new Snapshot(fixedRows);
-			const remaining = graph.local.flatMap((k) => validateIn(after, k));
+			const remaining = graph.local.flatMap((k) => validateIn(after, k, draft));
 			return { notice: noticeId, app: app.slug, asset: notice.asset, range, edits, remaining, definitions };
 		});
 	}

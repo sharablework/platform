@@ -257,7 +257,9 @@ export function transparencyReport(
 					? `Read live from ${connectionNames[conn ?? ''] ?? conn ?? 'a connected app'}`
 					: table.storage === 'synced'
 						? `Copied from ${connectionNames[conn ?? ''] ?? conn ?? 'a connected app'}`
-						: 'Stored in Sharable',
+						: table.pipeline
+							? `Built by data flow "${snap.pipelines.get(table.pipeline)?.label ?? table.pipeline}"`
+							: 'Stored in Sharable',
 			...(conn ? { connection: connectionNames[conn] ?? conn } : {}),
 			can: OPS.filter((o) => rt.operations[o] && (o === 'read' || table.capabilities[o])).map((o) => OP_WORDS[o]),
 			fields: rt.fields.flatMap((rf) => {
@@ -375,7 +377,9 @@ export function transparencyReport(
 							? cronWords(t.cron)
 							: t.kind === 'action'
 								? `A button${t.recordType ? ` on ${snap.recordType(t.recordType)?.pluralLabel.toLowerCase() ?? t.recordType}` : ''}${t.ai?.expose ? `, which AI can use${t.ai.confirm ? ' once the person confirms' : ''}` : ''}`
-								: 'When someone runs it';
+								: t.kind === 'pipelineStep'
+									? 'As a data flow step'
+									: 'When someone runs it';
 					const who =
 						(f.runAs ?? (t.kind === 'action' ? 'invoker' : 'app')) === 'invoker' ? 'the person who uses it' : 'the app';
 					const verbs: Record<string, string> = { read: 'reads', create: 'adds', update: 'changes', delete: 'deletes' };

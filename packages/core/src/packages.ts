@@ -29,6 +29,14 @@ function split(key: string): { kind: DefinitionKind; name: string } {
 }
 
 export class PackagesService {
+	/** Optional hook wired by `createCore` so importing a pipeline also keeps its output table in sync and runs it. */
+	savePipeline?: (
+		p: Principal,
+		name: string,
+		input: Record<string, unknown>,
+		opts?: { origin?: Origin; host?: string; app?: string },
+	) => Promise<unknown>;
+
 	constructor(
 		private readonly db: Db,
 		private readonly definitions: DefinitionsService,
@@ -163,8 +171,8 @@ export class PackagesService {
 			'query',
 			'view',
 			'page',
-			'pipeline',
 			'function',
+			'pipeline',
 		];
 		const items = [...parsed.local].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
 		for (const d of items) {
@@ -184,12 +192,17 @@ export class PackagesService {
 			const current = draft.authored(d.kind, d.name);
 			if (current && contentHash(current) === contentHash(d.definition)) continue;
 			try {
-				const r = await this.definitions.put(p, d.kind, d.name, d.definition, {
-					origin,
-					host: opts.host,
-					expectedRevision: undefined,
-				});
-				changed.push({ kind: d.kind, name: d.name, created: r.created });
+				if (d.kind === 'pipeline' && this.savePipeline) {
+					await this.savePipeline(p, d.name, d.definition, { origin, host: opts.host, app: app.slug });
+					changed.push({ kind: d.kind, name: d.name, created: !current });
+				} else {
+					const r = await this.definitions.put(p, d.kind, d.name, d.definition, {
+						origin,
+						host: opts.host,
+						expectedRevision: undefined,
+					});
+					changed.push({ kind: d.kind, name: d.name, created: r.created });
+				}
 			} catch (e) {
 				if (e instanceof ProblemError && e.problem.errors) {
 					for (const x of e.problem.errors) errors.push({ ...x, path: `${d.kind}:${d.name}.${x.path}` });

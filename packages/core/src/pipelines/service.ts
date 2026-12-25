@@ -27,11 +27,13 @@ import {
 } from '@sharablework/metadata';
 import type { Host } from '@sharablework/platform';
 import { audit } from '../audit.ts';
-import type { DefinitionsService, WriteOptions } from '../definitions.ts';
+import { canEditAsset, type DefinitionsService, notAssetEditor, type WriteOptions } from '../definitions.ts';
 import { ownsFunction } from '../functions/actions.ts';
 import type { FunctionsService } from '../functions/service.ts';
+import { appRecordTypes, isAppBuilder } from '../records/access.ts';
 import { reconcileOutput, sourceRecords } from '../records/pipeline-io.ts';
 import { Snapshot } from '../snapshot.ts';
+import { type PipelineShareStatus, pipelineShareStatus } from '../versions.ts';
 import { maskWith, outputId, type PipelineRow, runSteps } from './transform.ts';
 
 export const PIPELINES_TICK_JOB = 'pipelines.tick';
@@ -56,9 +58,15 @@ export interface PipelineSummary {
 	label: string;
 	description?: string;
 	output: string;
+	outputLabel: string;
 	sources: string[];
+	sourceTables: { name: string; label: string; shared: boolean }[];
 	steps: string[];
 	refresh: string;
+	shared: boolean;
+	shareStatus: PipelineShareStatus;
+	ownerApp?: { slug: string; name: string };
+	usedBy: { slug: string; name: string }[];
 	lastRun?: PipelineRunSummary;
 }
 
@@ -118,13 +126,32 @@ export class PipelinesService {
 	 * Save a pipeline and keep its output table in step: a native table, read-only to people, whose fields are the
 	 * pipeline's columns, with types and classification carried from the sources. Then run it once.
 	 */
+	/**
+	 * Save a pipeline and keep its output table in step: a native table, read-only to people, whose fields are the
+	 * pipeline's columns, with types and classification carried from the sources. When `opts.app` is given, also
+	 * checks app-builder access and attaches the data flow (and its output data type) to that app's `assets`.
+	 * Then run it once.
+	 */
 	async save(
 		p: Principal,
 		name: string,
 		input: Record<string, unknown>,
-		opts: WriteOptions = {},
-	): Promise<{ pipeline: string; output: string; columns: string[] }> {
+		opts: WriteOptions & { app?: string } = {},
+	): Promise<{ pipeline: string; output: string; columns: string[]; app?: string }> {
 		if (!canBuild(p)) throw new ProblemError('forbidden', 'Only builders can change data flows.');
+		const before = await this.definitions.snapshot(p);
+		const targetApp = opts.app ? before.requireApp(opts.app) : undefined;
+		if (targetApp && !isAppBuilder(p, targetApp)) {
+			throw new ProblemError('forbidden', 'Only the owner and editors of this app can change its data flows.');
+		}
+		// Check edit permission on both the pipeline and its output table up front so we never leave half-saved state.
+		const existingPlMeta = before.meta.get(`pipeline:${name}`);
+		if (existingPlMeta && !canEditAsset(p, existingPlMeta)) throw notAssetEditor('pipeline', name);
+		const outName = typeof input.output === 'string' ? input.output : before.pipelines.get(name)?.output;
+		if (outName) {
+			const existingOutMeta = before.meta.get(`table:${outName}`);
+			if (existingOutMeta && !canEditAsset(p, existingOutMeta)) throw notAssetEditor('table', outName);
+		}
 		const refresh = (input.refresh ?? {}) as Record<string, unknown>;
 		await this.definitions.put(
 			p,
@@ -169,18 +196,94 @@ export class PipelinesService {
 			},
 			{ ...opts, summary: `${existing ? 'Updated' : 'Made'} ${def.label}'s output table` },
 		);
+		if (targetApp) {
+			const after = await this.definitions.snapshot(p);
+			const app = after.requireApp(targetApp.slug);
+			const plKey = `pipeline:${name}`;
+			const outRtKey = `recordType:${def.output}`;
+			const hasAssetOrUse = (k: string, bare?: string) =>
+				app.assets.includes(k) ||
+				(bare !== undefined && app.assets.includes(bare)) ||
+				app.uses.some((u) => u.asset === k || (bare !== undefined && u.asset === bare));
+			const nextAssets = [...app.assets];
+			if (!hasAssetOrUse(plKey)) nextAssets.push(plKey);
+			if (after.meta.has(outRtKey) && !hasAssetOrUse(outRtKey, def.output)) nextAssets.push(outRtKey);
+			if (nextAssets.length !== app.assets.length) {
+				await this.definitions.put(
+					p,
+					'app',
+					app.slug,
+					{ assets: nextAssets },
+					{ ...opts, summary: `Added data flow ${def.label} to ${app.name}` },
+				);
+			}
+		}
 		await this.dispatch(p.workspaceId, p.environment, name, 'manual', p.displayName ?? 'Someone');
-		return { pipeline: name, output: def.output, columns: columns.map((c) => c.name) };
+		return {
+			pipeline: name,
+			output: def.output,
+			columns: columns.map((c) => c.name),
+			...(targetApp ? { app: targetApp.slug } : {}),
+		};
+	}
+
+	/** Archive a non-shared data flow and detach it from its app's `assets`. */
+	async remove(
+		p: Principal,
+		name: string,
+		opts: WriteOptions & { app?: string } = {},
+	): Promise<{ pipeline: string; archived: true }> {
+		if (!canBuild(p)) throw new ProblemError('forbidden', 'Only builders can remove data flows.');
+		const snap = await this.definitions.snapshot(p);
+		if (opts.app) {
+			const app = snap.requireApp(opts.app);
+			if (!isAppBuilder(p, app)) {
+				throw new ProblemError('forbidden', 'Only the owner and editors of this app can remove its data flows.');
+			}
+		}
+		const plKey = `pipeline:${name}`;
+		await this.definitions.archive(p, 'pipeline', name, opts);
+		this.sources.delete(p.workspaceId);
+		for (const app of snap.apps.values()) {
+			if (!app.assets.includes(plKey)) continue;
+			await this.definitions.put(
+				p,
+				'app',
+				app.slug,
+				{ assets: app.assets.filter((a) => a !== plKey) },
+				{ ...opts, summary: `Removed data flow ${name} from ${app.name}` },
+			);
+		}
+		return { pipeline: name, archived: true };
 	}
 
 	// ---------------------------------------------------------------------------------------------
 	// For people
 	// ---------------------------------------------------------------------------------------------
 
-	async list(p: Principal): Promise<PipelineSummary[]> {
+	async list(p: Principal, opts: { app?: string } = {}): Promise<PipelineSummary[]> {
 		const snap = await this.definitions.snapshot(p);
 		const last = await this.lastRuns(p);
-		return [...snap.pipelines.values()].map((d) => this.summary(d, snap, last.get(d.id)));
+		let flows = [...snap.pipelines.values()];
+		if (opts.app) {
+			const app = snap.requireApp(opts.app);
+			const appTables = new Set<string>();
+			for (const rtName of appRecordTypes(app)) {
+				const rt = snap.recordType(rtName);
+				if (rt) appTables.add(rt.table);
+			}
+			flows = flows.filter((d) => {
+				const key = `pipeline:${d.name}`;
+				const m = snap.meta.get(key);
+				return (
+					app.assets.includes(key) ||
+					app.uses.some((u) => u.asset === key) ||
+					m?.scope === app.id ||
+					appTables.has(d.output)
+				);
+			});
+		}
+		return flows.map((d) => this.summary(d, snap, last.get(d.id)));
 	}
 
 	async status(p: Principal, name: string, limit = 10): Promise<PipelineSummary & { runs: PipelineRunSummary[] }> {
@@ -218,14 +321,47 @@ export class PipelinesService {
 			d.refresh?.schedule ? cronWords(d.refresh.schedule.cron).toLowerCase() : '',
 			'when someone runs it',
 		].filter(Boolean);
+		const plKey = `pipeline:${d.name}`;
+		const meta = snap.meta.get(plKey);
+		const apps = [...snap.apps.values()];
+		const ownerAppDef =
+			(meta?.scope && meta.scope !== 'workspace' ? apps.find((a) => a.id === meta.scope) : undefined) ??
+			apps.find((a) => a.assets.includes(plKey)) ??
+			apps.find((a) => {
+				const outMeta = snap.meta.get(`table:${d.output}`);
+				return (
+					(outMeta?.scope && outMeta.scope === a.id) ||
+					a.assets.includes(`recordType:${d.output}`) ||
+					a.assets.includes(d.output)
+				);
+			});
+		const usedBy = apps
+			.filter((a) => {
+				if (a.assets.includes(plKey) || a.uses.some((u) => u.asset === plKey)) return true;
+				for (const rtName of appRecordTypes(a)) {
+					if (snap.recordType(rtName)?.table === d.output) return true;
+				}
+				return false;
+			})
+			.map((a) => ({ slug: a.slug, name: a.name }));
 		return {
 			name: d.name,
 			label: d.label,
 			...(d.description ? { description: d.description } : {}),
 			output: d.output,
+			outputLabel: snap.table(d.output)?.pluralLabel ?? d.output,
 			sources: d.sources.map((s) => snap.table(s.table)?.pluralLabel ?? s.table),
+			sourceTables: d.sources.map((s) => ({
+				name: s.table,
+				label: snap.table(s.table)?.pluralLabel ?? s.table,
+				shared: snap.meta.get(`table:${s.table}`)?.scope === 'workspace',
+			})),
 			steps: (d.steps ?? []).map((s) => STEP_WORDS[s.step]),
 			refresh: `Runs ${refresh.join(', ')}`.replace(/, ([^,]*)$/, ' and $1'),
+			shared: meta?.scope === 'workspace',
+			shareStatus: pipelineShareStatus(snap, d.name),
+			...(ownerAppDef ? { ownerApp: { slug: ownerAppDef.slug, name: ownerAppDef.name } } : {}),
+			usedBy,
 			...(lastRun ? { lastRun } : {}),
 		};
 	}
@@ -363,7 +499,12 @@ export class PipelinesService {
 			}
 			flush();
 			const fn = snap.functions.get(step.function);
-			const app = fn ? [...snap.apps.values()].find((a) => ownsFunction(snap, a, fn.name)) : undefined;
+			const app = fn
+				? ([...snap.apps.values()].find((a) => ownsFunction(snap, a, fn.name)) ??
+					[...snap.apps.values()].find((a) =>
+						a.uses.some((u) => u.asset === `function:${fn.name}` || u.asset === `pipeline:${def.name}`),
+					))
+				: undefined;
 			if (!fn || !app || !this.functions)
 				throw new Error(`The step '${step.function}' can't run: its code isn't in an app.`);
 			const out: PipelineRow[] = [];

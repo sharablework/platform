@@ -14,6 +14,9 @@ const FILE_NAMES: Record<string, string> = {
 	query: 'query',
 	page: 'page',
 	function: 'function',
+	component: 'component',
+	pipeline: 'pipeline',
+	connector: 'connector',
 	app: 'app',
 };
 

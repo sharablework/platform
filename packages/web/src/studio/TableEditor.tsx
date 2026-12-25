@@ -101,23 +101,40 @@ export function TableEditor({
 	table,
 	withShare = false,
 	defaultTab = 'data',
+	onOpenBlock,
 }: {
 	ws: string;
 	table: string;
 	withShare?: boolean;
 	defaultTab?: 'data' | 'fields';
+	onOpenBlock?: (ref: string) => void;
 }) {
 	const env = useRuntimeEnv();
 	const def = useTableDef(ws, table);
 	const rt = recordTypeForTable(env.runtime, table);
 	if (def.isPending) return <Loader />;
 	if (!def.data) return <Alert color="red">{def.error?.message}</Alert>;
+	const producedBy = def.data.definition.pipeline;
 	return (
 		<Stack>
 			{withShare && rt && (
 				<Group justify="flex-end">
 					<ShareButton ws={ws} recordType={rt.name} label={rt.pluralLabel} />
 				</Group>
+			)}
+			{producedBy && (
+				<Alert color="teal" variant="light">
+					<Group justify="space-between" align="center" gap="sm" wrap="wrap">
+						<Text size="sm">
+							This read-only table is kept up to date by the data flow <b>{producedBy}</b>.
+						</Text>
+						{onOpenBlock && (
+							<Button size="xs" variant="light" onClick={() => onOpenBlock(`pipeline:${producedBy}`)}>
+								Open data flow
+							</Button>
+						)}
+					</Group>
+				</Alert>
 			)}
 			{def.data.definition.storage === 'synced' && <SyncPanel ws={ws} table={table} />}
 			<Tabs defaultValue={defaultTab} keepMounted={false}>
