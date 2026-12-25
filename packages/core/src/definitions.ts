@@ -636,17 +636,20 @@ export class DefinitionsService {
 	): Promise<DefinitionEnvelope> {
 		const d = def as Record<string, unknown> & { id: string; name: string };
 		const key = definitionKey(kind, d);
-		// Validate definition shape before `toStored()` runs field-name mapping inside `withPending()`,
-		// so missing required fields (e.g. `query.measures`) produce clean validation errors instead of 500s.
-		const shapeCheck = DefinitionSchemas[kind].safeParse(d);
-		if (!shapeCheck.success) {
-			throw validationProblem(
-				shapeCheck.error.issues.map((i) => ({
-					path: i.path.join('.') || '(root)',
-					code: 'invalid_shape',
-					message: i.message,
-				})),
-			);
+		// Kinds whose `toStored()` maps field names (`recordType`, `view`, `query`) need their Zod shape checked
+		// before `snap.withPending()` calls `toStored()`, so missing required fields (e.g. `query.measures`)
+		// return clean 422 validation errors instead of crashing inside field mapping.
+		if (kind === 'query' || kind === 'view' || kind === 'recordType') {
+			const shapeCheck = DefinitionSchemas[kind].safeParse(d);
+			if (!shapeCheck.success) {
+				throw validationProblem(
+					shapeCheck.error.issues.map((i) => ({
+						path: i.path.join('.') || '(root)',
+						code: 'invalid_shape',
+						message: i.message,
+					})),
+				);
+			}
 		}
 		const pending = snap.withPending(kind, d);
 		const errors = this.validate(pending, kind, d);
