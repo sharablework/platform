@@ -24,3 +24,7 @@ enable_functions                = true
 # github_app_id        = ""
 # github_app_slug      = ""
 # slack_client_id      = ""
+
+# Optional platform-operator emails allowed to review session feedback via signed-in CLI sessions
+# (every cell also generates a static SHARABLE_OPS_TOKEN in Secrets Manager at sharable/<cell>/ops-token):
+# operator_emails = ["operator@example.com"]

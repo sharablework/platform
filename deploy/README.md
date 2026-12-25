@@ -371,6 +371,9 @@ $1 a month).
 | Shell in a running task | `aws ecs execute-command --cluster sharable-dev --task <id> --container api --interactive --command sh` |
 | Roll back the API | Re-run an earlier `Deploy dev` run, or `aws ecs update-service --cluster sharable-dev --service api --task-definition sharable-dev-api:<revision>` |
 | Jobs that failed every retry | `select name, data, output from pgboss.job where name like '%.failed' order by created_on desc` (from a task shell, with `psql`) |
+| Pull session feedback | `SHARABLE_URL=https://app.sharable.work SHARABLE_OPS_TOKEN=$(aws secretsmanager get-secret-value --region us-east-2 --secret-id sharable/dev/ops-token --query SecretString --output text) pnpm cli feedback pull <id>` |
+
+Every cell generates a `SHARABLE_OPS_TOKEN` in Secrets Manager (`sharable/<cell>/ops-token`, encrypted with the cell's KMS key) for cross-workspace operator access to `/api/ops/v1/feedback`. Optionally set `operator_emails = ["you@example.com"]` in `dev.tfvars` (and `DEV_TFVARS`) to also allow signed-in CLI sessions (`pnpm cli login --url https://app.sharable.work`).
 
 ## Cost (dev, idle, approximate)
 
