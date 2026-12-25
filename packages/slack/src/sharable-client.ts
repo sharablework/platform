@@ -98,6 +98,34 @@ export class SharableApiClient {
 		return this.request('GET', '/api/me', { token });
 	}
 
+	/** Resolve the current browser session from a forwarded Better Auth cookie header. */
+	async getSession(cookie: string): Promise<{ token: string; user: SharableMeResponse['user'] } | undefined> {
+		if (!cookie) return undefined;
+		const url = `${this.baseUrl}/api/auth/get-session`;
+		const res = await this.fetchImpl(url, {
+			method: 'GET',
+			headers: {
+				accept: 'application/json',
+				cookie,
+				origin: new URL(this.baseUrl).origin,
+			},
+		});
+		if (!res.ok) return undefined;
+		const text = await res.text();
+		if (!text) return undefined;
+		let data: { session?: { token?: unknown }; user?: SharableMeResponse['user'] } | null = null;
+		try {
+			data = JSON.parse(text) as { session?: { token?: unknown }; user?: SharableMeResponse['user'] };
+		} catch {
+			return undefined;
+		}
+		if (!data?.user) return undefined;
+		const token =
+			res.headers.get('set-auth-token') ?? (typeof data.session?.token === 'string' ? data.session.token : undefined);
+		if (!token) return undefined;
+		return { token, user: data.user };
+	}
+
 	/** Sign in with email & password (used by the built-in Slack account-link page when standalone). */
 	async signInWithEmail(email: string, password: string): Promise<{ token: string; user: SharableMeResponse['user'] }> {
 		const url = `${this.baseUrl}/api/auth/sign-in/email`;

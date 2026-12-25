@@ -18,6 +18,7 @@ import { readPendingPrompt, readQueryPrompt, savePendingPrompt, stripQueryPrompt
 import { AppRuntimePage } from './runtime/AppRuntimePage.tsx';
 import { ConfirmProposalPage } from './runtime/ConfirmProposal.tsx';
 import { SignIn } from './SignIn.tsx';
+import { SlackConnect } from './SlackConnect.tsx';
 import { useMe } from './session.tsx';
 import { WorkspaceHome } from './WorkspaceHome.tsx';
 import { Workspace } from './workspace/Workspace.tsx';
@@ -82,6 +83,8 @@ export function App() {
 	// An MCP client's authorization: sign in, then consent (§10.7).
 	if (pathname === '/oauth/sign-in') return <SignIn oauth />;
 	if (pathname === '/oauth/consent' && me.data) return <OAuthConsent />;
+	// Slack account linking consent (when signed out, falls through to standard SignIn in place).
+	if (pathname === '/slack/connect' && me.data) return <SlackConnect />;
 	// Popup OAuth callback completion for external system connections (Salesforce, …).
 	if (pathname === '/oauth/connection-complete') return <OAuthCompletePage />;
 	// An invitation (§11.6.4), signed in or not.

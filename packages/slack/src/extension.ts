@@ -277,35 +277,30 @@ export function createSlackExtension(config: SlackExtensionConfig): Hono {
 	// 3. Per-User Account Linking & Standardized Auth Completion (`/connect`)
 	// -----------------------------------------------------------------------------------------------
 
-	app.get('/connect', async (c) => {
+	app.get('/connect', (c) => {
+		const state = c.req.query('state') ?? '';
+		c.header('cache-control', 'no-store');
+		return c.redirect(`${webUrl}/slack/connect?state=${encodeURIComponent(state)}`);
+	});
+
+	app.get('/connect/info', async (c) => {
+		c.header('cache-control', 'no-store');
 		const state = c.req.query('state') ?? '';
 		const claims = verifyToken<{ kind?: string; jti?: string; teamId: string; enterpriseId?: string; userId: string }>(
 			state,
 			secret,
 		);
+		sweepUsedJtis();
 		if (claims?.kind !== 'connect' || (claims.jti && usedConnectJtis.has(claims.jti))) {
-			return c.html('<h2>This connection link has expired.</h2><p>Click Connect in Slack to try again.</p>', 400);
+			return c.json({ error: 'This connection link has expired. Click Connect in Slack to try again.' }, 400);
 		}
 		const inst = await getInstall(claims.teamId, claims.enterpriseId);
-		const teamLabel = inst?.teamName ? `${inst.teamName} (${claims.teamId})` : claims.teamId;
-		const csrf = randomBytes(24).toString('hex');
-		await store.putNonce(`connect-csrf:${csrf}`, { teamId: claims.teamId, userId: claims.userId }, 30 * 60);
-		const secure = extBase.startsWith('https://') ? '; Secure' : '';
-		c.header('set-cookie', `sharable_slack_csrf=${csrf}; Path=/; HttpOnly; SameSite=Lax; Max-Age=1800${secure}`);
-		c.header('cache-control', 'no-store');
-		return c.html(
-			`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect Sharable to Slack</title></head>` +
-				`<body style="font-family:system-ui,-apple-system,sans-serif;max-width:420px;margin:3rem auto;padding:0 1rem;color:#0f172a">` +
-				`<h2 style="margin-bottom:.25rem">Connect Sharable to Slack</h2>` +
-				`<p style="color:#475569;margin-top:0">You are linking your Sharable account to Slack workspace <strong>${escHtml(teamLabel)}</strong> (Slack user <code>${escHtml(claims.userId)}</code>). Only continue if you clicked Connect in Slack yourself.</p>` +
-				`<form method="POST" action="${escHtml(extBase)}/connect" style="display:flex;flex-direction:column;gap:.75rem">` +
-				`<input type="hidden" name="state" value="${escHtml(state)}" />` +
-				`<input type="hidden" name="csrf" value="${escHtml(csrf)}" />` +
-				`<label style="display:flex;flex-direction:column;gap:.25rem;font-size:.9rem">Email<input name="email" type="email" required style="padding:.55rem;border:1px solid #cbd5e1;border-radius:6px" /></label>` +
-				`<label style="display:flex;flex-direction:column;gap:.25rem;font-size:.9rem">Password<input name="password" type="password" required style="padding:.55rem;border:1px solid #cbd5e1;border-radius:6px" /></label>` +
-				`<button type="submit" style="padding:.65rem 1rem;background:#111827;color:#fff;border:0;border-radius:6px;font-weight:600;cursor:pointer">Connect Account</button>` +
-				`</form></body></html>`,
-		);
+		return c.json({
+			ok: true,
+			teamId: claims.teamId,
+			teamName: inst?.teamName ?? null,
+			slackUserId: claims.userId,
+		});
 	});
 
 	app.post('/connect', async (c) => {
@@ -360,10 +355,15 @@ export function createSlackExtension(config: SlackExtensionConfig): Hono {
 			if (token) {
 				const me = await api.me(token);
 				user = me.user;
-			} else {
+			} else if (email && password) {
 				const signedIn = await api.signInWithEmail(email, password);
 				token = signedIn.token;
 				user = signedIn.user;
+			} else {
+				const session = await api.getSession(c.req.header('cookie') ?? '');
+				if (!session) throw new Error('Please sign in to Sharable first.');
+				token = session.token;
+				user = session.user;
 			}
 		} catch (e) {
 			const msg = e instanceof Error ? e.message : 'Sign-in failed.';
@@ -483,11 +483,12 @@ export function createSlackExtension(config: SlackExtensionConfig): Hono {
 		const userLink = await resolveTokenForUser(teamId, event.user);
 		const source = event.source ?? 'conversations_history';
 		const unfurlTarget =
-			source === 'composer' && event.unfurl_id
-				? { unfurl_id: event.unfurl_id, source: 'composer' as const }
+			event.unfurl_id && event.source
+				? { unfurl_id: event.unfurl_id, source }
 				: { channel: event.channel ?? event.channel_id, ts: event.message_ts };
 
 		const workObjectEntities: ReturnType<typeof compileRecordWorkObject>[] = [];
+		const recordFallbackUnfurls: Record<string, { blocks: SlackBlock[]; preview?: Record<string, unknown> }> = {};
 		const blockUnfurls: Record<string, { blocks: SlackBlock[]; preview?: Record<string, unknown> }> = {};
 		const legacyBlockUnfurls: Record<string, { blocks: SlackBlock[]; preview?: Record<string, unknown> }> = {};
 		let needsAuth = false;
@@ -565,20 +566,36 @@ export function createSlackExtension(config: SlackExtensionConfig): Hono {
 						userLink?.sharableToken,
 						target.preview,
 					);
-					workObjectEntities.push(
-						compileRecordWorkObject({
-							workspace: target.workspace,
-							runtime,
-							recordType: rt,
-							record,
-							canonicalUrl: target.canonicalUrl,
-							appUnfurlUrl: linkItem.url,
-							webUrl,
-							surface: 'unfurl',
-							disclosure,
-							enableEmbeds: config.enableWorkObjectEmbeds,
-						}),
-					);
+					const entity = compileRecordWorkObject({
+						workspace: target.workspace,
+						runtime,
+						recordType: rt,
+						record,
+						canonicalUrl: target.canonicalUrl,
+						appUnfurlUrl: linkItem.url,
+						webUrl,
+						surface: 'unfurl',
+						disclosure,
+						enableEmbeds: config.enableWorkObjectEmbeds,
+					});
+					workObjectEntities.push(entity);
+					const titleText = entity.entity_payload.attributes.title.text;
+					const summaryFields = (entity.entity_payload.custom_fields ?? [])
+						.slice(0, 6)
+						.map((cf) => ({ type: 'mrkdwn', text: `*${cf.label}:*\n${String(cf.value ?? '—').slice(0, 120)}` }));
+					recordFallbackUnfurls[linkItem.url] = {
+						preview: { title: { type: 'plain_text', text: `${titleText} — ${runtime.app.name}`.slice(0, 150) } },
+						blocks: [
+							{
+								type: 'section',
+								text: {
+									type: 'mrkdwn',
+									text: `*<${target.canonicalUrl}|${titleText}>*\n_${rt.label} in ${runtime.app.name}_`,
+								},
+							},
+							...(summaryFields.length ? [{ type: 'section', fields: summaryFields }] : []),
+						],
+					};
 				} catch (e) {
 					if (e instanceof SharableApiError && e.status === 401 && !userLink) needsAuth = true;
 				}
@@ -768,12 +785,28 @@ export function createSlackExtension(config: SlackExtensionConfig): Hono {
 			};
 		}
 
-		// Dispatch Work Objects unfurl
+		// Dispatch Work Objects unfurl (with automatic Block Kit fallback if Work Object Previews rejects metadata)
 		if (workObjectEntities.length > 0) {
-			await slack.chatUnfurl(inst.botToken, {
-				...unfurlTarget,
-				metadata: { entities: workObjectEntities },
-			});
+			try {
+				await slack.chatUnfurl(inst.botToken, {
+					...unfurlTarget,
+					metadata: { entities: workObjectEntities },
+				});
+			} catch (e) {
+				if (
+					e instanceof SlackApiError &&
+					(e.code === 'error_processing_metadata' || e.code === 'invalid_metadata_format') &&
+					Object.keys(recordFallbackUnfurls).length > 0
+				) {
+					console.warn('[sharable-slack] Work Object unfurl rejected, falling back to Block Kit:', e.code, e.response);
+					await slack.chatUnfurl(inst.botToken, {
+						...unfurlTarget,
+						unfurls: recordFallbackUnfurls,
+					});
+				} else {
+					throw e;
+				}
+			}
 		}
 
 		// Dispatch Block Kit unfurls (with automatic graceful fallback if Slack rejects a newer block type in `chat.unfurl`)

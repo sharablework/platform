@@ -43,6 +43,21 @@ export async function buildAppHomeView(opts: {
 					description: { type: 'plain_text', text: 'Access your Sharable workspaces, records, and dashboards.' },
 					is_connected: false,
 					auth_url: connectUrl,
+					fallback: [
+						{
+							type: 'actions',
+							elements: [
+								{
+									type: 'button',
+									text: { type: 'plain_text', text: 'Connect Sharable', emoji: true },
+									style: 'primary',
+									url: connectUrl,
+									action_id: 'auth_provider_connect',
+									value: 'sharable',
+								},
+							],
+						},
+					],
 				},
 			],
 		};

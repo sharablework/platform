@@ -291,4 +291,41 @@ describe('Slack extension over real Sharable APIs & Postgres', () => {
 		expect(rpc.result.content[0].text).toContain('crm');
 		expect(rpc.result._meta.slack.blocks.length).toBeGreaterThan(0);
 	});
+
+	it('links a Slack user directly from an existing Better Auth browser session cookie', async () => {
+		const email = 'slack-alice@example.com';
+		// Sign in via Better Auth to obtain a real session cookie
+		const signIn = await env.server.app.request('/api/auth/sign-in/email', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json', origin: WEB_URL },
+			body: JSON.stringify({ email, password: 'password-1234' }),
+		});
+		expect(signIn.status).toBe(200);
+		const setCookie = signIn.headers.get('set-cookie') ?? '';
+		const sessionCookie = setCookie.split(';')[0];
+		expect(sessionCookie).toContain('session_token=');
+
+		const state = signToken(
+			{ kind: 'connect', jti: 'jti_real_cookie', teamId: 'T_REAL', userId: 'U_ALICE_COOKIE' },
+			SIGNING_SECRET,
+			600,
+		);
+		const connectRes = await env.server.app.request('/api/slack/connect', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json', cookie: sessionCookie },
+			body: JSON.stringify({ state }),
+		});
+		expect(connectRes.status).toBe(200);
+
+		const link = await store.getUserLink('T_REAL', 'U_ALICE_COOKIE');
+		expect(link?.sharableEmail).toBe(email);
+
+		// Verify the stored token from the cookie session actually works as a Bearer token against `/api/me`
+		const meRes = await env.server.app.request('/api/me', {
+			headers: { authorization: `Bearer ${link!.sharableToken}` },
+		});
+		expect(meRes.status).toBe(200);
+		const meBody = (await meRes.json()) as { user: { email: string } };
+		expect(meBody.user.email).toBe(email);
+	});
 });
