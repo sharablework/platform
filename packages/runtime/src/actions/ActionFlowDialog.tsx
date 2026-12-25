@@ -20,6 +20,7 @@ import type { AppRuntime } from '@sharablework/renderer';
 import { Button, Dialog, DialogContent, DialogFooter } from '@sharablework/ui';
 import { IconArrowLeft, IconArrowRight } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
+import { useOptionalRuntimeEnv } from '../env.tsx';
 import { RichFieldEditor as FieldEditor } from '../fields/RichFieldEditor.tsx';
 
 type Action = NonNullable<AppRuntime['actions']>[number];
@@ -55,11 +56,51 @@ export function inputToResolvedField(i: ActionInput, required: boolean): Resolve
 	};
 }
 
-function initialValues(action: Action): Record<string, unknown> {
+export interface ActionDefaultContext {
+	timeZone?: string;
+	currentMember?: string;
+	record?: Record<string, unknown>;
+	now?: Date;
+}
+
+/**
+ * Resolve an `ActionInput.default` value for initial form state:
+ * - `{ context: 'today' }` → `YYYY-MM-DD` in workspace time zone
+ * - `{ context: 'now' }` → ISO 8601 timestamp
+ * - `{ context: 'currentUser' }` → current workspace member id
+ * - `{ ref: 'record.<field>' }` → field value from the active record
+ * Unresolved `{ ref }` / `{ context }` expressions return `undefined` instead of leaking raw AST objects into inputs.
+ */
+export function resolveActionDefault(raw: unknown, ctx: ActionDefaultContext = {}): unknown {
+	if (raw === undefined || raw === null) return undefined;
+	if (typeof raw === 'object' && !Array.isArray(raw)) {
+		const obj = raw as Record<string, unknown>;
+		if (typeof obj.context === 'string') {
+			const now = ctx.now ?? new Date();
+			if (obj.context === 'today') {
+				return new Intl.DateTimeFormat('en-CA', { timeZone: ctx.timeZone || 'UTC' }).format(now);
+			}
+			if (obj.context === 'now') return now.toISOString();
+			if (obj.context === 'currentUser') return ctx.currentMember;
+			return undefined;
+		}
+		if (typeof obj.ref === 'string') {
+			if (obj.ref.startsWith('record.') && ctx.record) {
+				const key = obj.ref.slice('record.'.length);
+				return ctx.record[key];
+			}
+			return undefined;
+		}
+	}
+	return raw;
+}
+
+function initialValues(action: Action, ctx: ActionDefaultContext): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
 	const allInputs = action.screens?.length ? action.screens.flatMap((s) => s.inputs) : action.inputs;
 	for (const i of allInputs) {
-		if (i.default !== undefined) out[i.name] = i.default;
+		const resolved = resolveActionDefault(i.default, ctx);
+		if (resolved !== undefined) out[i.name] = resolved;
 	}
 	return out;
 }
@@ -96,16 +137,25 @@ export default function ActionFlowDialog({
 					],
 		[action],
 	);
+	const env = useOptionalRuntimeEnv();
+	const defaultCtx: ActionDefaultContext = useMemo(
+		() => ({
+			timeZone: env?.runtime.timeZone,
+			currentMember: env?.runtime.currentMember,
+			record,
+		}),
+		[env?.runtime.timeZone, env?.runtime.currentMember, record],
+	);
 	const isMultiScreen = Boolean(action.screens?.length && action.screens.length > 1);
-	const [input, setInput] = useState<Record<string, unknown>>(() => initialValues(action));
+	const [input, setInput] = useState<Record<string, unknown>>(() => initialValues(action, defaultCtx));
 	const [trail, setTrail] = useState<string[]>(() => [screens[0].id]);
 	const [errors, setErrors] = useState<Record<string, string>>({});
 
 	useEffect(() => {
-		setInput(initialValues(action));
+		setInput(initialValues(action, defaultCtx));
 		setTrail([screens[0].id]);
 		setErrors({});
-	}, [action, screens]);
+	}, [action, screens, defaultCtx]);
 
 	const currentId = trail[trail.length - 1] ?? screens[0].id;
 	const screen = screens.find((s) => s.id === currentId) ?? screens[0];

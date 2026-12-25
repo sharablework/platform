@@ -183,6 +183,36 @@ describe('Builder MCP', () => {
 				],
 			},
 		});
+		// Wave 1 ergonomics: flat top-level upsert_query args + empty filter normalization,
+		// clean validation error (never 500) when measures are missing, partial recordType ai merge,
+		// and explicit rejection of unsupported `actions` on list views.
+		const flatQuery = await call(builder, 'upsert_query', {
+			name: 'deal_totals',
+			recordType: 'deal',
+			filter: {},
+			measures: [{ name: 'total', fn: 'sum', field: 'amount' }],
+		});
+		expect(flatQuery.definition.filter).toBeUndefined();
+		const missingMeasures = await callError(builder, 'upsert_query', {
+			name: 'incomplete_query',
+			changes: { recordType: 'deal' },
+		});
+		expect(missingMeasures).toMatch(/measures/i);
+		expect(missingMeasures).not.toMatch(/Something went wrong on our side/);
+		const partialAi = await call(builder, 'upsert_record_type', {
+			name: 'deal',
+			changes: { ai: { expose: true } },
+		});
+		expect(partialAi.definition.ai).toMatchObject({
+			expose: true,
+			guidance: {},
+			confirmWrites: { create: false, update: false, delete: true },
+		});
+		const badListActions = await callError(builder, 'upsert_view', {
+			name: 'deal_list',
+			changes: { actions: [{ label: 'Quick Add', action: 'quick_add' }] },
+		});
+		expect(badListActions).toMatch(/actions.*page|upsert_page/i);
 		const page = await call(builder, 'upsert_page', {
 			app: 'crm',
 			name: 'sales',
