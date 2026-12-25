@@ -283,4 +283,55 @@ describe('Wave 2 metadata schemas & validation', () => {
 		expect(mapped.board?.aggregate?.field).toBe('id_amount');
 		expect(mapped.board?.wipLimits).toEqual({ Lead: 10 });
 	});
+
+	it('validates ListViewDef.headerActions against standalone actions', () => {
+		const fnCtx: DefinitionContext = {
+			...ctx,
+			functions: new Map([
+				[
+					'scan_receipt',
+					{
+						id: 'fn_scan',
+						name: 'scan_receipt',
+						label: 'Scan Receipt',
+						trigger: { kind: 'action', label: 'Scan Receipt' },
+						capabilities: { data: { deal: ['create'] } },
+						steps: [{ step: 'createRecord', recordType: 'deal', values: { title: 'New' } }],
+					},
+				],
+				[
+					'close_deal',
+					{
+						id: 'fn_close',
+						name: 'close_deal',
+						label: 'Close Deal',
+						trigger: { kind: 'action', label: 'Close Deal', recordType: 'deal' },
+						capabilities: { data: { deal: ['update'] } },
+						steps: [{ step: 'updateRecord', recordType: 'deal', values: { stage: 'Won' } }],
+					},
+				],
+			]),
+		};
+		const good: ListViewDef = {
+			...dealList,
+			headerActions: [{ action: 'scan_receipt', label: 'Scan Receipt', variant: 'primary' }],
+		};
+		expect(validateView(good, fnCtx)).toEqual([]);
+
+		const missing: ListViewDef = {
+			...dealList,
+			headerActions: [{ action: 'nonexistent' }],
+		};
+		expect(
+			validateView(missing, fnCtx).some((e) => e.path === 'headerActions.0.action' && e.code === 'unknown_action'),
+		).toBe(true);
+
+		const recordBound: ListViewDef = {
+			...dealList,
+			headerActions: [{ action: 'close_deal' }],
+		};
+		expect(
+			validateView(recordBound, fnCtx).some((e) => e.path === 'headerActions.0.action' && e.code === 'invalid'),
+		).toBe(true);
+	});
 });

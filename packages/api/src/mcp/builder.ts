@@ -1310,7 +1310,7 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'upsert_view',
 			title: 'Create or change a view',
 			description:
-				'Create a list, detail or form view, or change one. Send only what changes inside `changes`. List views support `modes`, `defaultMode`, `columns`, `filter`, `userFilters`, `quickSearch`, `sort`, `groupBy`, `board`, `calendar`, `timeline`, `tree`, `rowActions`, `bulkActions`, `highlights`, `totals`, `emptyState`, `tabs` (not top-level `actions` — place action buttons on a page via an `actions` block in `upsert_page`).',
+				'Create a list, detail or form view, or change one. Send only what changes inside `changes`. List views support `modes`, `defaultMode`, `columns`, `filter`, `userFilters`, `quickSearch`, `sort`, `groupBy`, `board`, `calendar`, `timeline`, `tree`, `headerActions` (`[{ action: "<standaloneActionName>", label?, variant?: "primary"|"secondary"|"soft" }]` for toolbar buttons like "Scan Receipt"), `rowActions`, `bulkActions`, `highlights`, `totals`, `emptyState`, `tabs` (not top-level `actions`).',
 			servers: ['builder'],
 			destructive: true,
 			input: { workspace: ws, name: z.string(), changes: z.record(z.string(), z.unknown()) },
@@ -1329,7 +1329,7 @@ export function builderTools(core: Core): ToolDef[] {
 					if (kind === 'list') {
 						throw new ProblemError(
 							'validation',
-							'List views do not support a top-level `actions` property. Use `rowActions` or `bulkActions` on a list view, or add an `{ kind: "actions", items: [{ label, variant: "primary", target: { kind: "action", action: "<actionName>" } }] }` block to a page with `upsert_page`.',
+							'List views do not support a top-level `actions` property. Use `headerActions: [{ action: "<name>", label?, variant?: "primary" }]` for toolbar buttons (requires a standalone action without `recordType`), `rowActions` / `bulkActions` for per-record actions, or an `{ kind: "actions", items: [...] }` block on a page with `upsert_page`.',
 						);
 					}
 				}
@@ -1618,7 +1618,7 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'upsert_action',
 			title: 'Add or change a declarative action button or Screen Flow',
 			description:
-				'Create or update a no-code button or multi-step Screen Flow wizard on records, pages (`actions` block), or AI tools using declarative steps — no TypeScript required. Pass flat top-level arguments (`app`, `name`, `label`, `steps`, optional `inputs`/`screens`/`recordType`/`bulk`/`ai`/`when` — do not wrap in `changes`). Supports ALL 18 Sharable field types on `inputs` (text, longText, richText, email, phone, url, number, currency, percent, date, datetime, time, boolean, select, multiSelect, reference [including @member], file [use `constraints: { accept: ["image/*"], capture: "environment" }` for rear camera receipts/documents, or `"user"` for selfies], json) plus `visibleWhen` / `requiredWhen`. For multi-step form → form → form wizards with conditional branching, pass `screens: [{id, title, description?, banner?, inputs, nextLabel?, branches?: [{to, when?, cel?}], next?}]` instead of `inputs` (`to: "submit"` ends the wizard and runs `steps` after the final screen submits — do not reference `steps.*` inside screen `default` values). Includes declarative `step: "ai"` with up to 4 image/PDF `attachments` (`{ref: "record.<fileField>"}` or `{ref: "input.<fileField>"}`) and structured `output` extraction (`{ref: "steps.<id>.<field>"}`). Steps support literal values, {context: "currentUser"|"today"|"now"}, {ref: "record.<field>"|"input.<name>"|"steps.<id>.<field>"|"item.<field>"}, {template: "Liquid {{ record.title }}"}, and {cel: "record.amount * 0.1"}. Capabilities (data + ai) are derived automatically from steps.',
+				'Create or update a no-code button or multi-step Screen Flow wizard on records, list toolbars (`headerActions`), pages (`actions` block), or AI tools using declarative steps — no TypeScript required. Pass flat top-level arguments (`app`, `name`, `label`, `steps`, optional `inputs`/`screens`/`recordType`/`bulk`/`ai`/`when` — do not wrap in `changes`). Omit `recordType` for standalone/create actions placed on a Page `actions` block or List `headerActions` (set `recordType` only when the button acts on an existing record). Supports ALL 18 Sharable field types on `inputs` (text, longText, richText, email, phone, url, number, currency, percent, date, datetime, time, boolean, select, multiSelect, reference [including @member], file [use `constraints: { accept: ["image/*"], capture: "environment" }` for rear camera receipts/documents, or `"user"` for selfies], json) plus `visibleWhen` / `requiredWhen`. For multi-step wizards, pass `screens: [{id, title, description?, banner?, inputs, nextLabel?, steps?, branches?: [{to, when?, cel?}], next?}]` instead of `inputs` (`to: "submit"` runs the top-level `steps`). Mid-flow `screen.steps` support read-only `ai` (with up to 4 image/PDF `attachments: [{ref: "input.<fileField>"}]` and structured `output`) and `findRecords` before advancing, pre-filling the next screen\'s inputs via `default: {ref: "steps.<id>.<field>"}` (ideal for photo → AI extract → review → submit). Capabilities (data + ai) are derived automatically from all screen steps and final steps.',
 			servers: ['builder'],
 			destructive: true,
 			input: {
@@ -1627,7 +1627,12 @@ export function builderTools(core: Core): ToolDef[] {
 				name: z.string().describe('snake_case, e.g. escalate_case'),
 				label: z.string().describe('The button label, e.g. "Escalate"'),
 				description: z.string().optional(),
-				recordType: z.string().optional().describe('Data type whose records the button acts on'),
+				recordType: z
+					.string()
+					.optional()
+					.describe(
+						'Data type whose existing records the button acts on; OMIT for standalone/create actions placed on Page `actions` blocks or List `headerActions`',
+					),
 				bulk: z.boolean().optional().describe('True to run over multiple ticked rows in a list'),
 				ai: z.object({ expose: z.boolean(), confirm: z.boolean().optional() }).optional(),
 				inputs: z
@@ -1641,16 +1646,20 @@ export function builderTools(core: Core): ToolDef[] {
 					.min(1)
 					.optional()
 					.describe(
-						'Optional multi-step interactive Screen Flow (form → form → form with conditional `branches`) asked before running `steps`',
+						'Optional multi-step interactive Screen Flow (form → optional mid-flow AI/read `steps` → review form with `{ref: "steps.<id>.<field>"}` defaults and conditional `branches`)',
 					),
 				when: z.record(z.string(), z.unknown()).optional().describe('Optional Filter AST condition on the record'),
-				steps: z.array(WorkflowStep).min(1).describe('Ordered declarative steps to run through the data plane'),
+				steps: z
+					.array(WorkflowStep)
+					.min(1)
+					.describe('Ordered declarative steps to run on final submit through the data plane'),
 			},
 			next: 'run_checks',
 			async run(ctx, a) {
+				const allSteps = [...a.steps, ...(a.screens ?? []).flatMap((s) => s.steps ?? [])];
 				const capabilities = {
-					data: deriveWorkflowCapabilities(a.steps, a.recordType ? [a.recordType] : []),
-					...(workflowNeedsAi(a.steps) ? { ai: true } : {}),
+					data: deriveWorkflowCapabilities(allSteps, a.recordType ? [a.recordType] : []),
+					...(workflowNeedsAi(allSteps) ? { ai: true } : {}),
 				};
 				const written = await definitionWrite(core, ctx, 'function', a.name, {
 					name: a.name,

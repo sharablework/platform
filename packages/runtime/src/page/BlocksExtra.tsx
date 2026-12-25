@@ -70,12 +70,12 @@ function PageActionButton({ item, size = 'sm' }: { item: PageActionItem; size?: 
 		);
 	}
 
-	const runAction = async (action: AppAction, values: Record<string, unknown>) => {
+	const runAction = async (action: AppAction, values: Record<string, unknown>, steps?: Record<string, unknown>) => {
 		setBusy(true);
 		try {
 			const r = await api.post<{ output?: unknown }>(
 				`${env.source.base}/_actions/${action.name}`,
-				{ input: values },
+				{ input: values, ...(steps && Object.keys(steps).length ? { steps } : {}) },
 				env.source.as ? { headers: { 'sharable-preview-as': env.source.as } } : undefined,
 			);
 			notify(action.label, { tone: 'success', description: resultWords(r.output) });
@@ -124,7 +124,7 @@ function PageActionButton({ item, size = 'sm' }: { item: PageActionItem; size?: 
 						action={asking}
 						busy={busy}
 						onClose={() => setAsking(null)}
-						onSubmit={(values) => runAction(asking, values)}
+						onSubmit={(values, steps) => runAction(asking, values, steps)}
 					/>
 				</Suspense>
 			)}

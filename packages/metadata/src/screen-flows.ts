@@ -17,6 +17,7 @@ import { ApiName, FieldConstraints, FieldType, MEMBER_TARGET, ReferenceSpec, Val
 import { Filter, matchesFilter } from './filter.ts';
 import type { PathError } from './problem.ts';
 import type { DefinitionContext } from './validate.ts';
+import { validateWorkflowSteps, WorkflowStep } from './workflows.ts';
 
 /** An input field asked by an action modal or Screen Flow step — supports all 18 Sharable field types. */
 export const ActionInput = z.object({
@@ -64,6 +65,12 @@ export const FlowScreen = z
 		inputs: z.array(ActionInput).default([]),
 		/** Optional label for the primary Next / Submit button on this screen. */
 		nextLabel: z.string().optional(),
+		/**
+		 * Optional read-only / AI server steps (`ai`, `findRecords`, `if`) executed when advancing past this screen,
+		 * before showing the next screen. Outputs are available on subsequent screens via `{ ref: "steps.<id>.<field>" }`,
+		 * `{{ steps.<id>.<field> }}` banners, and `steps.<id>.<field>` branch/visibility CEL conditions.
+		 */
+		steps: z.array(WorkflowStep).optional(),
 		/** Conditional routing rules evaluated in order; first match wins. */
 		branches: z.array(ScreenBranch).optional(),
 		/** Default target screen `id` (or `'submit'`) when no branch matches. */
@@ -73,11 +80,16 @@ export const FlowScreen = z
 export type FlowScreen = z.infer<typeof FlowScreen>;
 
 /** Build the CEL evaluation variable bag for screen branching and field visibility conditions. */
-function screenVars(values: Record<string, unknown>, record?: Record<string, unknown>): Record<string, unknown> {
+function screenVars(
+	values: Record<string, unknown>,
+	record?: Record<string, unknown>,
+	steps?: Record<string, unknown>,
+): Record<string, unknown> {
 	return {
 		...values,
 		input: values,
 		record: record ?? {},
+		steps: steps ?? {},
 	};
 }
 
@@ -86,26 +98,28 @@ export function evalScreenCondition(
 	expr: string,
 	values: Record<string, unknown>,
 	record?: Record<string, unknown>,
+	steps?: Record<string, unknown>,
 ): boolean {
-	const r = evaluate(expr, screenVars(values, record));
+	const r = evaluate(expr, screenVars(values, record, steps));
 	return Boolean(r.ok && r.value);
 }
 
-/** Render a Screen Flow screen's optional Liquid `banner` over collected answers and the active record. */
+/** Render a Screen Flow screen's optional Liquid `banner` over collected answers, record, and mid-flow step outputs. */
 export function renderScreenBanner(
 	template: string,
 	values: Record<string, unknown>,
 	record?: Record<string, unknown>,
+	steps?: Record<string, unknown>,
 ): string {
 	try {
-		return renderTemplate(template, screenVars(values, record));
+		return renderTemplate(template, screenVars(values, record, steps));
 	} catch {
 		return template;
 	}
 }
 
 /**
- * Determine the next screen `id` (or `'submit'`) from `currentId` given collected answers and optional record.
+ * Determine the next screen `id` (or `'submit'`) from `currentId` given collected answers, optional record, and step outputs.
  * Pure & browser-safe — used identically by the runtime wizard UI and server-side input validation.
  */
 export function resolveNextScreen(
@@ -113,6 +127,7 @@ export function resolveNextScreen(
 	currentId: string,
 	values: Record<string, unknown>,
 	record?: Record<string, unknown>,
+	steps?: Record<string, unknown>,
 ): string {
 	const idx = screens.findIndex((s) => s.id === currentId);
 	if (idx < 0) return 'submit';
@@ -120,7 +135,7 @@ export function resolveNextScreen(
 	for (const branch of screen.branches ?? []) {
 		let matched = true;
 		if (branch.when) matched = matched && matchesFilter(values, branch.when, {});
-		if (matched && branch.cel) matched = evalScreenCondition(branch.cel, values, record);
+		if (matched && branch.cel) matched = evalScreenCondition(branch.cel, values, record, steps);
 		if (matched) return branch.to;
 	}
 	if (screen.next) return screen.next;
@@ -136,6 +151,7 @@ export function resolveScreenPath(
 	screens: FlowScreen[],
 	values: Record<string, unknown>,
 	record?: Record<string, unknown>,
+	steps?: Record<string, unknown>,
 ): { screens: FlowScreen[]; inputs: ActionInput[] } {
 	if (!screens.length) return { screens: [], inputs: [] };
 	const byId = new Map(screens.map((s) => [s.id, s]));
@@ -149,13 +165,13 @@ export function resolveScreenPath(
 		visited.add(currentId);
 		reached.push(s);
 		for (const inp of s.inputs) {
-			if (inp.visibleWhen && !evalScreenCondition(inp.visibleWhen, values, record)) continue;
+			if (inp.visibleWhen && !evalScreenCondition(inp.visibleWhen, values, record, steps)) continue;
 			const effRequired = Boolean(
-				inp.required || (inp.requiredWhen && evalScreenCondition(inp.requiredWhen, values, record)),
+				inp.required || (inp.requiredWhen && evalScreenCondition(inp.requiredWhen, values, record, steps)),
 			);
 			inputs.push(effRequired !== Boolean(inp.required) ? { ...inp, required: effRequired } : inp);
 		}
-		currentId = resolveNextScreen(screens, currentId, values, record);
+		currentId = resolveNextScreen(screens, currentId, values, record, steps);
 	}
 	return { screens: reached, inputs };
 }
@@ -197,7 +213,7 @@ export function validateActionInputs(
 				}
 			}
 		}
-		const celSchema = { input: 'dyn' as const, record: 'dyn' as const };
+		const celSchema = { input: 'dyn' as const, record: 'dyn' as const, steps: 'dyn' as const };
 		if (inp.visibleWhen) {
 			const c = check(inp.visibleWhen, celSchema, 'bool');
 			if (!c.valid) {
@@ -250,6 +266,9 @@ export function validateFlowScreens(screens: FlowScreen[], ctx: DefinitionContex
 				});
 			}
 		}
+		if (s.steps?.length) {
+			errors.push(...validateWorkflowSteps(s.steps, ctx, { prefix: `${at}.steps`, readOnly: true }));
+		}
 		const checkTarget = (target: string, path: string) => {
 			if (target === 'submit') return;
 			if (target === s.id) {
@@ -272,7 +291,7 @@ export function validateFlowScreens(screens: FlowScreen[], ctx: DefinitionContex
 				});
 			}
 			if (b.cel) {
-				const c = check(b.cel, { input: 'dyn', record: 'dyn' }, 'bool');
+				const c = check(b.cel, { input: 'dyn', record: 'dyn', steps: 'dyn' }, 'bool');
 				if (!c.valid) {
 					errors.push({
 						path: `${bat}.cel`,

@@ -724,7 +724,13 @@ export class FunctionsService {
 		p: RecordPrincipal & { timeZone?: string },
 		appRef: string,
 		name: string,
-		a: { recordIds?: string[]; input?: Record<string, unknown>; draft?: boolean; channel?: Channel },
+		a: {
+			recordIds?: string[];
+			input?: Record<string, unknown>;
+			steps?: Record<string, unknown>;
+			draft?: boolean;
+			channel?: Channel;
+		},
 	): Promise<FunctionRun> {
 		const draft = Boolean(a.draft);
 		const { app, fn, version, snap } = await this.db.asMember(p).run(async (tx) => {
@@ -763,7 +769,7 @@ export class FunctionsService {
 			: [];
 		const singleRecord = records.length === 1 && !trigger.bulk ? (records[0] as Record<string, unknown>) : undefined;
 		const effectiveInputs = fn.screens?.length
-			? resolveScreenPath(fn.screens, a.input ?? {}, singleRecord).inputs
+			? resolveScreenPath(fn.screens, a.input ?? {}, singleRecord, a.steps).inputs
 			: (fn.inputs ?? []);
 		const input = checkInputs(effectiveInputs, a.input ?? {}, singleRecord);
 		return this.execute(p, app, fn, {
@@ -779,6 +785,92 @@ export class FunctionsService {
 			},
 			timeoutSeconds: ACTION_TIMEOUT_SECONDS,
 		});
+	}
+
+	/**
+	 * Execute a single Screen Flow screen's mid-flow read-only / AI `steps` before advancing to the next screen
+	 * (e.g. photo capture → AI vision extraction → pre-filled review screen). Runs through the One Data Plane as the
+	 * invoker and never mutates records.
+	 */
+	async runActionScreen(
+		p: RecordPrincipal & { timeZone?: string },
+		appRef: string,
+		name: string,
+		a: {
+			screenId: string;
+			recordIds?: string[];
+			input?: Record<string, unknown>;
+			steps?: Record<string, unknown>;
+			draft?: boolean;
+			channel?: Channel;
+		},
+	): Promise<{ steps: Record<string, unknown> }> {
+		const draft = Boolean(a.draft);
+		const { app, fn, snap } = await this.db.asMember(p).run(async (tx) => {
+			const s = await (await this.records.snapshot(tx, p, { app: appRef, draft })).withPolicies(tx, p.workspaceId);
+			const found = this.appFunction(s, appRef, name);
+			return { ...found, snap: s };
+		});
+		const trigger = fn.trigger;
+		if (trigger.kind !== 'action') throw new ProblemError('validation', `'${fn.label}' isn't an action.`);
+		if (draft && !isAppBuilder(p, app)) throw new ProblemError('forbidden', 'Only its builders can run draft actions.');
+		const surface = a.channel === 'mcp' ? 'mcp' : a.channel === 'api' ? 'api' : 'ui';
+		if (!admitted(p, app, effectiveAudience(snap, app, surface))) {
+			if (!p.memberId && !p.externalUserId) throw new ProblemError('unauthorized', 'Sign in to use this.');
+			throw new ProblemError('forbidden', 'This isn’t shared with you.');
+		}
+		const invoker = (fn.runAs ?? 'invoker') === 'invoker';
+		if (invoker && !p.memberId)
+			throw new ProblemError('forbidden', `Only members of the workspace can use '${trigger.label}'.`);
+		const screen = (fn.screens ?? []).find((s) => s.id === a.screenId);
+		if (!screen) throw new ProblemError('notFound', `Screen '${a.screenId}' was not found on '${fn.label}'.`);
+		if (!screen.steps?.length) return { steps: a.steps ?? {} };
+		const ids = a.recordIds ?? [];
+		if (trigger.recordType && !ids.length)
+			throw new ProblemError(
+				'validation',
+				`Choose the ${trigger.recordType.replace(/_/g, ' ')} to ${trigger.label.toLowerCase()}.`,
+			);
+		const records = trigger.recordType
+			? await Promise.all(
+					ids.map((id) =>
+						this.records.get(p, trigger.recordType as string, id, { app: appRef, draft, channel: a.channel ?? 'ui' }),
+					),
+				)
+			: [];
+		const singleRecord = records.length === 1 && !trigger.bulk ? (records[0] as Record<string, unknown>) : undefined;
+		const rawInput = a.input ?? {};
+		const visibleInputs = screen.inputs
+			.filter((inp) => !inp.visibleWhen || evalScreenCondition(inp.visibleWhen, rawInput, singleRecord, a.steps))
+			.map((inp) => {
+				const effRequired = Boolean(
+					inp.required || (inp.requiredWhen && evalScreenCondition(inp.requiredWhen, rawInput, singleRecord, a.steps)),
+				);
+				return effRequired !== Boolean(inp.required) ? { ...inp, required: effRequired } : inp;
+			});
+		const checked = checkInputs(visibleInputs, rawInput, singleRecord);
+		const mergedInput = { ...rawInput, ...checked };
+		const res = await runDeclarativeWorkflow(this.db, this.records, {
+			p,
+			app,
+			fn,
+			trigger: 'action',
+			draft,
+			now: new Date(),
+			...(invoker ? { actAs: p.memberId } : {}),
+			models: this.host.models,
+			recordFiles: this.recordFiles,
+			action: {
+				input: mergedInput,
+				...(singleRecord ? { record: singleRecord } : {}),
+				...(trigger.bulk ? { records: records as Record<string, unknown>[] } : {}),
+			},
+			stepsOverride: screen.steps,
+			initialSteps: a.steps,
+			readOnly: true,
+		});
+		if (!res.ok) throw new ProblemError('validation', res.error ?? `Screen step on '${screen.title}' failed.`);
+		return { steps: res.steps ?? {} };
 	}
 
 	/**

@@ -31,9 +31,22 @@ capability derivation. Pass flat top-level arguments (`app`, `name`, `label`, `s
   `constraints: { accept: ["image/*"], capture: "environment" }` for rear-camera receipts/documents, `json`), plus
   `constraints`, `default` (literal, `{ context: "today" | "now" | "currentUser" }`, or `{ ref: "record.<field>" }`),
   `visibleWhen`, and `requiredWhen` (CEL over `input.<name>` and `record.<field>`).
-- **Multi-step Screen Flows (`screens`):** for guided form → form → form wizards with conditional branching, pass
-  `screens` instead of `inputs` on `upsert_action`. Each screen has `{ id, title, description?, banner?, inputs, nextLabel?, branches?: [{ to, when?, cel? }], next? }`. Set `to: "submit"` (or omit on the final screen) to run the action's server-side `steps` with every collected answer available via `{ ref: "input.<name>" }`. Note that `steps` execute after the final screen submits (so screen `default` values cannot reference `steps.*`). Back navigation automatically follows the exact conditional branch the user took, and server-side validation checks only fields along the taken path.
-- **Placing an action button on a home dashboard:** add an `{ kind: "actions", items: [{ label: "Scan Receipt", variant: "primary", target: { kind: "action", action: "scan_receipt" } }] }` block in `upsert_page` (reference `dashboards`).
+- **Multi-step Screen Flows (`screens`) with mid-flow AI / read steps:** for guided wizards with conditional branching
+  — including **photo → AI extraction → human review → submit** — pass `screens` instead of `inputs` on `upsert_action`.
+  Each screen has `{ id, title, description?, banner?, inputs, nextLabel?, steps?, branches?: [{ to, when?, cel? }], next? }`:
+  - **Mid-flow `screen.steps`:** optional read-only steps (`ai`, `findRecords`, `if`) that run on the server when the
+    user clicks Next on that screen, before the next screen opens. Use `{ ref: "input.<fileField>" }` in `attachments`
+    to scan photos/PDFs, then pre-fill the review screen's inputs with `default: { ref: "steps.<id>.<field>" }` (and
+    optional `banner: "Review details from {{ steps.<id>.merchant }}"`). Going Back and re-scanning refreshes the review
+    screen cleanly with zero duplicate writes; writes (`createRecord`, `updateRecord`, `sendNotification`) go in the
+    action's top-level `steps` so they run atomically on final Submit (`to: "submit"`).
+  - Back navigation automatically follows the exact conditional branch the user took, and server-side validation checks
+    only fields along the taken path.
+- **Standalone / create actions on dashboards and list toolbars:** **omit `recordType`** on `upsert_action` when the
+  action creates new records or runs without selecting an existing row (e.g. "Scan Receipt"). Place it on a home
+  dashboard with an `{ kind: "actions", items: [{ label: "Scan Receipt", variant: "primary", target: { kind: "action", action: "scan_receipt" } }] }`
+  block in `upsert_page` (reference `dashboards`), and/or on a list toolbar with
+  `headerActions: [{ action: "scan_receipt", label: "Scan Receipt", variant: "primary" }]` in `upsert_view` (reference `views`).
 
 ---
 

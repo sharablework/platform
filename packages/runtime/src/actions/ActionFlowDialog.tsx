@@ -16,7 +16,7 @@ import {
 	renderScreenBanner,
 	resolveNextScreen,
 } from '@sharablework/metadata';
-import type { AppRuntime } from '@sharablework/renderer';
+import { ApiError, type AppRuntime, api } from '@sharablework/renderer';
 import { Button, Dialog, DialogContent, DialogFooter } from '@sharablework/ui';
 import { IconArrowLeft, IconArrowRight } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -60,15 +60,26 @@ export interface ActionDefaultContext {
 	timeZone?: string;
 	currentMember?: string;
 	record?: Record<string, unknown>;
+	steps?: Record<string, unknown>;
 	now?: Date;
 }
 
+function readDotPath(root: Record<string, unknown>, path: string): unknown {
+	let cur: unknown = root;
+	for (const part of path.split('.')) {
+		if (cur === null || cur === undefined || typeof cur !== 'object') return undefined;
+		cur = (cur as Record<string, unknown>)[part];
+	}
+	return cur;
+}
+
 /**
- * Resolve an `ActionInput.default` value for initial form state:
+ * Resolve an `ActionInput.default` value for initial or step-derived form state:
  * - `{ context: 'today' }` → `YYYY-MM-DD` in workspace time zone
  * - `{ context: 'now' }` → ISO 8601 timestamp
  * - `{ context: 'currentUser' }` → current workspace member id
  * - `{ ref: 'record.<field>' }` → field value from the active record
+ * - `{ ref: 'steps.<id>.<field>' }` → value returned by a mid-flow screen step (e.g. AI receipt scan)
  * Unresolved `{ ref }` / `{ context }` expressions return `undefined` instead of leaking raw AST objects into inputs.
  */
 export function resolveActionDefault(raw: unknown, ctx: ActionDefaultContext = {}): unknown {
@@ -86,13 +97,41 @@ export function resolveActionDefault(raw: unknown, ctx: ActionDefaultContext = {
 		}
 		if (typeof obj.ref === 'string') {
 			if (obj.ref.startsWith('record.') && ctx.record) {
-				const key = obj.ref.slice('record.'.length);
-				return ctx.record[key];
+				return readDotPath(ctx.record, obj.ref.slice('record.'.length));
+			}
+			if (obj.ref.startsWith('steps.') && ctx.steps) {
+				return readDotPath(ctx.steps, obj.ref.slice('steps.'.length));
 			}
 			return undefined;
 		}
 	}
 	return raw;
+}
+
+/** Apply `steps.*` defaults from newly executed mid-flow screen steps onto the destination screen's inputs. */
+export function applyStepDefaults(
+	screen: FlowScreen,
+	currentInput: Record<string, unknown>,
+	ctx: ActionDefaultContext,
+): Record<string, unknown> {
+	let changed = false;
+	const next = { ...currentInput };
+	for (const inp of screen.inputs) {
+		if (
+			inp.default &&
+			typeof inp.default === 'object' &&
+			!Array.isArray(inp.default) &&
+			typeof (inp.default as { ref?: unknown }).ref === 'string' &&
+			(inp.default as { ref: string }).ref.startsWith('steps.')
+		) {
+			const resolved = resolveActionDefault(inp.default, ctx);
+			if (resolved !== undefined) {
+				next[inp.name] = resolved;
+				changed = true;
+			}
+		}
+	}
+	return changed ? next : currentInput;
 }
 
 function initialValues(action: Action, ctx: ActionDefaultContext): Record<string, unknown> {
@@ -112,15 +151,19 @@ function isEmptyAnswer(v: unknown): boolean {
 export default function ActionFlowDialog({
 	action,
 	record,
+	recordId,
+	recordIds,
 	busy,
 	onClose,
 	onSubmit,
 }: {
 	action: Action;
 	record?: Record<string, unknown>;
+	recordId?: string;
+	recordIds?: string[];
 	busy: boolean;
 	onClose: () => void;
-	onSubmit: (values: Record<string, unknown>) => Promise<void>;
+	onSubmit: (values: Record<string, unknown>, steps?: Record<string, unknown>) => Promise<void>;
 }) {
 	const screens: FlowScreen[] = useMemo(
 		() =>
@@ -150,28 +193,36 @@ export default function ActionFlowDialog({
 	const [input, setInput] = useState<Record<string, unknown>>(() => initialValues(action, defaultCtx));
 	const [trail, setTrail] = useState<string[]>(() => [screens[0].id]);
 	const [errors, setErrors] = useState<Record<string, string>>({});
+	const [stepOutputs, setStepOutputs] = useState<Record<string, unknown>>({});
+	const [stepping, setStepping] = useState(false);
+	const [stepError, setStepError] = useState<string | null>(null);
 
 	useEffect(() => {
 		setInput(initialValues(action, defaultCtx));
 		setTrail([screens[0].id]);
 		setErrors({});
+		setStepOutputs({});
+		setStepping(false);
+		setStepError(null);
 	}, [action, screens, defaultCtx]);
 
 	const currentId = trail[trail.length - 1] ?? screens[0].id;
 	const screen = screens.find((s) => s.id === currentId) ?? screens[0];
 
 	const visibleInputs = screen.inputs.filter(
-		(i) => !i.visibleWhen || evalScreenCondition(i.visibleWhen, input, record),
+		(i) => !i.visibleWhen || evalScreenCondition(i.visibleWhen, input, record, stepOutputs),
 	);
 
-	const nextTarget = resolveNextScreen(screens, screen.id, input, record);
+	const nextTarget = resolveNextScreen(screens, screen.id, input, record, stepOutputs);
 	const isFinal = nextTarget === 'submit' || !screens.some((s) => s.id === nextTarget);
-	const bannerText = screen.banner ? renderScreenBanner(screen.banner, input, record) : undefined;
+	const bannerText = screen.banner ? renderScreenBanner(screen.banner, input, record, stepOutputs) : undefined;
 
 	const validateScreen = (): boolean => {
 		const nextErrors: Record<string, string> = {};
 		for (const i of visibleInputs) {
-			const req = Boolean(i.required || (i.requiredWhen && evalScreenCondition(i.requiredWhen, input, record)));
+			const req = Boolean(
+				i.required || (i.requiredWhen && evalScreenCondition(i.requiredWhen, input, record, stepOutputs)),
+			);
 			if (req && isEmptyAnswer(input[i.name])) {
 				nextErrors[i.name] = `'${i.label}' is required.`;
 			}
@@ -180,25 +231,59 @@ export default function ActionFlowDialog({
 		return Object.keys(nextErrors).length === 0;
 	};
 
-	const handleSubmit = (e: React.FormEvent) => {
+	const handleSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
+		if (busy || stepping) return;
 		if (!validateScreen()) return;
-		if (isFinal) {
-			void onSubmit(input);
+		setStepError(null);
+		let mergedSteps = stepOutputs;
+		if (screen.steps?.length && env) {
+			setStepping(true);
+			try {
+				const res = await api.post<{ steps?: Record<string, unknown> }>(
+					`${env.source.base}/_actions/${action.name}/_screen`,
+					{
+						screenId: screen.id,
+						...(recordIds?.length ? { recordIds } : recordId ? { recordId } : {}),
+						input,
+						steps: stepOutputs,
+					},
+					env.source.as ? { headers: { 'sharable-preview-as': env.source.as } } : undefined,
+				);
+				mergedSteps = { ...stepOutputs, ...(res.steps ?? {}) };
+				setStepOutputs(mergedSteps);
+			} catch (err) {
+				const p = err instanceof ApiError ? (err.problem as unknown as { detail?: string; error?: string }) : undefined;
+				const fields = err instanceof ApiError ? err.errors.map((x) => x.message).join(' ') : '';
+				setStepError(p?.detail ?? p?.error ?? (fields || (err as Error).message));
+				setStepping(false);
+				return;
+			} finally {
+				setStepping(false);
+			}
+		}
+		const target = resolveNextScreen(screens, screen.id, input, record, mergedSteps);
+		const destScreen = target === 'submit' ? undefined : screens.find((s) => s.id === target);
+		if (!destScreen) {
+			void onSubmit(input, mergedSteps);
 		} else {
-			setTrail((t) => [...t, nextTarget]);
+			setInput((cur) => applyStepDefaults(destScreen, cur, { ...defaultCtx, steps: mergedSteps }));
+			setTrail((t) => [...t, destScreen.id]);
 			setErrors({});
 		}
 	};
 
 	const handleBack = () => {
-		if (trail.length <= 1) return;
+		if (trail.length <= 1 || busy || stepping) return;
 		setTrail((t) => t.slice(0, -1));
 		setErrors({});
+		setStepError(null);
 	};
 
+	const working = busy || stepping;
+
 	return (
-		<Dialog open onOpenChange={(o) => !o && onClose()}>
+		<Dialog open onOpenChange={(o) => !o && !working && onClose()}>
 			<DialogContent
 				title={isMultiScreen ? `${action.label} · ${screen.title}` : screen.title}
 				description={
@@ -211,8 +296,18 @@ export default function ActionFlowDialog({
 					{bannerText && (
 						<div className="rounded-control border border-line bg-subtle px-3 py-2 text-sm text-fg">{bannerText}</div>
 					)}
+					{stepError && (
+						<div
+							role="alert"
+							className="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger"
+						>
+							{stepError}
+						</div>
+					)}
 					{visibleInputs.map((i) => {
-						const req = Boolean(i.required || (i.requiredWhen && evalScreenCondition(i.requiredWhen, input, record)));
+						const req = Boolean(
+							i.required || (i.requiredWhen && evalScreenCondition(i.requiredWhen, input, record, stepOutputs)),
+						);
 						const field = inputToResolvedField(i, req);
 						return (
 							<FieldEditor
@@ -236,16 +331,16 @@ export default function ActionFlowDialog({
 					})}
 					<DialogFooter>
 						{trail.length > 1 ? (
-							<Button type="button" variant="ghost" onClick={handleBack} disabled={busy}>
+							<Button type="button" variant="ghost" onClick={handleBack} disabled={working}>
 								<IconArrowLeft className="size-4" />
 								Back
 							</Button>
 						) : (
-							<Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
+							<Button type="button" variant="ghost" onClick={onClose} disabled={working}>
 								Cancel
 							</Button>
 						)}
-						<Button type="submit" variant="primary" loading={busy}>
+						<Button type="submit" variant="primary" loading={working}>
 							{isFinal ? (
 								(screen.nextLabel ?? action.label)
 							) : (
