@@ -56,8 +56,11 @@ describe('architecture', () => {
 		expect(offenders).toEqual([]);
 	});
 
-	it('keeps Mantine out of the App Runtime and Sharable UI kit (D37)', () => {
-		const offenders = scan(['packages/runtime/src', 'packages/ui/src'], MANTINE_IMPORT_PATTERN);
+	it('keeps Mantine out of the App Runtime, Renderer, and Sharable UI kit (D37)', () => {
+		const offenders = scan(
+			['packages/runtime/src', 'packages/renderer/src', 'packages/ui/src'],
+			MANTINE_IMPORT_PATTERN,
+		);
 		expect(offenders).toEqual([]);
 	});
 
@@ -66,11 +69,12 @@ describe('architecture', () => {
 		expect(offenders).toEqual([]);
 	});
 
-	it('keeps metadata and expressions browser-safe without node:* imports (§3.3)', () => {
+	it('keeps metadata, expressions, and renderer browser-safe without node:* imports (§3.3)', () => {
 		const offenders = scan(
-			['packages/metadata/src', 'packages/expressions/src'],
+			['packages/metadata/src', 'packages/expressions/src', 'packages/renderer/src'],
 			NODE_BUILTIN_IMPORT_PATTERN,
-			(rel) => rel.startsWith('packages/metadata/src/scripts/') || rel.endsWith('.test.ts'),
+			(rel) =>
+				rel.startsWith('packages/metadata/src/scripts/') || rel.endsWith('.test.ts') || rel.endsWith('.test.tsx'),
 		);
 		expect(offenders).toEqual([]);
 	});
