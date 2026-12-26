@@ -9,6 +9,7 @@ import {
 	type Core,
 	parseAssetRef,
 	planRebind,
+	type QueryResult,
 	reviewDesign,
 	transparencyMarkdown,
 } from '@sharablework/core';
@@ -45,8 +46,8 @@ import {
 import { buildMigrationBlueprint, executeSupabaseMigration, verifyScannerHandoffToken } from '@sharablework/migrator';
 import { z } from 'zod';
 import { BUILDER_GUIDE, BUILDER_REFERENCES } from '../generated/builder-guide.ts';
-import { defineTool, type ToolContext, type ToolDef, toolLinks } from './common.ts';
-import { choosePage, pageBlocks } from './pages.ts';
+import { defineTool, type ToolContext, type ToolDef, toolLinks, WithMeta } from './common.ts';
+import { buildPageDisplay, choosePage, type PageFilterCondition, pageBlocks, queryToSummaryWords } from './pages.ts';
 import { widgetToolMeta, widgetUri } from './widgets.ts';
 
 const Field = z
@@ -2534,9 +2535,14 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'show_preview',
 			title: 'Show the dashboard',
 			description:
-				'Show one of the app’s dashboards in the conversation, worked out from the unpublished changes as the person sees them: numbers, charts, tables. Without `page`, the home or first dashboard.',
+				'Show one of the app’s dashboards in the conversation, worked out from the unpublished changes as the person sees them: numbers, charts, tables, and lists. Without `page`, the home or first dashboard.',
 			servers: ['builder'],
-			input: { workspace: ws, app: appArg, page: z.string().optional() },
+			input: {
+				workspace: ws,
+				app: appArg,
+				page: z.string().optional(),
+				filters: z.record(z.string(), z.string()).optional().describe('Optional filter values by page parameter name'),
+			},
 			readOnly: true,
 			meta: widgetToolMeta(widgetUri('page'), { invoking: 'Working out the dashboard…', invoked: 'Here it is' }),
 			async run(ctx, a) {
@@ -2550,26 +2556,62 @@ export function builderTools(core: Core): ToolDef[] {
 						});
 					return { page: runtime.app.name, blocks: [], message: 'This app has no dashboard yet.', links };
 				}
-				const summary = async (query: string) => {
-					const res = await core.records.aggregate(ctx.principal, query, {
-						app: a.app,
-						draft: true,
-						channel: 'mcp',
-					});
-					const r = runtime.recordTypes[res.recordType];
-					const words = (column: (typeof res.columns)[number], v: unknown) => {
-						if (v === null || v === undefined || column.kind === 'measure') return v ?? null;
-						const label = res.labels[column.name]?.[String(v)];
-						if (label) return label;
-						return r?.fields.find((x) => x.name === column.field)?.options?.find((o) => o.value === v)?.label ?? v;
-					};
-					return {
-						columns: res.columns.map((c) => c.label),
-						rows: res.rows.map((row) => Object.fromEntries(res.columns.map((c) => [c.label, words(c, row[c.name])]))),
-						measures: res.columns.filter((c) => c.kind === 'measure'),
-					};
+				const cache = new Map<string, Promise<QueryResult>>();
+				const runQuery = (query: string, pageFilter?: PageFilterCondition[]) => {
+					const key = `${query}::${pageFilter?.length ? JSON.stringify(pageFilter) : ''}`;
+					let p = cache.get(key);
+					if (!p) {
+						p = core.records.aggregate(ctx.principal, query, {
+							app: a.app,
+							draft: true,
+							channel: 'mcp',
+							...(pageFilter?.length ? { pageFilter } : {}),
+						});
+						cache.set(key, p);
+					}
+					return p;
 				};
-				return { page: page.label, blocks: await pageBlocks(page, runtime, summary), links };
+				const pageDisplay = await buildPageDisplay(
+					page,
+					runtime,
+					{
+						runQuery,
+						listView: async (rt, opts) => {
+							const res = await core.records.list(ctx.principal, rt.name, {
+								app: a.app,
+								draft: true,
+								channel: 'mcp',
+								filter: opts.filter,
+								sort: opts.sort,
+								limit: opts.limit,
+								count: true,
+							});
+							return { items: res.items, total: res.total ?? res.items.length };
+						},
+						getRecord: async (recordType, id) =>
+							core.records.get(ctx.principal, recordType, id, {
+								app: a.app,
+								draft: true,
+								channel: 'mcp',
+							}),
+					},
+					{
+						mode: 'preview',
+						tool: {
+							name: 'show_preview',
+							baseArgs: { ...(a.workspace ? { workspace: a.workspace } : {}), app: a.app },
+						},
+						filters: a.filters,
+						links: {
+							primary: links.preview ?? links.app,
+							primaryLabel: links.preview ? 'Open the preview' : 'Open in the app',
+							preview: links.preview,
+							app: links.app,
+						},
+					},
+				);
+				const blocks = await pageBlocks(page, runtime, async (q) => queryToSummaryWords(await runQuery(q), runtime));
+				return new WithMeta({ page: page.label, blocks, links }, { 'sharable/page': pageDisplay });
 			},
 		}),
 		defineTool({

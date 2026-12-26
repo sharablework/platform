@@ -10,10 +10,18 @@
  *   keep tool lists from an earlier connection.
  * - Both the `ui.*` and the `openai/*` `_meta` keys are set.
  *
- * Values are written with `textContent` only: record data never becomes markup.
+ * Values are written with `textContent` / DOM construction only: record data never becomes markup.
  */
 import { createHash } from 'node:crypto';
 import { type McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
+import {
+	WIDGET_CHART_JS,
+	WIDGET_CORE_JS,
+	WIDGET_DETAIL_JS,
+	WIDGET_LIST_JS,
+	WIDGET_MARKDOWN_JS,
+	WIDGET_STYLE_COMPACT,
+} from './widget-runtime.ts';
 
 export const WIDGET_MIME_TYPE = 'text/html;profile=mcp-app';
 const PROTOCOL_VERSION = '2026-01-26';
@@ -57,7 +65,10 @@ const app = (() => {
 	let host = window.openai ? "chatgpt" : "unknown";
 	document.documentElement.dataset.host = host;
 	function applyTheme(t) {
-		if (t === "dark" || t === "light") document.documentElement.dataset.theme = t;
+		if (t === "dark" || t === "light") {
+			document.documentElement.dataset.theme = t;
+			window.dispatchEvent(new CustomEvent("sharable:theme", { detail: t }));
+		}
 	}
 	if (window.openai && window.openai.theme) applyTheme(window.openai.theme);
 	const post = (m) => window.parent.postMessage(m, "*");
@@ -118,6 +129,7 @@ const app = (() => {
 	return {
 		ready,
 		on,
+		reportSize,
 		hasHost: () => host !== "none",
 		async callTool(name, args) {
 			await ready;
@@ -151,13 +163,20 @@ function onResult(render) {
 	if (window.openai && window.openai.toolOutput) render(window.openai.toolOutput, unwrapMeta(window.openai.toolResponseMetadata || null));
 	window.addEventListener("openai:set_globals", (e) => {
 		const g = e && e.detail && e.detail.globals;
-		if (g && g.theme) document.documentElement.dataset.theme = g.theme;
+		if (g && g.theme) {
+			document.documentElement.dataset.theme = g.theme;
+			window.dispatchEvent(new CustomEvent("sharable:theme", { detail: g.theme }));
+		}
 		if (g && Object.prototype.hasOwnProperty.call(g, "toolOutput")) render(g.toolOutput, unwrapMeta(g.toolResponseMetadata || (window.openai && window.openai.toolResponseMetadata) || null));
 	});
 }
 function el(tag, attrs, ...kids) {
 	const n = document.createElement(tag);
-	for (const [k, v] of Object.entries(attrs || {})) { if (k === "class") n.className = v; else n.setAttribute(k, v); }
+	for (const [k, v] of Object.entries(attrs || {})) {
+		if (v === null || v === undefined) continue;
+		if (k === "class") n.className = v;
+		else n.setAttribute(k, String(v));
+	}
 	for (const k of kids) if (k !== null && k !== undefined) n.append(typeof k === "string" ? document.createTextNode(k) : k);
 	return n;
 }
@@ -169,67 +188,76 @@ function shown(v) {
 	return String(v);
 }
 function link(href, text) {
-	const a = el("a", { href, target: "_blank", rel: "noreferrer" }, text);
+	const a = el("a", { href, target: "_blank", rel: "noreferrer", class: "w-link" }, text);
 	a.addEventListener("click", (e) => { e.preventDefault(); app.openLink(href); });
 	return a;
 }
 `;
 
-const style = `
-:root { color-scheme: light dark; --fg: #1f2328; --muted: #6e7781; --line: #d0d7de; --accent: #a8329b; --bg: transparent; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --fg: #e6edf3; --muted: #8b949e; --line: #30363d; --accent: #d98ef5; } }
-:root[data-theme="dark"] { --fg: #e6edf3; --muted: #8b949e; --line: #30363d; --accent: #d98ef5; }
-* { box-sizing: border-box; }
-body { margin: 0; padding: 12px 14px; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); }
-h1 { font-size: 15px; margin: 0 0 2px; }
-.muted { color: var(--muted); font-size: 12px; }
-table { width: 100%; border-collapse: collapse; margin-top: 8px; }
-th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-th { font-weight: 600; font-size: 12px; color: var(--muted); }
-.from { color: var(--muted); text-decoration: line-through; margin-right: 6px; }
-.row { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
-button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-button:disabled { opacity: .6; cursor: default; }
-.error { color: #cf222e; margin-top: 8px; }
-a { color: var(--accent); }
-h2 { font-size: 13px; margin: 0 0 6px; }
-.numbers { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
-.card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-width: 120px; }
-.big { font-size: 22px; font-weight: 600; }
-.block { margin-top: 14px; }
-.bars { display: grid; gap: 4px; }
-.barrow { display: grid; grid-template-columns: minmax(80px, 30%) 1fr auto; gap: 8px; align-items: center; font-size: 12px; }
-.barlabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bartrack { background: color-mix(in srgb, var(--line) 40%, transparent); border-radius: 3px; height: 12px; }
-.bar { background: var(--accent); border-radius: 3px; height: 12px; }
-.barvalue { font-variant-numeric: tabular-nums; }
-.text { white-space: pre-wrap; }
-`;
+function compactJs(s: string): string {
+	return s
+		.split('\n')
+		.map((l) => l.trim())
+		.filter((l) => l && !l.startsWith('//'))
+		.join('\n');
+}
 
-function page(title: string, script: string): string {
-	return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title><style>${style}</style></head><body><div id="root"><p class="muted">Loading…</p></div><script>${bridge}\n${script}</script></body></html>`;
+function page(title: string, script: string, helpers: string[] = [WIDGET_CORE_JS]): string {
+	const js = compactJs([bridge, ...helpers, script].join('\n'));
+	return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>${WIDGET_STYLE_COMPACT}</style></head><body><div id="root"><p class="w-muted">Loading…</p></div><script>${js}</script></body></html>`;
 }
 
 const recordList = page(
 	'Records',
 	`
 const root = document.getElementById("root");
-onResult((d, _meta, error) => {
+onResult((d, meta, error) => {
 	root.replaceChildren();
-	if (error || !d) { root.append(el("p", { class: "error" }, error || "Nothing to show.")); return; }
-	root.append(el("h1", {}, d.title || "Records"));
-	root.append(el("div", { class: "muted" }, d.total !== undefined ? d.total + " in all" : ""));
+	if (error || (!d && !(meta && meta["sharable/list"]))) {
+		root.append(el("div", { class: "w-error" }, error || "Nothing to show."));
+		return;
+	}
+	const list = meta && meta["sharable/list"];
+	if (list) {
+		if (list.theme) applyAppTheme(list.theme);
+		if (list.theme && list.theme.badge) {
+			const badge = el("span", { class: "w-badge-icon" }, list.theme.badge.letter);
+			badge.style.background = list.theme.badge.bg;
+			badge.style.color = list.theme.badge.fg;
+			const hdr = el("header", { class: "w-header" },
+				el("div", { class: "w-header-left" },
+					badge,
+					el("div", { class: "w-title-wrap" },
+						el("div", { class: "w-app-sub" }, list.theme.appName || ""),
+						el("h1", { class: "w-page-title" }, list.title || "Records")
+					)
+				),
+				list.link ? el("div", { class: "w-header-right" }, actionLink(list.link, "Open in app", "w-btn sm")) : null
+			);
+			root.append(hdr);
+		}
+		root.append(renderList(list, {}));
+		app.reportSize();
+		return;
+	}
+	// Fallback when host omits _meta
 	const cols = d.columns || [];
-	const table = el("table", {}, el("thead", {}, el("tr", {}, ...cols.map((c) => el("th", {}, c.label)))));
+	const t = el("table", { class: "w-table" }, el("thead", {}, el("tr", {}, ...cols.map((c) => el("th", {}, c.label)))));
 	const body = el("tbody");
 	for (const item of d.items || []) body.append(el("tr", {}, ...cols.map((c) => el("td", {}, shown(item[c.field])))));
-	table.append(body);
-	root.append(table);
-	if (!(d.items || []).length) root.append(el("p", { class: "muted" }, "No records."));
-	if (d.link) root.append(el("div", { class: "row" }, link(d.link, "Open in the app")));
+	t.append(body);
+	root.append(el("div", { class: "w-card" },
+		el("div", { class: "w-card-head" }, el("h2", { class: "w-card-title" }, d.title || "Records"), d.total !== undefined ? el("span", { class: "w-pill w-num" }, String(d.total)) : null),
+		(d.items || []).length ? el("div", { class: "w-table-scroll" }, t) : el("div", { class: "w-empty" }, "No records.")
+	));
+	if (d.link) root.append(el("div", { class: "w-row" }, actionLink(d.link, "Open in the app", "w-btn sm")));
+	app.reportSize();
+});
+window.addEventListener("sharable:nohost", () => {
+	if (root.textContent === "Loading…") root.replaceChildren(el("p", { class: "w-muted" }, "This card needs a chat app that shows MCP App widgets."));
 });
 `,
+	[WIDGET_CORE_JS, WIDGET_DETAIL_JS, WIDGET_LIST_JS],
 );
 
 const recordDetail = page(
@@ -238,17 +266,44 @@ const recordDetail = page(
 const root = document.getElementById("root");
 onResult((record, meta, error) => {
 	root.replaceChildren();
-	// The labels come in _meta (for the widget only); the record itself is what the model reads.
 	const d = meta && meta["sharable/display"];
-	if (error || !d) { root.append(el("p", { class: "error" }, error || "Nothing to show.")); return; }
-	root.append(el("h1", {}, d.title || "Record"));
-	root.append(el("div", { class: "muted" }, d.recordTypeLabel || ""));
+	if (error || (!d && !record)) {
+		root.append(el("div", { class: "w-error" }, error || "Nothing to show."));
+		return;
+	}
+	if (d) {
+		if (d.theme) applyAppTheme(d.theme);
+		if (d.theme && d.theme.badge) {
+			const badge = el("span", { class: "w-badge-icon" }, d.theme.badge.letter);
+			badge.style.background = d.theme.badge.bg;
+			badge.style.color = d.theme.badge.fg;
+			root.append(el("header", { class: "w-header" },
+				el("div", { class: "w-header-left" },
+					badge,
+					el("div", { class: "w-title-wrap" },
+						el("div", { class: "w-app-sub" }, d.theme.appName + " · " + (d.recordTypeLabel || "Record")),
+						el("h1", { class: "w-page-title" }, d.title || "Record")
+					)
+				),
+				d.link ? el("div", { class: "w-header-right" }, actionLink(d.link, "Open in app", "w-btn sm")) : null
+			));
+			root.append(renderRecordDetail(d, { hideLink: true }));
+		} else {
+			root.append(renderRecordDetail(d, {}));
+		}
+		app.reportSize();
+		return;
+	}
 	const body = el("tbody");
-	for (const f of d.fields || []) body.append(el("tr", {}, el("th", {}, f.label), el("td", {}, shown(f.value))));
-	root.append(el("table", {}, body));
-	if (d.link) root.append(el("div", { class: "row" }, link(d.link, "Open in the app")));
+	for (const [k, v] of Object.entries(record || {})) body.append(el("tr", {}, el("th", {}, k), el("td", {}, shown(v))));
+	root.append(el("div", { class: "w-card" }, el("div", { class: "w-table-scroll" }, el("table", { class: "w-table" }, body))));
+	app.reportSize();
+});
+window.addEventListener("sharable:nohost", () => {
+	if (root.textContent === "Loading…") root.replaceChildren(el("p", { class: "w-muted" }, "This card needs a chat app that shows MCP App widgets."));
 });
 `,
+	[WIDGET_CORE_JS, WIDGET_DETAIL_JS],
 );
 
 const proposalReview = page(
@@ -256,123 +311,641 @@ const proposalReview = page(
 	`
 const root = document.getElementById("root");
 const verbs = { create: "Add", update: "Change", delete: "Delete" };
+const opLabels = { create: "Create", update: "Update", delete: "Delete", action: "Action" };
 onResult((d, meta, error) => {
 	root.replaceChildren();
-	if (error || !d) { root.append(el("p", { class: "error" }, error || "Nothing to show.")); return; }
+	if (meta && meta["sharable/theme"]) applyAppTheme(meta["sharable/theme"]);
+	if (error || !d) { root.append(el("div", { class: "w-error" }, error || "Nothing to show.")); return; }
 	const p = d.proposal;
 	if (!p) {
-		root.append(el("h1", {}, d.saved || "Saved"));
-		if (d.link) root.append(el("div", { class: "row" }, link(d.link, "Open in the app")));
+		root.append(el("div", { class: "w-card" },
+			el("div", { style: "font-weight:600;font-size:15px" }, d.saved || "Saved"),
+			d.link ? el("div", { class: "w-row", style: "margin-top:10px" }, actionLink(d.link, "Open in the app", "w-btn sm")) : null
+		));
 		return;
 	}
 	const token = meta && meta["sharable/confirmToken"];
-	root.append(el("h1", {}, p.operation === "action" ? p.action.label + (p.title !== p.action.label ? ": " + p.title : "") : verbs[p.operation] + " " + p.recordTypeLabel.toLowerCase() + ": " + p.title));
-	root.append(el("div", { class: "muted" }, "Your assistant prepared this. Nothing is saved until you confirm."));
-	if (p.origin && p.origin.reason) root.append(el("div", { class: "muted" }, p.origin.reason));
-	if (p.changes.length) {
+	const heading = p.operation === "action"
+		? p.action.label + (p.title !== p.action.label ? ": " + p.title : "")
+		: (verbs[p.operation] || "Change") + " " + p.recordTypeLabel.toLowerCase() + ": " + p.title;
+	const card = el("div", { class: "w-card" });
+	const opChip = el("span", { class: "w-chip" }, el("span", { class: "w-chip-dot" }), opLabels[p.operation] || p.operation);
+	applyChipStyle(opChip, p.operation === "delete" ? "red" : p.operation === "create" ? "green" : "amber");
+	card.append(
+		el("div", { class: "w-row", style: "justify-content:space-between;margin-bottom:6px" },
+			el("div", { style: "font-size:15px;font-weight:700" }, heading),
+			opChip
+		),
+		el("div", { class: "w-muted", style: "margin-bottom:8px" }, "Your assistant prepared this. Nothing is saved until you confirm.")
+	);
+	if (p.origin && p.origin.reason) {
+		card.append(el("div", { class: "w-callout", "data-tone": "warning", style: "margin-bottom:10px" },
+			el("div", { class: "w-callout-body" }, el("div", { class: "w-muted", style: "color:var(--w-fg)" }, p.origin.reason))
+		));
+	}
+	if (p.changes && p.changes.length) {
 		const body = el("tbody");
 		for (const c of p.changes) {
 			const to = el("td", {});
-			if (c.from !== undefined) to.append(el("span", { class: "from" }, c.from));
-			to.append(c.to !== undefined ? c.to : "(empty)");
-			body.append(el("tr", {}, el("th", {}, c.label), to));
+			if (c.from !== undefined) to.append(el("span", { class: "w-from" }, c.from));
+			to.append(el("strong", {}, c.to !== undefined ? c.to : "(empty)"));
+			body.append(el("tr", {}, el("th", { style: "width:34%" }, c.label), to));
 		}
-		root.append(el("table", {}, body));
+		card.append(el("div", { class: "w-table-scroll", style: "margin-bottom:10px" }, el("table", { class: "w-table" }, body)));
 	}
-	const status = el("div", { class: "muted" });
-	const err = el("div", { class: "error" });
-	const yes = el("button", { class: "primary" }, p.operation === "delete" ? "Delete" : p.operation === "action" ? p.action.label : "Confirm");
-	const no = el("button", {}, "Not now");
-	const actions = el("div", { class: "row" }, yes, no);
-	root.append(actions, status, err);
-	const finish = (text) => { actions.remove(); status.textContent = text; };
-	if (p.status !== "pending") { finish("This change was " + p.status + "."); return; }
+	const status = el("div", { class: "w-muted" });
+	const err = el("div", {});
+	const yesCls = p.operation === "delete" ? "w-btn danger" : "w-btn primary";
+	const yes = el("button", { type: "button", class: yesCls }, p.operation === "delete" ? "Delete" : p.operation === "action" ? p.action.label : "Confirm");
+	const no = el("button", { type: "button", class: "w-btn" }, "Not now");
+	const actions = el("div", { class: "w-row" }, yes, no);
+	card.append(actions, status, err);
+	root.append(card);
+	const finish = (text, tone) => {
+		actions.remove();
+		const done = el("div", { class: "w-callout", "data-tone": tone || "success" }, el("div", { class: "w-callout-body" }, el("div", { class: "w-callout-title" }, text)));
+		status.replaceWith(done);
+		app.reportSize();
+	};
+	if (p.status !== "pending") { finish("This change was " + p.status + ".", "neutral"); return; }
 	if (!token || !app.hasHost()) {
-		actions.replaceChildren(link(d.confirmUrl, "Confirm in the app"));
+		actions.replaceChildren(actionLink(d.confirmUrl, "Confirm in the app", "w-btn primary"));
 		return;
 	}
-	async function decide(tool, done) {
-		yes.disabled = no.disabled = true; err.textContent = "";
+	async function decide(tool, done, tone) {
+		yes.disabled = no.disabled = true; err.replaceChildren();
 		try {
 			const r = await app.callTool(tool, { proposal: p.id, token });
 			if (r && r.isError) throw new Error((r.content || []).map((c) => c.text || "").join(" ") || "That didn't work.");
-			finish(done);
+			finish(done, tone);
 		} catch (e) {
 			yes.disabled = no.disabled = false;
-			err.textContent = e && e.message ? e.message : String(e);
+			err.replaceChildren(el("div", { class: "w-error", style: "margin-top:8px" }, e && e.message ? e.message : String(e)));
 		}
 	}
-	yes.addEventListener("click", () => decide("confirm_proposal", p.operation === "delete" ? "Deleted." : p.operation === "action" ? "Done." : "Saved."));
-	no.addEventListener("click", () => decide("dismiss_proposal", "Not saved."));
+	yes.addEventListener("click", () => decide("confirm_proposal", p.operation === "delete" ? "Deleted." : p.operation === "action" ? "Done." : "Saved.", "success"));
+	no.addEventListener("click", () => decide("dismiss_proposal", "Not saved.", "neutral"));
+	app.reportSize();
 });
 window.addEventListener("sharable:nohost", () => {
-	if (root.textContent === "Loading…") root.replaceChildren(el("p", { class: "muted" }, "This card needs a chat app that shows MCP App widgets."));
+	if (root.textContent === "Loading…") root.replaceChildren(el("p", { class: "w-muted" }, "This card needs a chat app that shows MCP App widgets."));
 });
 `,
 );
 
 /**
- * A dashboard (§10.3 `page`): numbers, charts drawn as bars, tables, text, and the lists it shows as links. The
- * result carries everything, worked out for the person; nothing is fetched.
+ * Full interactive Dashboard widget (`page`, §10.3):
+ * Renders the app's exact theme, 12-column responsive layout, all 15 block kinds, all 10 interactive SVG chart types,
+ * formatted KPIs with target/delta, safe Markdown, interactive embedded lists (table/cards/board + search/sort/tabs/peek),
+ * pivot tables, callouts, actions, tabs, accordions, master-detail, forms, page filters & cross-filtering.
  */
 const dashboard = page(
 	'Dashboard',
 	`
 const root = document.getElementById("root");
-const fmt = (v) => typeof v === "number" ? v.toLocaleString(undefined, { maximumFractionDigits: 2 }) : shown(v);
-function bars(b) {
-	const cols = b.columns || [];
-	const label = cols[0];
-	const measures = cols.slice(1).length ? cols.slice(1) : cols;
-	const m = measures[0];
-	const rows = (b.rows || []).slice(0, 24);
-	const max = Math.max(1, ...rows.map((r) => Math.abs(Number(r[m]) || 0)));
-	const wrap = el("div", { class: "bars" });
-	for (const r of rows) {
-		const v = Number(r[m]) || 0;
-		const bar = el("div", { class: "bar" });
-		bar.style.width = Math.max(1, Math.round((Math.abs(v) / max) * 100)) + "%";
-		wrap.append(el("div", { class: "barrow" }, el("span", { class: "barlabel" }, shown(r[label])), el("div", { class: "bartrack" }, bar), el("span", { class: "barvalue" }, fmt(r[m]))));
+let currentPage = null;
+let detailSubscribers = new Map();
+
+function renderMetricBlock(b) {
+	const card = el("section", { class: "w-card" });
+	if (b.title) card.append(el("div", { class: "w-card-head", style: "margin-bottom:6px" }, el("h2", { class: "w-card-title" }, b.title)));
+	const val = el("div", { class: "w-metric-val", title: b.fullFormatted || b.formatted }, b.formatted || "—");
+	card.append(val);
+	if (b.goalPct !== undefined && b.targetFormatted) {
+		const fill = el("div", { class: "w-progress-fill" });
+		fill.style.width = Math.min(100, b.goalPct) + "%";
+		card.append(el("div", { class: "w-progress-wrap" },
+			el("div", { class: "w-progress-track" }, fill),
+			el("span", { class: "w-muted w-num" }, b.goalPct + "% of " + b.targetFormatted + " target")
+		));
 	}
-	if (!rows.length) wrap.append(el("p", { class: "muted" }, "Nothing to show yet."));
-	return wrap;
+	if (typeof b.changePct === "number" && Number.isFinite(b.changePct)) {
+		const up = b.changePct > 0.5, down = b.changePct < -0.5;
+		const cls = "w-delta " + (up ? "up" : down ? "down" : "flat");
+		const arrow = up ? "↗ " : down ? "↘ " : "— ";
+		const pctStr = Math.abs(b.changePct).toFixed(Math.abs(b.changePct) < 10 ? 1 : 0) + "%";
+		card.append(el("div", { class: "w-metric-sub" }, el("span", { class: cls }, arrow + pctStr), el("span", { class: "w-muted" }, "vs previous period")));
+	}
+	return card;
 }
-function table(b) {
-	const cols = b.columns || [];
-	const t = el("table", {}, el("thead", {}, el("tr", {}, ...cols.map((c) => el("th", {}, c)))));
-	const body = el("tbody");
-	for (const r of (b.rows || []).slice(0, 50)) body.append(el("tr", {}, ...cols.map((c) => el("td", {}, fmt(r[c])))));
-	t.append(body);
-	return t;
+
+function renderChartBlock(b, ctx) {
+	const card = el("section", { class: "w-card" });
+	let showTable = false;
+	const body = el("div");
+	const toggleBtn = el("button", { type: "button", class: "w-btn ghost" }, "Data");
+	const headRight = el("div", { class: "w-row" });
+	if (b.selectParam && b.selectedValue) {
+		const clearBtn = el("button", { type: "button", class: "w-filter-chip" }, "Filtered: " + b.selectedValue + " ×");
+		clearBtn.addEventListener("click", () => ctx.onCrossFilter(b.selectParam, b.selectedValue));
+		headRight.append(clearBtn);
+	}
+	if ((b.rows || []).length) headRight.append(toggleBtn);
+	card.append(el("div", { class: "w-card-head" }, el("h2", { class: "w-card-title" }, b.title || ""), headRight), body);
+	function draw() {
+		body.replaceChildren(showTable ? renderChartDataTable(b) : renderChart(b, ctx));
+		toggleBtn.textContent = showTable ? "Chart" : "Data";
+		app.reportSize();
+	}
+	toggleBtn.addEventListener("click", () => { showTable = !showTable; draw(); });
+	draw();
+	return card;
 }
-onResult((d, _meta, error) => {
+
+function renderQueryTableBlock(b) {
+	const card = el("section", { class: "w-card" });
+	if (b.title) card.append(el("div", { class: "w-card-head" }, el("h2", { class: "w-card-title" }, b.title)));
+	const rows = b.rows || [];
+	if (!rows.length) { card.append(el("div", { class: "w-empty" }, "Nothing to show yet.")); return card; }
+	let sortIdx = -1, sortDir = 1;
+	const host = el("div", { class: "w-table-scroll" });
+	card.append(host);
+	function draw() {
+		const sorted = sortIdx < 0 ? rows : [...rows].sort((a, c) => {
+			const va = a.sortValues[sortIdx], vb = c.sortValues[sortIdx];
+			if (va === vb) return 0;
+			if (va === null || va === undefined) return 1;
+			if (vb === null || vb === undefined) return -1;
+			if (typeof va === "number" && typeof vb === "number") return (va - vb) * sortDir;
+			return String(va).localeCompare(String(vb), undefined, { numeric: true }) * sortDir;
+		});
+		const t = el("table", { class: "w-table" });
+		t.append(el("thead", {}, el("tr", {}, ...(b.columns || []).map((c, idx) => {
+			const arrow = sortIdx === idx ? (sortDir === 1 ? " ↑" : " ↓") : "";
+			const th = el("th", { class: "sortable" + (c.numeric ? " num" : "") }, c.label + arrow);
+			th.addEventListener("click", () => {
+				if (sortIdx === idx) sortDir = -sortDir;
+				else { sortIdx = idx; sortDir = c.numeric ? -1 : 1; }
+				draw();
+			});
+			return th;
+		}))));
+		const tb = el("tbody");
+		for (const r of sorted) tb.append(el("tr", {}, ...(r.cells || []).map((cell, idx) => el("td", { class: b.columns[idx] && b.columns[idx].numeric ? "num" : "" }, renderCell(cell)))));
+		t.append(tb);
+		host.replaceChildren(t);
+	}
+	draw();
+	return card;
+}
+
+function renderPivotBlock(b) {
+	const card = el("section", { class: "w-card" });
+	if (b.title) card.append(el("div", { class: "w-card-head" }, el("h2", { class: "w-card-title" }, b.title)));
+	if (!(b.rowKeys || []).length) { card.append(el("div", { class: "w-empty" }, "Nothing to show yet.")); return card; }
+	const t = el("table", { class: "w-table" });
+	t.append(el("thead", {}, el("tr", {},
+		el("th", { class: "w-sticky-col" }, b.rowHeader || ""),
+		...b.colKeys.map((ck) => el("th", { class: "num" }, ck)),
+		el("th", { class: "num w-pivot-total" }, "Total")
+	)));
+	const tb = el("tbody");
+	for (const rk of b.rowKeys) {
+		tb.append(el("tr", {},
+			el("td", { class: "w-sticky-col", style: "font-weight:600;white-space:nowrap" }, rk),
+			...b.colKeys.map((ck) => {
+				const cell = b.cells[rk + "\\0" + ck];
+				return el("td", { class: "num" }, cell ? cell.formatted : "—");
+			}),
+			el("td", { class: "num w-pivot-total" }, b.rowTotals[rk] || "—")
+		));
+	}
+	t.append(tb);
+	t.append(el("tfoot", {}, el("tr", {},
+		el("td", { class: "w-sticky-col" }, "Total"),
+		...b.colKeys.map((ck) => el("td", { class: "num" }, b.colTotals[ck] || "—")),
+		el("td", { class: "num w-pivot-total" }, b.grandTotal || "—")
+	)));
+	card.append(el("div", { class: "w-table-scroll" }, t));
+	return card;
+}
+
+function renderActionButton(item, ctx) {
+	const cls = "w-btn sm" + (item.variant === "primary" ? " primary" : item.variant === "soft" ? " soft" : "");
+	const t = item.target || {};
+	if (t.kind === "url" && t.url) return actionLink(t.url, item.label, cls);
+	if (t.kind === "page" && t.page && ctx.canCallTool) {
+		const btn = el("button", { type: "button", class: cls }, item.label);
+		btn.addEventListener("click", () => ctx.switchPage(t.page));
+		return btn;
+	}
+	if (item.href) return actionLink(item.href, item.label, cls);
+	return el("button", { type: "button", class: cls, disabled: "true" }, item.label);
+}
+
+function renderFormBlock(b, ctx) {
+	const card = el("section", { class: "w-card" });
+	card.append(el("div", { class: "w-card-head" }, el("h2", { class: "w-card-title" }, b.title || "Form"), el("span", { class: "w-muted" }, b.recordTypeLabel || "")));
+	if (!b.canSubmitInline || !ctx.canCallTool) {
+		const chips = el("div", { class: "w-chips-wrap", style: "margin-bottom:10px" });
+		for (const f of (b.fields || []).slice(0, 8)) chips.append(el("span", { class: "w-chip" }, f.label + (f.required ? " *" : "")));
+		card.append(el("div", { class: "w-muted", style: "margin-bottom:8px" }, "Form fields:"), chips);
+		if (b.href) card.append(el("div", { class: "w-row" }, actionLink(b.href, "Open form in app", "w-btn primary sm")));
+		return card;
+	}
+	const form = el("form", { class: "w-form-grid" });
+	const inputs = {};
+	for (const f of b.fields || []) {
+		const isLong = f.type === "longText";
+		const wrap = el("div", { class: "w-form-field" + (isLong ? " full" : "") },
+			el("label", { class: "w-filter-label" }, f.label + (f.required ? " *" : ""))
+		);
+		let ctrl;
+		if (f.type === "select" && f.options && f.options.length) {
+			ctrl = el("select", { class: "w-select", ...(f.required ? { required: "true" } : {}) }, el("option", { value: "" }, "Select…"), ...f.options.map((o) => el("option", { value: o.value }, o.label)));
+		} else if (f.type === "boolean") {
+			ctrl = el("select", { class: "w-select" }, el("option", { value: "" }, "—"), el("option", { value: "true" }, "Yes"), el("option", { value: "false" }, "No"));
+		} else if (isLong) {
+			ctrl = el("textarea", { class: "w-input", rows: 2, ...(f.required ? { required: "true" } : {}) });
+		} else {
+			const typeMap = { email: "email", url: "url", date: "date", number: "number", currency: "number", percent: "number" };
+			ctrl = el("input", { class: "w-input", type: typeMap[f.type] || "text", step: f.type === "currency" || f.type === "number" || f.type === "percent" ? "any" : null, ...(f.required ? { required: "true" } : {}) });
+		}
+		inputs[f.name] = { ctrl, field: f };
+		wrap.append(ctrl);
+		form.append(wrap);
+	}
+	const status = el("div", { class: "w-muted" });
+	const submit = el("button", { type: "submit", class: "w-btn primary sm" }, b.submitLabel || "Submit");
+	form.append(el("div", { class: "w-form-field full" }, el("div", { class: "w-row" }, submit, status)));
+	form.addEventListener("submit", async (e) => {
+		e.preventDefault();
+		const values = {};
+		for (const [name, { ctrl, field }] of Object.entries(inputs)) {
+			const raw = ctrl.value;
+			if (raw === "") continue;
+			if (field.type === "number" || field.type === "currency" || field.type === "percent") values[name] = Number(raw);
+			else if (field.type === "boolean") values[name] = raw === "true";
+			else values[name] = raw;
+		}
+		submit.disabled = true; status.textContent = "Saving…";
+		try {
+			const r = await app.callTool("create_record", { recordType: b.recordType, values });
+			if (r && r.isError) throw new Error((r.content || []).map((c) => c.text || "").join(" ") || "Could not save.");
+			const sc = r && r.structuredContent;
+			if (sc && sc.proposal) {
+				status.textContent = "Prepared for confirmation — check the confirmation card or open the app.";
+			} else {
+				status.textContent = "Saved!";
+				form.reset();
+				ctx.refresh();
+			}
+		} catch (err) {
+			status.textContent = err && err.message ? err.message : String(err);
+		} finally {
+			submit.disabled = false;
+		}
+	});
+	card.append(form);
+	return card;
+}
+
+function renderBlock(b, ctx) {
+	if (!b) return el("div");
+	if (b.kind === "metric") return renderMetricBlock(b);
+	if (b.kind === "chart") return renderChartBlock(b, ctx);
+	if (b.kind === "table") return renderQueryTableBlock(b);
+	if (b.kind === "pivot") return renderPivotBlock(b);
+	if (b.kind === "view") return renderList(b.list, ctx);
+	if (b.kind === "markdown") return el("div", { class: "w-plain" }, renderMarkdown(b.content));
+	if (b.kind === "callout") {
+		const box = el("div", { class: "w-callout", "data-tone": b.tone || "info" },
+			el("div", { class: "w-callout-body" },
+				b.title ? el("div", { class: "w-callout-title" }, b.title) : null,
+				renderMarkdown(b.content)
+			),
+			b.action ? renderActionButton(b.action, ctx) : null
+		);
+		return box;
+	}
+	if (b.kind === "actions") {
+		const wrap = el("div", { class: b.title ? "w-card" : "w-plain" });
+		if (b.title) wrap.append(el("div", { class: "w-card-head" }, el("h2", { class: "w-card-title" }, b.title)));
+		wrap.append(el("div", { class: "w-actions-bar" }, ...(b.items || []).map((it) => renderActionButton(it, ctx))));
+		return wrap;
+	}
+	if (b.kind === "tabs") {
+		const card = el("section", { class: "w-card" });
+		if (b.title) card.append(el("div", { class: "w-card-head" }, el("h2", { class: "w-card-title" }, b.title)));
+		let active = 0;
+		const bar = el("div", { class: "w-tabs-list", role: "tablist" });
+		const panel = el("div");
+		const draw = () => {
+			bar.replaceChildren(...(b.tabs || []).map((t, i) => {
+				const btn = el("button", { type: "button", class: "w-tab-btn", role: "tab", "aria-selected": String(i === active) }, t.label);
+				btn.addEventListener("click", () => { active = i; draw(); });
+				return btn;
+			}));
+			const cur = (b.tabs || [])[active];
+			const grid = el("div", { class: "w-nested-grid" });
+			for (const c of (cur && cur.cells) || []) {
+				const cell = el("div", { class: "w-cell", "data-span": c.span }, renderBlock(c.block, ctx));
+				cell.style.gridColumn = "span " + Math.max(1, Math.min(12, c.span || 12));
+				grid.append(cell);
+			}
+			panel.replaceChildren(grid);
+			app.reportSize();
+		};
+		card.append(bar, panel);
+		draw();
+		return card;
+	}
+	if (b.kind === "accordion") {
+		const wrap = el("div", { class: "w-plain" });
+		if (b.title) wrap.append(el("h2", { class: "w-card-title" }, b.title));
+		const acc = el("div", { class: "w-acc" });
+		const items = b.items || [];
+		const hasDefault = items.some((it) => it.defaultOpen);
+		items.forEach((it, idx) => {
+			let open = hasDefault ? Boolean(it.defaultOpen) : idx === 0;
+			const itemEl = el("div", { class: "w-acc-item", "data-open": String(open) });
+			const chev = el("span", { class: "w-acc-chev" }, "▾");
+			const btn = el("button", { type: "button", class: "w-acc-btn", "aria-expanded": String(open) }, it.label, chev);
+			const body = el("div", { class: "w-acc-body" });
+			const grid = el("div", { class: "w-nested-grid" });
+			for (const c of it.cells || []) {
+				const cell = el("div", { class: "w-cell", "data-span": c.span }, renderBlock(c.block, ctx));
+				cell.style.gridColumn = "span " + Math.max(1, Math.min(12, c.span || 12));
+				grid.append(cell);
+			}
+			body.append(grid);
+			body.style.display = open ? "" : "none";
+			btn.addEventListener("click", () => {
+				open = !open;
+				itemEl.setAttribute("data-open", String(open));
+				btn.setAttribute("aria-expanded", String(open));
+				body.style.display = open ? "" : "none";
+				app.reportSize();
+			});
+			itemEl.append(btn, body);
+			acc.append(itemEl);
+		});
+		wrap.append(acc);
+		return wrap;
+	}
+	if (b.kind === "detail") {
+		const card = el("section", { class: "w-card" });
+		if (b.title) card.append(el("div", { class: "w-card-head" }, el("h2", { class: "w-card-title" }, b.title)));
+		const host = el("div");
+		card.append(host);
+		const showRecord = (rec) => {
+			host.replaceChildren();
+			if (!rec) {
+				host.append(el("div", { class: "w-empty" },
+					el("div", { style: "font-weight:600;color:var(--w-fg)" }, b.emptyTitle || ("Select a " + (b.recordTypeLabel || "record").toLowerCase() + " to inspect")),
+					el("div", { class: "w-muted", style: "margin-top:3px" }, "Click any row in the linked list to see its details here.")
+				));
+			} else {
+				host.append(renderRecordDetail(rec, { inline: true, hideLink: true }));
+			}
+			app.reportSize();
+		};
+		showRecord(b.record || null);
+		const list = detailSubscribers.get(b.param) || [];
+		list.push(showRecord);
+		detailSubscribers.set(b.param, list);
+		return card;
+	}
+	if (b.kind === "form") return renderFormBlock(b, ctx);
+	if (b.kind === "embed") {
+		const card = el("section", { class: "w-card" });
+		if (b.title) card.append(el("div", { class: "w-card-head" }, el("h2", { class: "w-card-title" }, b.title)));
+		card.append(el("div", { class: "w-embed-card" },
+			el("div", { style: "min-width:0" },
+				el("div", { style: "font-weight:600;font-size:13px" }, b.provider + " embed"),
+				el("div", { class: "w-muted", style: "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:340px" }, b.url)
+			),
+			actionLink(b.url, "Open in new tab", "w-btn sm")
+		));
+		return card;
+	}
+	if (b.kind === "image") {
+		return el("div", { class: "w-embed-card" },
+			el("div", {}, el("div", { style: "font-weight:600;font-size:13px" }, b.alt || "Image"), el("div", { class: "w-muted" }, "Images open in the web app.")),
+			b.href ? actionLink(b.href, "View in app", "w-btn sm") : null
+		);
+	}
+	if (b.kind === "component") {
+		const card = el("section", { class: "w-card" });
+		if (b.title) card.append(el("div", { class: "w-card-head" }, el("h2", { class: "w-card-title" }, b.title)));
+		card.append(el("div", { class: "w-embed-card" },
+			el("div", {}, el("div", { style: "font-weight:600;font-size:13px" }, b.label || b.component), b.description ? el("div", { class: "w-muted" }, b.description) : null),
+			b.href ? actionLink(b.href, "Open in app", "w-btn sm") : null
+		));
+		return card;
+	}
+	return el("section", { class: "w-card" },
+		b.title ? el("div", { class: "w-card-head" }, el("h2", { class: "w-card-title" }, b.title)) : null,
+		el("div", { class: "w-muted" }, b.reason || "You can't see this.")
+	);
+}
+
+function renderRichPage(p, loadingBar) {
+	currentPage = p;
+	detailSubscribers = new Map();
+	if (p.theme) applyAppTheme(p.theme);
 	root.replaceChildren();
-	if (error || !d) { root.append(el("p", { class: "error" }, error || "Nothing to show.")); return; }
-	root.append(el("h1", {}, d.page || "Dashboard"));
-	if (d.message) root.append(el("p", { class: "muted" }, d.message));
-	const numbers = el("div", { class: "numbers" });
-	for (const b of d.blocks || []) {
-		if (b.kind === "number") numbers.append(el("div", { class: "card" }, el("div", { class: "muted" }, b.title || ""), el("div", { class: "big" }, b.value === null ? "—" : fmt(b.value))));
+	if (loadingBar) root.append(loadingBar);
+
+	const canCallTool = app.hasHost();
+	async function reload(nextPage, nextFilters) {
+		if (!canCallTool || !p.tool || !p.tool.name) return;
+		const bar = el("div", { class: "w-loading-bar" });
+		root.prepend(bar);
+		try {
+			const args = { ...(p.tool.baseArgs || {}), page: nextPage || p.page.name };
+			const clean = {};
+			for (const [k, v] of Object.entries(nextFilters || {})) if (v) clean[k] = v;
+			if (Object.keys(clean).length) args.filters = clean;
+			const r = await app.callTool(p.tool.name, args);
+			bar.remove();
+			if (r && r.isError) return;
+			const nextMeta = unwrapMeta((r && r._meta) || null);
+			if (nextMeta && nextMeta["sharable/page"]) renderRichPage(nextMeta["sharable/page"]);
+		} catch {
+			bar.remove();
+		}
 	}
-	if (numbers.childElementCount) root.append(numbers);
+
+	const ctx = {
+		canCallTool,
+		switchPage: (name) => reload(name, {}),
+		refresh: () => reload(p.page.name, p.activeFilters),
+		onCrossFilter: (param, val) => {
+			const next = { ...(p.activeFilters || {}) };
+			if (next[param] === val) delete next[param];
+			else next[param] = val;
+			reload(p.page.name, next);
+		},
+		onSelectRow: (param, row, list) => {
+			// Instant client-side master-detail update
+			const subs = detailSubscribers.get(param) || [];
+			const isSame = p.activeFilters && p.activeFilters[param] === row.id;
+			for (const fn of subs) {
+				fn(isSame ? null : { title: row.title, recordTypeLabel: list.recordTypeLabel, detail: row.detail });
+			}
+			// Also re-filter sibling charts/metrics when host supports tool calls
+			if (canCallTool) ctx.onCrossFilter(param, row.id);
+		},
+	};
+
+	// Header
+	const badge = el("span", { class: "w-badge-icon" }, (p.app && p.app.badge && p.app.badge.letter) || "S");
+	if (p.app && p.app.badge) { badge.style.background = p.app.badge.bg; badge.style.color = p.app.badge.fg; }
+	const subRow = el("div", { class: "w-app-sub" }, (p.app && p.app.name) || "");
+	if (p.mode === "preview") subRow.append(el("span", { class: "w-pill" }, "Preview"));
+	const right = el("div", { class: "w-header-right" });
+	if (p.pages && p.pages.length > 1 && canCallTool) {
+		const tabs = el("nav", { class: "w-page-tabs", "aria-label": "Pages" });
+		for (const pg of p.pages) {
+			const btn = el("button", { type: "button", class: "w-page-tab", ...(pg.name === p.page.name ? { "aria-current": "page" } : {}) }, pg.label);
+			if (pg.name !== p.page.name) btn.addEventListener("click", () => ctx.switchPage(pg.name));
+			tabs.append(btn);
+		}
+		right.append(tabs);
+	}
+	if (p.links && p.links.primary) {
+		right.append(actionLink(p.links.primary, p.links.primaryLabel || "Open in app", "w-btn sm"));
+	}
+	root.append(el("header", { class: "w-header" },
+		el("div", { class: "w-header-left" }, badge, el("div", { class: "w-title-wrap" }, subRow, el("h1", { class: "w-page-title" }, p.page.label || "Dashboard"))),
+		right
+	));
+
+	// Page Filter Bar
+	if ((p.parameters && p.parameters.length) || Object.keys(p.activeFilters || {}).length) {
+		const bar = el("div", { class: "w-filter-bar" });
+		for (const param of p.parameters || []) {
+			const field = el("div", { class: "w-filter-field" }, el("label", { class: "w-filter-label" }, param.label));
+			if (param.options && param.options.length) {
+				const sel = el("select", { class: "w-select" },
+					el("option", { value: "" }, "All"),
+					...param.options.map((o) => el("option", { value: o.value, ...(param.value === o.value ? { selected: "true" } : {}) }, o.label))
+				);
+				sel.addEventListener("change", () => {
+					const next = { ...(p.activeFilters || {}) };
+					if (sel.value) next[param.name] = sel.value; else delete next[param.name];
+					reload(p.page.name, next);
+				});
+				field.append(sel);
+			} else {
+				const inp = el("input", { class: "w-input", placeholder: "Any", value: param.value || "" });
+				const commit = () => {
+					const next = { ...(p.activeFilters || {}) };
+					if (inp.value.trim()) next[param.name] = inp.value.trim(); else delete next[param.name];
+					reload(p.page.name, next);
+				};
+				inp.addEventListener("change", commit);
+				field.append(inp);
+			}
+			bar.append(field);
+		}
+		const activeEntries = Object.entries(p.activeFilters || {});
+		if (activeEntries.length) {
+			const chips = el("div", { class: "w-active-chips" });
+			for (const [k, v] of activeEntries) {
+				const metaP = (p.parameters || []).find((x) => x.name === k);
+				const lbl = metaP ? metaP.label : k;
+				const optLbl = metaP && metaP.options ? ((metaP.options.find((o) => o.value === v) || {}).label || v) : v;
+				const chip = el("button", { type: "button", class: "w-filter-chip" }, lbl + ": " + optLbl + " ×");
+				chip.addEventListener("click", () => {
+					const next = { ...(p.activeFilters || {}) };
+					delete next[k];
+					reload(p.page.name, next);
+				});
+				chips.append(chip);
+			}
+			if (activeEntries.length > 1) {
+				const clr = el("button", { type: "button", class: "w-btn ghost" }, "Clear all");
+				clr.addEventListener("click", () => reload(p.page.name, {}));
+				chips.append(clr);
+			}
+			bar.append(chips);
+		}
+		root.append(bar);
+	}
+
+	if (p.message) root.append(el("div", { class: "w-muted" }, p.message));
+
+	// 12-Column Responsive Layout Rows
+	if (!(p.rows || []).length && !p.message) {
+		root.append(el("div", { class: "w-card" }, el("div", { class: "w-empty" }, "Nothing on this dashboard yet.")));
+	}
+	for (const row of p.rows || []) {
+		const gridRow = el("div", { class: "w-grid-row" });
+		for (const cell of row.cells || []) {
+			const span = Math.max(1, Math.min(12, cell.span || 12));
+			const cellEl = el("div", { class: "w-cell", "data-span": span }, renderBlock(cell.block, ctx));
+			cellEl.style.gridColumn = "span " + span;
+			gridRow.append(cellEl);
+		}
+		root.append(gridRow);
+	}
+	app.reportSize();
+}
+
+window.addEventListener("sharable:theme", () => {
+	if (currentPage) renderRichPage(currentPage);
+});
+
+onResult((d, meta, error) => {
+	root.replaceChildren();
+	if (error || (!d && !(meta && meta["sharable/page"]))) {
+		root.append(el("div", { class: "w-error" }, error || "Nothing to show."));
+		return;
+	}
+	const rich = meta && meta["sharable/page"];
+	if (rich) { renderRichPage(rich); return; }
+
+	// Graceful fallback if host omits _meta
+	root.append(el("header", { class: "w-header" }, el("h1", { class: "w-page-title" }, d.page || "Dashboard")));
+	if (d.message) root.append(el("p", { class: "w-muted" }, d.message));
+	const fmt = (v) => typeof v === "number" ? v.toLocaleString(undefined, { maximumFractionDigits: 2 }) : shown(v);
+	const nums = (d.blocks || []).filter((b) => b.kind === "number");
+	if (nums.length) {
+		const row = el("div", { class: "w-grid-row" });
+		const sp = Math.max(3, Math.floor(12 / nums.length));
+		for (const b of nums) {
+			const c = el("div", { class: "w-cell", "data-span": sp }, renderMetricBlock({ title: b.title, formatted: b.value === null ? "—" : fmt(b.value), fullFormatted: b.value === null ? "—" : fmt(b.value) }));
+			c.style.gridColumn = "span " + sp;
+			row.append(c);
+		}
+		root.append(row);
+	}
 	for (const b of d.blocks || []) {
 		if (b.kind === "number") continue;
-		const box = el("section", { class: "block" });
-		if (b.title) box.append(el("h2", {}, b.title));
-		if (b.kind === "table") box.append(table(b));
-		else if (b.kind === "list") box.append(el("p", { class: "muted" }, "A list: open the app to see it."));
-		else if (b.kind === "text") box.append(el("p", { class: "text" }, b.text || ""));
-		else if (b.kind === "unavailable") box.append(el("p", { class: "muted" }, b.reason || "You can't see this."));
-		else box.append(bars(b));
-		root.append(box);
+		if (b.kind === "text") root.append(renderMarkdown(b.text || ""));
+		else if (b.kind === "table") {
+			const cols = b.columns || [];
+			const t = el("table", { class: "w-table" }, el("thead", {}, el("tr", {}, ...cols.map((c) => el("th", {}, c)))), el("tbody", {}, ...(b.rows || []).slice(0, 50).map((r) => el("tr", {}, ...cols.map((c) => el("td", {}, fmt(r[c])))))));
+			root.append(el("section", { class: "w-card" }, b.title ? el("div", { class: "w-card-head" }, el("h2", { class: "w-card-title" }, b.title)) : null, el("div", { class: "w-table-scroll" }, t)));
+		} else if (b.kind === "list") {
+			root.append(el("section", { class: "w-card" }, b.title ? el("div", { class: "w-card-head" }, el("h2", { class: "w-card-title" }, b.title)) : null, el("div", { class: "w-muted" }, "Open the app to view this list.")));
+		} else if (b.kind === "unavailable") {
+			root.append(el("section", { class: "w-card" }, el("div", { class: "w-muted" }, b.reason || "You can't see this.")));
+		} else {
+			const cols = b.columns || [];
+			const m = cols[cols.length - 1] || cols[0];
+			const x = cols[0];
+			root.append(renderChartBlock({
+				title: b.title,
+				chart: b.chart || "bar",
+				xLabel: x || "",
+				series: [{ key: m, label: m, format: "number" }],
+				rows: (b.rows || []).slice(0, 24).map((r) => ({ x: shown(r[x]), rawX: shown(r[x]), values: [Number(r[m]) || 0], formatted: [fmt(r[m])] })),
+				countsOnly: false,
+			}, {}));
+		}
 	}
 	const href = d.link || (d.links && (d.links.preview || d.links.app));
-	if (href) root.append(el("div", { class: "row" }, link(href, d.links && d.links.preview ? "Open the preview" : "Open in the app")));
+	if (href) root.append(el("div", { class: "w-row" }, actionLink(href, d.links && d.links.preview ? "Open the preview" : "Open in the app", "w-btn sm")));
+	app.reportSize();
 });
 window.addEventListener("sharable:nohost", () => {
-	if (root.textContent === "Loading…") root.replaceChildren(el("p", { class: "muted" }, "This card needs a chat app that shows MCP App widgets."));
+	if (root.textContent === "Loading…") root.replaceChildren(el("p", { class: "w-muted" }, "This card needs a chat app that shows MCP App widgets."));
 });
 `,
+	[WIDGET_CORE_JS, WIDGET_MARKDOWN_JS, WIDGET_CHART_JS, WIDGET_DETAIL_JS, WIDGET_LIST_JS],
 );
 
 const HTML: Record<WidgetName, string> = {
