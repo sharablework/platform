@@ -104,7 +104,7 @@ body {
 	font: 13.5px/1.45 var(--w-font);
 	color: var(--w-fg);
 	background: var(--w-bg);
-	padding: 14px 16px 16px;
+	padding: 20px;
 	-webkit-font-smoothing: antialiased;
 }
 #root { display: flex; flex-direction: column; gap: var(--w-gap); position: relative; }

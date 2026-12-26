@@ -48,6 +48,9 @@ export function appInstructions(rt: AppRuntime): string {
 		lines.push(
 			'For totals, counts and trends, use run_query with one of the app’s summaries, or show_page for a whole dashboard, rather than adding up records yourself.',
 		);
+	lines.push(
+		'Tools that display an interactive widget (show_page, show_view, get_record, and confirmation cards) already render the full visual UI directly to the person. Never redraw their charts, KPI cards, or tables in your reply — keep your response to a brief takeaway or offer next steps.',
+	);
 	if (exposed(rt).some((r) => Object.values(r.ai.confirmWrites).some(Boolean)))
 		lines.push(
 			'Some changes need the person to confirm them: those calls return a proposal, shown to them as a card. Tell them it is waiting for their confirmation; you cannot confirm it for them.',
@@ -340,7 +343,8 @@ export function appTools(
 		defineTool({
 			name: 'get_record',
 			title: 'Get a record',
-			description: 'One record by its id, with references shown by name. Shown to the person as a card.',
+			description:
+				'One record by its id, with references shown by name, rendered inline as a formatted record card for the person. Do not repeat every field in a table unless asked.',
 			servers: ['app'],
 			input: { recordType: RecordType, id: z.string() },
 			readOnly: true,
@@ -352,7 +356,7 @@ export function appTools(
 			name: 'show_view',
 			title: 'Show a list',
 			description:
-				'Show the person a list of records as a table in the conversation: one of the app’s lists (describe_app → views), or a data type with an optional filter and sort.',
+				'Renders a list of records inline as an interactive widget (table, cards, board, search, and filters): one of the app’s lists (describe_app → views), or a data type with an optional filter and sort. Because the widget displays the list directly, do not repeat the full table in your reply — give only a brief summary or next steps.',
 			servers: ['app'],
 			input: {
 				view: z.string().optional().describe('A list from describe_app → views'),
@@ -404,6 +408,8 @@ export function appTools(
 							items: result.items,
 							total: result.total,
 							link,
+							displayNote:
+								'The interactive list widget is already rendered above for the user. Do not repeat the full table in your reply — give only a brief summary or offer next steps.',
 						},
 						{ 'sharable/list': listDisplay },
 					),
@@ -430,7 +436,7 @@ export function appTools(
 			name: 'show_page',
 			title: 'Show a dashboard',
 			description:
-				'Everything on one of the app’s pages (describe_app → pages): each number, chart and table worked out for the person, and the lists it shows.',
+				'Renders one of the app’s pages (describe_app → pages) inline as an interactive dashboard widget with every KPI, chart, table, filter, and live record list worked out for the person. Because the widget already displays the complete dashboard directly, do not redraw its charts, KPI cards, or tables in your reply — write only a brief 1–2 sentence takeaway or offer next steps.',
 			servers: ['app'],
 			input: {
 				page: z.string().describe('A page from describe_app → pages'),
@@ -489,7 +495,16 @@ export function appTools(
 					},
 				);
 				const blocks = await pageBlocks(page, runtime, async (q) => queryToSummaryWords(await runQuery(q), runtime));
-				return new WithMeta({ page: page.label, blocks, link }, { 'sharable/page': pageDisplay });
+				return new WithMeta(
+					{
+						page: page.label,
+						blocks,
+						link,
+						displayNote:
+							'The complete interactive dashboard widget is already rendered above for the user (including all KPI cards, charts, tables, filters, and live record lists). Do not redraw or duplicate its KPI cards, charts, or tables in your reply — write only a brief 1–2 sentence summary or offer next steps.',
+					},
+					{ 'sharable/page': pageDisplay },
+				);
 			},
 		}),
 		defineTool({

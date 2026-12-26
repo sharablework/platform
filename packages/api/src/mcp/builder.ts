@@ -2535,7 +2535,7 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'show_preview',
 			title: 'Show the dashboard',
 			description:
-				'Show one of the app’s dashboards in the conversation, worked out from the unpublished changes as the person sees them: numbers, charts, tables, and lists. Without `page`, the home or first dashboard.',
+				'Renders one of the app’s dashboards inline as an interactive widget (KPIs, charts, tables, filters, and live record lists) worked out from unpublished changes. Without `page`, shows the home or first dashboard. Because the widget already displays the complete visual dashboard directly to the person, do not redraw its charts, KPI cards, or tables in your reply — write only a brief 1–2 sentence takeaway or offer next steps.',
 			servers: ['builder'],
 			input: {
 				workspace: ws,
@@ -2611,7 +2611,16 @@ export function builderTools(core: Core): ToolDef[] {
 					},
 				);
 				const blocks = await pageBlocks(page, runtime, async (q) => queryToSummaryWords(await runQuery(q), runtime));
-				return new WithMeta({ page: page.label, blocks, links }, { 'sharable/page': pageDisplay });
+				return new WithMeta(
+					{
+						page: page.label,
+						blocks,
+						links,
+						displayNote:
+							'The complete interactive dashboard widget is already rendered above for the user (including all KPI cards, charts, tables, filters, and live record lists). Do not redraw or duplicate its KPI cards, charts, or tables in your reply — write only a brief 1–2 sentence summary or offer next steps.',
+					},
+					{ 'sharable/page': pageDisplay },
+				);
 			},
 		}),
 		defineTool({
@@ -3208,6 +3217,7 @@ export function builderInstructions(): string {
 		'Sharable builds governed apps from tables, data types, views and summaries.',
 		'Call get_builder_guide before building, and get_workspace before anything else.',
 		'Speak the maker’s language: tables, data types, views, summaries, apps. Never show YAML, formulas or version numbers unless asked.',
+		'When show_preview displays an interactive dashboard widget, it already renders all KPIs, charts, tables, filters, and lists directly to the person — never redraw or duplicate them in your text reply; write only a brief summary and next steps.',
 		'Publish only when the person asks.',
 	].join(' ');
 }
