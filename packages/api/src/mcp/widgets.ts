@@ -264,6 +264,49 @@ const recordDetail = page(
 	'Record',
 	`
 const root = document.getElementById("root");
+function renderDetailView(d) {
+	root.replaceChildren();
+	if (d.theme) applyAppTheme(d.theme);
+	const onTransition = app.hasHost() && d.id && d.recordType ? async (field, nextVal, statusNote, bar) => {
+		for (const b of bar.querySelectorAll("button")) b.disabled = true;
+		statusNote.textContent = "Updating…";
+		try {
+			const r = await app.callTool("update_record", { recordType: d.recordType, id: d.id, values: { [field]: nextVal } });
+			if (r && r.isError) throw new Error((r.content || []).map((c) => c.text || "").join(" ") || "Could not update.");
+			const sc = r && r.structuredContent;
+			if (sc && sc.proposal) {
+				statusNote.textContent = "Prepared for confirmation — confirm in the card or open the app.";
+				return;
+			}
+			const fresh = await app.callTool("get_record", { recordType: d.recordType, id: d.id });
+			const freshMeta = unwrapMeta((fresh && (fresh._meta || fresh.meta || (fresh.result && fresh.result._meta))) || null);
+			if (freshMeta && freshMeta["sharable/display"]) renderDetailView(freshMeta["sharable/display"]);
+			else statusNote.textContent = "Updated to " + nextVal + ".";
+		} catch (e) {
+			for (const b of bar.querySelectorAll("button")) b.disabled = false;
+			statusNote.textContent = e && e.message ? e.message : String(e);
+		}
+	} : null;
+	if (d.theme && d.theme.badge) {
+		const badge = el("span", { class: "w-badge-icon" }, d.theme.badge.letter);
+		badge.style.background = d.theme.badge.bg;
+		badge.style.color = d.theme.badge.fg;
+		root.append(el("header", { class: "w-header" },
+			el("div", { class: "w-header-left" },
+				badge,
+				el("div", { class: "w-title-wrap" },
+					el("div", { class: "w-app-sub" }, d.theme.appName + " · " + (d.recordTypeLabel || "Record")),
+					el("h1", { class: "w-page-title" }, d.title || "Record")
+				)
+			),
+			d.link ? el("div", { class: "w-header-right" }, actionLink(d.link, "Open in app", "w-btn sm")) : null
+		));
+		root.append(renderRecordDetail(d, { hideLink: true, onTransition }));
+	} else {
+		root.append(renderRecordDetail(d, { onTransition }));
+	}
+	app.reportSize();
+}
 onResult((record, meta, error) => {
 	root.replaceChildren();
 	const d = meta && meta["sharable/display"];
@@ -271,29 +314,7 @@ onResult((record, meta, error) => {
 		root.append(el("div", { class: "w-error" }, error || "Nothing to show."));
 		return;
 	}
-	if (d) {
-		if (d.theme) applyAppTheme(d.theme);
-		if (d.theme && d.theme.badge) {
-			const badge = el("span", { class: "w-badge-icon" }, d.theme.badge.letter);
-			badge.style.background = d.theme.badge.bg;
-			badge.style.color = d.theme.badge.fg;
-			root.append(el("header", { class: "w-header" },
-				el("div", { class: "w-header-left" },
-					badge,
-					el("div", { class: "w-title-wrap" },
-						el("div", { class: "w-app-sub" }, d.theme.appName + " · " + (d.recordTypeLabel || "Record")),
-						el("h1", { class: "w-page-title" }, d.title || "Record")
-					)
-				),
-				d.link ? el("div", { class: "w-header-right" }, actionLink(d.link, "Open in app", "w-btn sm")) : null
-			));
-			root.append(renderRecordDetail(d, { hideLink: true }));
-		} else {
-			root.append(renderRecordDetail(d, {}));
-		}
-		app.reportSize();
-		return;
-	}
+	if (d) { renderDetailView(d); return; }
 	const body = el("tbody");
 	for (const [k, v] of Object.entries(record || {})) body.append(el("tr", {}, el("th", {}, k), el("td", {}, shown(v))));
 	root.append(el("div", { class: "w-card" }, el("div", { class: "w-table-scroll" }, el("table", { class: "w-table" }, body))));
@@ -760,7 +781,7 @@ function renderRichPage(p, loadingBar) {
 			const r = await app.callTool(p.tool.name, args);
 			bar.remove();
 			if (r && r.isError) return;
-			const nextMeta = unwrapMeta((r && r._meta) || null);
+			const nextMeta = unwrapMeta((r && (r._meta || r.meta || (r.result && r.result._meta))) || null);
 			if (nextMeta && nextMeta["sharable/page"]) renderRichPage(nextMeta["sharable/page"]);
 		} catch {
 			bar.remove();

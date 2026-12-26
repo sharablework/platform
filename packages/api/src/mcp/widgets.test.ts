@@ -150,7 +150,7 @@ describe('MCP widgets', () => {
 			expect(html).toContain('<!doctype html>');
 			expect(html).toContain('ui/initialize');
 			// Keep well below ChatGPT widget cache limits (official MCP Apps client alone is ~600 KB)
-			expect(html.length, name).toBeLessThan(name === 'page' ? 100_000 : 55_000);
+			expect(html.length, name).toBeLessThan(name === 'page' ? 120_000 : 70_000);
 			// Security: no raw innerHTML anywhere in widget scripts
 			expect(html, name).not.toContain('innerHTML');
 			// Zero external scripts/links (CSP connectDomains: [], resourceDomains: [])
@@ -643,6 +643,85 @@ describe('MCP widgets', () => {
 		const listDisplay = buildListDisplay(dealRt, [rec], 1, runtime, { includeTheme: true });
 		expect(listDisplay.items[0].title).toBe('Enterprise Suite');
 		expect(listDisplay.theme?.appName).toBe('Team CRM');
+	});
+
+	it('builds Calendar, Timeline, Tree list modes and Record Lifecycle stage paths', () => {
+		const { runtime, dealRt } = makeCrmRuntime();
+		const rtWithLifecycle: ResolvedRecordType = {
+			...dealRt,
+			lifecycle: {
+				field: 'stage',
+				initial: 'Lead',
+				terminal: ['Won', 'Lost'],
+				transitions: [
+					{ from: 'Lead', to: 'Qualified', label: 'Qualify' },
+					{ from: 'Qualified', to: 'Proposal', label: 'Send proposal' },
+					{ from: 'Proposal', to: 'Negotiation' },
+					{ from: 'Negotiation', to: 'Won', approval: { roles: ['admin'] } },
+				],
+			},
+		};
+		const rec: RecordOutput = {
+			id: 'rec_lc1',
+			title: 'Global Rollout',
+			stage: 'Negotiation',
+			close_date: '2026-04-15',
+		} as unknown as RecordOutput;
+		const detail = buildRecordDisplay(rtWithLifecycle, rec, runtime, { includeTheme: true });
+		expect(detail.lifecycle).toBeDefined();
+		expect(detail.lifecycle?.current).toBe('Negotiation');
+		expect(detail.lifecycle?.steps.find((s) => s.value === 'Lead')?.state).toBe('done');
+		expect(detail.lifecycle?.steps.find((s) => s.value === 'Negotiation')?.state).toBe('current');
+		expect(detail.lifecycle?.steps.find((s) => s.value === 'Won')).toMatchObject({
+			state: 'terminal',
+			requiresApproval: true,
+		});
+
+		const multiModeView: ResolvedView = {
+			recordType: dealRt,
+			columns: dealRt.fields.slice(0, 4),
+			view: {
+				id: 'vw_allmodes',
+				name: 'all_modes',
+				label: 'All modes',
+				kind: 'list',
+				recordType: 'deal',
+				modes: ['table', 'cards', 'board', 'calendar', 'timeline', 'tree'],
+				defaultMode: 'calendar',
+				columns: [{ field: 'title' }, { field: 'stage' }, { field: 'close_date' }],
+				calendar: { startField: 'close_date' },
+				timeline: { startField: 'close_date', endField: 'close_date', groupField: 'stage' },
+				tree: { parentField: 'company' },
+			},
+		};
+		const list = buildListDisplay(
+			dealRt,
+			[
+				{
+					id: 'rec_p',
+					title: 'Parent',
+					stage: 'Proposal',
+					close_date: '2026-04-10',
+					company: null,
+				} as unknown as RecordOutput,
+				{
+					id: 'rec_c',
+					title: 'Child',
+					stage: 'Proposal',
+					close_date: '2026-04-18',
+					company: { id: 'rec_p', display: 'Parent' },
+				} as unknown as RecordOutput,
+			],
+			2,
+			runtime,
+			{ resolved: multiModeView },
+		);
+		expect(list.modes).toEqual(['table', 'cards', 'board', 'calendar', 'timeline', 'tree']);
+		expect(list.defaultMode).toBe('calendar');
+		expect(list.calendar).toEqual({ startField: 'close_date' });
+		expect(list.timeline).toEqual({ startField: 'close_date', endField: 'close_date', groupField: 'stage' });
+		expect(list.tree).toEqual({ parentField: 'company' });
+		expect(list.items[1].raw.__parentId).toBe('rec_p');
 	});
 
 	it('parses page filter parameters and cross-filter selectParams accurately', () => {

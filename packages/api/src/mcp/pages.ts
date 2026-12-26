@@ -8,6 +8,7 @@
  */
 import type { AppRuntime, QueryResult, RecordOutput } from '@sharablework/core';
 import {
+	allowedTransitionsFrom,
 	andFilters,
 	type Block,
 	type ChartKind,
@@ -289,6 +290,23 @@ export interface WidgetRecordDetailSection {
 	fields: (WidgetRecordDetailField & { span: number })[];
 }
 
+export interface WidgetRecordLifecycleStep {
+	value: string;
+	label: string;
+	color?: string;
+	state: 'done' | 'current' | 'upcoming' | 'terminal';
+	canTransition?: boolean;
+	requiresApproval?: boolean;
+	transitionLabel?: string;
+}
+
+export interface WidgetRecordLifecycle {
+	field: string;
+	current: string;
+	canUpdate: boolean;
+	steps: WidgetRecordLifecycleStep[];
+}
+
 export interface WidgetRecordDisplay {
 	title: string;
 	recordType: string;
@@ -297,6 +315,7 @@ export interface WidgetRecordDisplay {
 	/** Preserved for backward compatibility with existing tests & simple fallback clients. */
 	fields: { label: string; value: unknown }[];
 	headerBadges?: WidgetCell[];
+	lifecycle?: WidgetRecordLifecycle;
 	sections?: WidgetRecordDetailSection[];
 	link?: string;
 	theme?: WidgetThemePayload;
@@ -340,6 +359,21 @@ export interface WidgetListBoard {
 	};
 }
 
+export interface WidgetListCalendar {
+	startField: string;
+	endField?: string;
+}
+
+export interface WidgetListTimeline {
+	startField: string;
+	endField: string;
+	groupField?: string;
+}
+
+export interface WidgetListTree {
+	parentField: string;
+}
+
 export interface WidgetListPayload {
 	title: string;
 	viewName?: string;
@@ -353,6 +387,9 @@ export interface WidgetListPayload {
 	tabs?: { label: string; count: number }[];
 	quickFilters?: WidgetListQuickFilter[];
 	board?: WidgetListBoard;
+	calendar?: WidgetListCalendar;
+	timeline?: WidgetListTimeline;
+	tree?: WidgetListTree;
 	totals?: Record<string, { fn: TotalFn; formatted: string }>;
 	emptyState?: { title: string; description?: string };
 	selectParam?: string;
@@ -722,6 +759,50 @@ export function buildRecordDisplay(
 		});
 	}
 
+	// Lifecycle stage path (Phase 10c) when the record type defines a state machine.
+	let lifecycle: WidgetRecordLifecycle | undefined;
+	if (rt.lifecycle) {
+		const lc = rt.lifecycle;
+		const sf = rt.fields.find((f) => f.name === lc.field);
+		const current = typeof rec[lc.field] === 'string' ? (rec[lc.field] as string) : '';
+		if (sf?.options?.length) {
+			const termSet = new Set(lc.terminal ?? []);
+			const allowed = allowedTransitionsFrom(lc, current);
+			const allowedByTo = new Map(allowed.map((t) => [t.to, t]));
+			const curIdx = sf.options.findIndex((o) => String(o.value) === current);
+			const canUpdate = Boolean(rt.ai.expose && rt.operations.update && !sf.readOnly);
+			lifecycle = {
+				field: lc.field,
+				current,
+				canUpdate,
+				steps: sf.options.map((o, idx) => {
+					const val = String(o.value);
+					const tr = allowedByTo.get(val);
+					const isCur = val === current;
+					const isTerm = termSet.has(val);
+					const state: WidgetRecordLifecycleStep['state'] = isCur
+						? 'current'
+						: isTerm && !isCur
+							? 'terminal'
+							: curIdx >= 0 && idx < curIdx
+								? 'done'
+								: 'upcoming';
+					const roleOk = !tr?.roles?.length || tr.roles.some((role) => runtime.roles.includes(role));
+					const canTr = Boolean(tr && !tr.approval && roleOk && canUpdate);
+					return {
+						value: val,
+						label: o.label,
+						color: optionColorFor(sf, o.label, o.color),
+						state,
+						...(canTr ? { canTransition: true } : {}),
+						...(tr?.approval ? { requiresApproval: true } : {}),
+						...(tr?.label ? { transitionLabel: tr.label } : {}),
+					};
+				}),
+			};
+		}
+	}
+
 	return {
 		title,
 		recordType: rt.name,
@@ -729,6 +810,7 @@ export function buildRecordDisplay(
 		...(typeof rec.id === 'string' ? { id: rec.id } : {}),
 		fields: rt.fields.map((f) => ({ label: f.label, value: rec[f.name] ?? null })),
 		...(headerBadges.length ? { headerBadges } : {}),
+		...(lifecycle ? { lifecycle } : {}),
 		sections,
 		...(opts.link ? { link: opts.link } : {}),
 		...(opts.includeTheme ? { theme: widgetTheme(runtime) } : {}),
@@ -769,8 +851,8 @@ export function buildListDisplay(
 	const highlights = view?.highlights ?? [];
 	const viewTabs = view?.tabs ?? [];
 
-	// Filter modes to those our MCP widget renders natively (table, cards, board); gracefully fall back to table.
-	const supportedModes = new Set(['table', 'cards', 'board']);
+	// All 6 web list modes are supported natively in MCP widgets.
+	const supportedModes = new Set(['table', 'cards', 'board', 'calendar', 'timeline', 'tree']);
 	const rawModes = (view?.modes ?? ['table']).filter((m) => supportedModes.has(m));
 	const modes = rawModes.length ? rawModes : ['table'];
 	const defaultMode = view && supportedModes.has(view.defaultMode) ? view.defaultMode : modes[0];
@@ -842,13 +924,38 @@ export function buildListDisplay(
 		}
 	}
 
-	// Ensure groupField & aggregate field are present in `raw` even if not listed in visible columns
+	// Calendar, Timeline and Tree configs when the view supports those modes
+	let calendar: WidgetListCalendar | undefined;
+	if (modes.includes('calendar')) {
+		const start = view?.calendar?.startField ?? rt.fields.find((f) => f.type === 'date' || f.type === 'datetime')?.name;
+		if (start)
+			calendar = { startField: start, ...(view?.calendar?.endField ? { endField: view.calendar.endField } : {}) };
+	}
+	let timeline: WidgetListTimeline | undefined;
+	if (modes.includes('timeline') && view?.timeline?.startField && view.timeline.endField) {
+		timeline = {
+			startField: view.timeline.startField,
+			endField: view.timeline.endField,
+			...(view.timeline.groupField ? { groupField: view.timeline.groupField } : {}),
+		};
+	}
+	let tree: WidgetListTree | undefined;
+	if (modes.includes('tree') && view?.tree?.parentField) {
+		tree = { parentField: view.tree.parentField };
+	}
+
+	// Ensure mode-specific & quick-filter fields are present in `raw` even if not listed in visible columns
 	const extraFields = new Set<string>([
 		...(board ? [board.groupField, ...(board.aggregate ? [board.aggregate.field] : [])] : []),
+		...(calendar ? [calendar.startField, ...(calendar.endField ? [calendar.endField] : [])] : []),
+		...(timeline
+			? [timeline.startField, timeline.endField, ...(timeline.groupField ? [timeline.groupField] : [])]
+			: []),
 		...quickFilters.map((qf) => qf.field),
 	]);
 
 	const tabCounts = viewTabs.map(() => 0);
+	const detailFields = rt.fields.slice(0, 18);
 	const rows: WidgetListRow[] = items.map((rec) => {
 		const cells: Record<string, WidgetCell> = {};
 		const raw: Record<string, string | number | boolean | null> = {};
@@ -860,6 +967,15 @@ export function buildListDisplay(
 			if (ef in raw) continue;
 			const f = rt.fields.find((x) => x.name === ef);
 			if (f) raw[ef] = rawSortable(f, rec[ef]);
+		}
+		if (tree) {
+			const pv = rec[tree.parentField];
+			raw.__parentId =
+				typeof pv === 'string'
+					? pv
+					: pv && typeof pv === 'object' && 'id' in pv && typeof (pv as { id?: unknown }).id === 'string'
+						? (pv as { id: string }).id
+						: null;
 		}
 		const highlightColor = highlights.find((h) =>
 			matchesFilter(rec as Record<string, unknown>, h.when, matchCtx),
@@ -879,7 +995,7 @@ export function buildListDisplay(
 			cells,
 			raw,
 			...(viewTabs.length ? { tabs: matchedTabs } : {}),
-			detail: rt.fields.map((f) => ({ name: f.name, label: f.label, cell: fmt(f, rec[f.name]) })),
+			detail: detailFields.map((f) => ({ name: f.name, label: f.label, cell: fmt(f, rec[f.name]) })),
 		};
 	});
 
@@ -912,6 +1028,9 @@ export function buildListDisplay(
 			: {}),
 		...(quickFilters.length ? { quickFilters } : {}),
 		...(board ? { board } : {}),
+		...(calendar ? { calendar } : {}),
+		...(timeline ? { timeline } : {}),
+		...(tree ? { tree } : {}),
 		...(Object.keys(totals).length ? { totals } : {}),
 		...(view?.emptyState
 			? { emptyState: { title: view.emptyState.title, description: view.emptyState.description } }
@@ -1179,7 +1298,7 @@ export async function buildPageDisplay(
 				const listed = await loaders.listView(resolved.recordType, {
 					filter: combinedFilter,
 					sort: resolved.view.sort,
-					limit: Math.min(resolved.view.pageSize ?? 50, 50),
+					limit: Math.min(resolved.view.pageSize ?? 30, 30),
 				});
 				const list = buildListDisplay(resolved.recordType, listed.items, listed.total, runtime, {
 					resolved,

@@ -696,6 +696,73 @@ body {
 .w-from { color: var(--w-muted); text-decoration: line-through; margin-right: 6px; }
 .w-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .w-empty { text-align: center; padding: 20px 12px; color: var(--w-muted); font-size: 12.5px; }
+
+/* Lifecycle Stage Path */
+.w-stages { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 6px 0 4px; }
+.w-stage {
+	font: inherit;
+	font-size: 11.5px;
+	font-weight: 500;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 4px 10px;
+	border-radius: 999px;
+	border: 1px solid var(--w-border);
+	background: var(--w-subtle);
+	color: var(--w-muted);
+}
+.w-stage[data-state="done"] { background: var(--w-success-bg); border-color: color-mix(in srgb, var(--w-success) 30%, var(--w-border)); color: var(--w-success); }
+.w-stage[data-state="current"] { background: var(--w-primary); border-color: var(--w-primary); color: var(--w-primary-fg); font-weight: 600; }
+.w-stage.can-go { cursor: pointer; border-style: dashed; border-color: var(--w-primary); color: var(--w-accent-text); }
+.w-stage.can-go:hover:not(:disabled) { background: var(--w-soft); }
+.w-stage-sep { color: var(--w-faint); font-size: 11px; }
+
+/* Calendar List Mode */
+.w-cal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.w-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border: 1px solid var(--w-border); border-radius: var(--w-radius-control); overflow: hidden; }
+.w-cal-dow { padding: 5px 4px; text-align: center; font-size: 10.5px; font-weight: 600; color: var(--w-muted); background: var(--w-subtle); border-bottom: 1px solid var(--w-border); }
+.w-cal-day { min-height: 62px; padding: 4px; border-right: 1px solid var(--w-border); border-bottom: 1px solid var(--w-border); background: var(--w-surface); display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.w-cal-day:nth-child(7n) { border-right: 0; }
+.w-cal-day.out { background: var(--w-subtle); opacity: 0.55; }
+.w-cal-num { font-size: 10.5px; font-weight: 600; color: var(--w-muted); font-variant-numeric: tabular-nums; align-self: flex-end; padding: 0 3px; border-radius: 999px; }
+.w-cal-day.today .w-cal-num { background: var(--w-primary); color: var(--w-primary-fg); }
+.w-cal-ev {
+	font: inherit;
+	font-size: 10.5px;
+	font-weight: 500;
+	text-align: left;
+	padding: 2px 5px;
+	border: 0;
+	border-radius: 4px;
+	background: var(--w-soft);
+	color: var(--w-soft-fg);
+	cursor: pointer;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	width: 100%;
+}
+.w-cal-ev:hover { filter: brightness(0.95); }
+
+/* Timeline / Gantt List Mode */
+.w-tl { display: flex; flex-direction: column; gap: 4px; overflow-x: auto; }
+.w-tl-head { display: grid; grid-template-columns: 140px 1fr; gap: 8px; padding-bottom: 4px; border-bottom: 1px solid var(--w-border); font-size: 10.5px; color: var(--w-muted); }
+.w-tl-ticks { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.w-tl-group { font-size: 11px; font-weight: 700; color: var(--w-muted); padding: 6px 0 2px; text-transform: uppercase; letter-spacing: 0.03em; }
+.w-tl-row { display: grid; grid-template-columns: 140px 1fr; gap: 8px; align-items: center; padding: 4px 0; border-bottom: 1px solid color-mix(in srgb, var(--w-border) 55%, transparent); }
+.w-tl-label { font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; text-align: left; border: 0; background: transparent; color: var(--w-fg); padding: 0; font-family: inherit; }
+.w-tl-label:hover { color: var(--w-accent-text); text-decoration: underline; }
+.w-tl-track { position: relative; height: 22px; background: var(--w-subtle); border-radius: 5px; overflow: hidden; }
+.w-tl-bar { position: absolute; top: 3px; height: 16px; border-radius: 4px; background: var(--w-primary); cursor: pointer; border: 0; padding: 0 5px; color: var(--w-primary-fg); font-size: 10px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.w-tl-bar:hover { filter: brightness(1.08); }
+.w-tl-today { position: absolute; top: 0; bottom: 0; width: 1.5px; background: var(--w-danger); pointer-events: none; opacity: 0.7; }
+
+/* Tree List Mode */
+.w-tree-cell { display: inline-flex; align-items: center; gap: 4px; }
+.w-tree-tog { border: 0; background: transparent; color: var(--w-muted); cursor: pointer; padding: 1px 4px; font-size: 11px; border-radius: 4px; }
+.w-tree-tog:hover { background: var(--w-hover); color: var(--w-fg); }
+.w-tree-sp { display: inline-block; width: 18px; }
 `;
 
 /**
@@ -1315,6 +1382,26 @@ function renderRecordDetail(d, opts) {
 	if (d.link && !o.hideLink) right.append(actionLink(d.link, "Open in app", "w-btn sm"));
 	box.append(el("div", { class: "w-detail-head" }, left, right));
 
+	if (d.lifecycle && d.lifecycle.steps && d.lifecycle.steps.length) {
+		const bar = el("div", { class: "w-stages", role: "list", "aria-label": "Lifecycle stages" });
+		const statusNote = el("div", { class: "w-muted" });
+		d.lifecycle.steps.forEach((step, idx) => {
+			if (idx > 0) bar.append(el("span", { class: "w-stage-sep", "aria-hidden": "true" }, "›"));
+			const canClick = Boolean(step.canTransition && o.onTransition);
+			const prefix = step.state === "done" ? "✓ " : step.requiresApproval ? "🛡 " : "";
+			const node = el(canClick ? "button" : "span", {
+				...(canClick ? { type: "button", title: step.transitionLabel || ("Move to " + step.label) } : {}),
+				class: "w-stage" + (canClick ? " can-go" : ""),
+				"data-state": step.state,
+			}, prefix + step.label);
+			if (canClick) {
+				node.addEventListener("click", () => o.onTransition(d.lifecycle.field, step.value, statusNote, bar));
+			}
+			bar.append(node);
+		});
+		box.append(bar, statusNote);
+	}
+
 	const sections = d.sections && d.sections.length ? d.sections : [{
 		fields: (d.detail || d.fields || []).map((f) => ({
 			label: f.label,
@@ -1347,6 +1434,8 @@ function renderList(list, ctx) {
 	let sortDir = 1;
 	const qfActive = {};
 	let inspecting = null;
+	let calDate = null;
+	const treeCollapsed = new Set();
 	const selectedId = list.selectedValue || null;
 
 	const content = el("div");
@@ -1415,7 +1504,7 @@ function renderList(list, ctx) {
 			right.append(inp);
 		}
 		if (list.modes && list.modes.length > 1) {
-			const labels = { table: "Table", cards: "Cards", board: "Board" };
+			const labels = { table: "Table", cards: "Cards", board: "Board", calendar: "Calendar", timeline: "Timeline", tree: "Tree" };
 			const seg = el("div", { class: "w-seg" });
 			for (const m of list.modes) {
 				if (!labels[m]) continue;
@@ -1528,6 +1617,169 @@ function renderList(list, ctx) {
 				grid.append(btn);
 			}
 			content.append(grid);
+			return;
+		}
+
+		if (mode === "calendar" && list.calendar) {
+			const sf = list.calendar.startField;
+			const dayKey = (raw) => (typeof raw === "string" && /^\\d{4}-\\d{2}-\\d{2}/.test(raw) ? raw.slice(0, 10) : null);
+			const byDay = new Map();
+			let firstDate = null;
+			for (const r of rows) {
+				const dk = dayKey(r.raw[sf]);
+				if (!dk) continue;
+				if (!firstDate) firstDate = dk;
+				const arr = byDay.get(dk) || [];
+				arr.push(r);
+				byDay.set(dk, arr);
+			}
+			if (!calDate) {
+				const seed = firstDate ? new Date(firstDate + "T00:00:00Z") : new Date();
+				calDate = new Date(Date.UTC(seed.getUTCFullYear(), seed.getUTCMonth(), 1));
+			}
+			const y = calDate.getUTCFullYear(), m = calDate.getUTCMonth();
+			const title = calDate.toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+			const prev = el("button", { type: "button", class: "w-btn sm" }, "←");
+			const todayBtn = el("button", { type: "button", class: "w-btn sm" }, "Today");
+			const next = el("button", { type: "button", class: "w-btn sm" }, "→");
+			prev.addEventListener("click", () => { calDate = new Date(Date.UTC(y, m - 1, 1)); drawBody(); });
+			next.addEventListener("click", () => { calDate = new Date(Date.UTC(y, m + 1, 1)); drawBody(); });
+			todayBtn.addEventListener("click", () => { const n = new Date(); calDate = new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), 1)); drawBody(); });
+			content.append(el("div", { class: "w-cal-head" }, el("strong", { style: "font-size:13px" }, title), el("div", { class: "w-row" }, prev, todayBtn, next)));
+
+			const grid = el("div", { class: "w-cal-grid" });
+			for (const d of ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]) grid.append(el("div", { class: "w-cal-dow" }, d));
+			const startDow = new Date(Date.UTC(y, m, 1)).getUTCDay();
+			const startCell = new Date(Date.UTC(y, m, 1 - startDow));
+			const todayKey = new Date().toISOString().slice(0, 10);
+			for (let i = 0; i < 35; i++) {
+				const cur = new Date(startCell.getTime() + i * 86400000);
+				const key = cur.toISOString().slice(0, 10);
+				const out = cur.getUTCMonth() !== m;
+				const dayEl = el("div", { class: "w-cal-day" + (out ? " out" : "") + (key === todayKey ? " today" : "") },
+					el("span", { class: "w-cal-num" }, String(cur.getUTCDate()))
+				);
+				const evs = byDay.get(key) || [];
+				for (const r of evs.slice(0, 3)) {
+					const evBtn = el("button", { type: "button", class: "w-cal-ev", title: r.title }, r.title);
+					const hi = highlightBg(r.highlightColor);
+					if (hi) { evBtn.style.background = hi.bg; evBtn.style.borderLeft = "2px solid " + hi.dot; }
+					evBtn.addEventListener("click", () => handleRowClick(r));
+					dayEl.append(evBtn);
+				}
+				if (evs.length > 3) dayEl.append(el("span", { class: "w-faint" }, "+" + (evs.length - 3) + " more"));
+				grid.append(dayEl);
+			}
+			content.append(grid);
+			return;
+		}
+
+		if (mode === "timeline" && list.timeline) {
+			const { startField, endField, groupField } = list.timeline;
+			const toMs = (raw) => (typeof raw === "string" && /^\\d{4}-\\d{2}-\\d{2}/.test(raw) ? Date.parse(raw.slice(0, 10) + "T00:00:00Z") : NaN);
+			const items = rows.map((r) => ({ r, s: toMs(r.raw[startField]), e: toMs(r.raw[endField]) })).filter((x) => Number.isFinite(x.s));
+			if (!items.length) { content.append(el("div", { class: "w-empty" }, "No dated records to plot on the timeline.")); return; }
+			const DAY = 86400000;
+			let minMs = Math.min(...items.map((x) => x.s));
+			let maxMs = Math.max(...items.map((x) => (Number.isFinite(x.e) && x.e >= x.s ? x.e : x.s) + DAY));
+			if (maxMs - minMs < 7 * DAY) maxMs = minMs + 7 * DAY;
+			const span = maxMs - minMs;
+			const fmtD = (ms) => new Date(ms).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+			const tl = el("div", { class: "w-tl" });
+			tl.append(el("div", { class: "w-tl-head" }, el("span", {}, list.recordTypeLabel || "Item"), el("div", { class: "w-tl-ticks" }, el("span", {}, fmtD(minMs)), el("span", {}, fmtD(minMs + span * 0.5)), el("span", {}, fmtD(maxMs - DAY)))));
+			const todayMs = Date.now();
+			const todayPct = todayMs >= minMs && todayMs <= maxMs ? ((todayMs - minMs) / span) * 100 : null;
+			const pal = seriesPalette();
+			const groups = new Map();
+			for (const it of items) {
+				const gk = groupField ? String(it.r.raw[groupField] || "Other") : "";
+				const arr = groups.get(gk) || [];
+				arr.push(it);
+				groups.set(gk, arr);
+			}
+			let gi = 0;
+			for (const [gk, grp] of groups) {
+				if (gk) tl.append(el("div", { class: "w-tl-group" }, gk));
+				const color = pal[gi++ % pal.length];
+				for (const { r, s, e } of grp) {
+					const end = (Number.isFinite(e) && e >= s ? e : s) + DAY;
+					const left = ((s - minMs) / span) * 100;
+					const width = Math.max(3, ((end - s) / span) * 100);
+					const track = el("div", { class: "w-tl-track" });
+					if (todayPct !== null) {
+						const line = el("div", { class: "w-tl-today" });
+						line.style.left = todayPct.toFixed(1) + "%";
+						track.append(line);
+					}
+					const bar = el("button", { type: "button", class: "w-tl-bar", title: r.title + " (" + fmtD(s) + " – " + fmtD(end - DAY) + ")" }, width > 18 ? r.title : "");
+					bar.style.left = left.toFixed(2) + "%";
+					bar.style.width = Math.min(100 - left, width).toFixed(2) + "%";
+					const hi = highlightBg(r.highlightColor);
+					bar.style.background = hi ? hi.dot : color;
+					bar.addEventListener("click", () => handleRowClick(r));
+					track.append(bar);
+					const lbl = el("button", { type: "button", class: "w-tl-label", title: r.title }, r.title);
+					lbl.addEventListener("click", () => handleRowClick(r));
+					tl.append(el("div", { class: "w-tl-row" }, lbl, track));
+				}
+			}
+			content.append(tl);
+			return;
+		}
+
+		if (mode === "tree" && list.tree) {
+			const byId = new Map(rows.map((r) => [r.id, r]));
+			const kids = new Map();
+			const roots = [];
+			for (const r of rows) {
+				const pid = r.raw.__parentId;
+				if (pid && pid !== r.id && byId.has(pid)) {
+					const arr = kids.get(pid) || [];
+					arr.push(r);
+					kids.set(pid, arr);
+				} else roots.push(r);
+			}
+			const flat = [];
+			const seen = new Set();
+			const walk = (r, depth) => {
+				if (seen.has(r.id)) return;
+				seen.add(r.id);
+				const ch = kids.get(r.id) || [];
+				flat.push({ r, depth, childCount: ch.length });
+				if (!treeCollapsed.has(r.id)) for (const c of ch) walk(c, depth + 1);
+			};
+			for (const rootRow of roots) walk(rootRow, 0);
+			for (const r of rows) if (!seen.has(r.id)) walk(r, 0);
+
+			const cols = list.columns || [];
+			const t = el("table", { class: "w-table" }, el("thead", {}, el("tr", {}, ...cols.map((c) => el("th", { class: c.numeric ? "num" : "" }, c.label)))));
+			const tb = el("tbody");
+			for (const node of flat) {
+				const tr = el("tr", { class: "clickable" + (selectedId === node.r.id ? " selected" : "") }, ...cols.map((c, idx) => {
+					if (idx === 0) {
+						const cell = el("span", { class: "w-tree-cell" });
+						cell.style.paddingLeft = (node.depth * 16) + "px";
+						if (node.childCount > 0) {
+							const tog = el("button", { type: "button", class: "w-tree-tog", "aria-label": "Toggle children" }, treeCollapsed.has(node.r.id) ? "▸" : "▾");
+							tog.addEventListener("click", (e) => {
+								e.stopPropagation();
+								if (treeCollapsed.has(node.r.id)) treeCollapsed.delete(node.r.id);
+								else treeCollapsed.add(node.r.id);
+								drawBody();
+							});
+							cell.append(tog);
+						} else cell.append(el("span", { class: "w-tree-sp" }));
+						cell.append(renderCell(node.r.cells[c.field]));
+						if (node.childCount > 0) cell.append(el("span", { class: "w-faint w-num" }, "(" + node.childCount + ")"));
+						return el("td", {}, cell);
+					}
+					return el("td", { class: c.numeric ? "num" : "" }, renderCell(node.r.cells[c.field]));
+				}));
+				tr.addEventListener("click", () => handleRowClick(node.r));
+				tb.append(tr);
+			}
+			t.append(tb);
+			content.append(el("div", { class: "w-table-scroll" }, t));
 			return;
 		}
 
