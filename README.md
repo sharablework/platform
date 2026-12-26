@@ -57,7 +57,8 @@ Sharable takes a different path:
 The full product spec is in [docs/SPEC.md](docs/SPEC.md). All ten phases of the spec (0-9) are built and released to the dev cell:
 
 - [docs/STATUS.md](docs/STATUS.md): what is built, what is switched off, known gaps and recommended next steps
-- [docs/TESTING.md](docs/TESTING.md): how to try each part by hand
+- [docs/TESTING.md](docs/TESTING.md): automated 4-tier testing (`pnpm test:unit`, `pnpm test`, Playwright) and manual walkthroughs ([ADR 0004](docs/decisions/0004-atomic-block-conformance-testing.md))
+- [AGENTS.md](AGENTS.md): engineering & testing rules for contributors and AI coding agents
 - [docs/AWS_DEPLOYMENT.md](docs/AWS_DEPLOYMENT.md): complete guide to deploying and operating Sharable on AWS
 - [docs/PUBLISHING_AND_CONNECTORS.md](docs/PUBLISHING_AND_CONNECTORS.md): automated `@sharablework/*` npm publishing and extracting `connectors/*`
 - [docs/PUBLIC_LAUNCH.md](docs/PUBLIC_LAUNCH.md): checklist for moving to the public GitHub organization with a clean git history
