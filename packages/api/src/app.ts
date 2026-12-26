@@ -46,6 +46,7 @@ import {
 	type BillingConfig,
 	BillingService,
 	billingConfigFromEnv,
+	getWorkspaceEntitlements,
 	mountStripeWebhookRoute,
 	mountWorkspaceBillingRoutes,
 } from './billing/index.ts';
@@ -1459,9 +1460,14 @@ export function createApp(
 			),
 		);
 	});
-	ws.get('/apps/:app/v1/_runtime', async (c) =>
-		c.json(await core.apps.runtime(c.get('principal'), c.req.param('app'))),
-	);
+	ws.get('/apps/:app/v1/_runtime', async (c) => {
+		const p = c.get('principal');
+		const rt = await core.apps.runtime(p, c.req.param('app'));
+		const showBadge = billing.enabled
+			? (await getWorkspaceEntitlements(core.db, p.workspaceId, true)).showSharableBadge
+			: false;
+		return c.json({ ...rt, showBadge });
+	});
 	ws.get('/apps/:app/v1/openapi.json', async (c) => {
 		const rt = await core.apps.runtime(c.get('principal'), c.req.param('app'));
 		// The public origin, not the request's: behind CloudFront and the load balancer the request URL is internal.

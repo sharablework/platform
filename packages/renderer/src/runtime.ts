@@ -73,6 +73,8 @@ export interface AppRuntime {
 	visitor?: boolean;
 	/** Someone signed in, member or guest: they have a bell (§11.6.7). */
 	signedIn?: boolean;
+	/** Show the Free-tier "Built with Sharable · Remix" badge on published cloud Free apps. */
+	showBadge?: boolean;
 }
 
 /** `previewAs` (builders, preview only): `role:<name>` or `member:<id>`. */
