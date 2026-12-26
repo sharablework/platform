@@ -6,6 +6,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 're
 import { AccessRequestPage } from './AccessRequestPage.tsx';
 import { BuildPage } from './BuildPage.tsx';
 import { applySurround, DEFAULT_SURROUND } from './brand/surround.ts';
+import { captureIncomingQueryAttribution } from './growth-telemetry.ts';
 import { InvitePage } from './InvitePage.tsx';
 import { Landing } from './Landing.tsx';
 import { MigratePage } from './MigratePage.tsx';
@@ -47,6 +48,8 @@ export function App() {
 	const location = useLocation();
 	const navigate = useNavigate();
 	const { pathname } = location;
+	// Preserve incoming marketing/scanner UTMs & `sh_ch` before entry routes strip query params.
+	captureIncomingQueryAttribution(location.search);
 	// Scanner handoff (`shareablework-scanner` → `app.sharable.work/migrate?handoff=…`): persist across sign-in/up.
 	if (pathname === '/migrate' || pathname === '/sign-in' || pathname === '/sign-up') {
 		const qHandoff = readQueryHandoff(location.search);
