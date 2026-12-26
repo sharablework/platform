@@ -13,7 +13,7 @@
 		"@better-auth/mcp": "1.7.30",
 		"@better-auth/oauth-provider": "1.7.30",
 		"@better-auth/sso": "1.7.30",
-		"@hono/node-server": "^1.19.0",
+		"@hono/node-server": "^2.1.6",
 		"@modelcontextprotocol/sdk": "^1.32.2",
 		"@sharablework/connector-airtable": "^0.1.0",
 		"@sharablework/connector-google-sheets": "^0.1.0",
