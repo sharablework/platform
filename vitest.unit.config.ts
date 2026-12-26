@@ -8,8 +8,8 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
 	test: {
 		include: [
-			'packages/*/src/**/*.test.ts',
-			'packages/slack/tests/**/*.test.ts',
+			'packages/*/src/**/*.test.{ts,tsx}',
+			'packages/slack/tests/**/*.test.{ts,tsx}',
 			'packages/test/tests/architecture.test.ts',
 			'packages/test/tests/security-hardening.test.ts',
 			'packages/test/tests/conformance-matrix.test.ts',

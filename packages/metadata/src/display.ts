@@ -145,8 +145,10 @@ export function formatValue(field: ResolvedField, value: unknown, opts: FormatOp
 			};
 		case 'select':
 			return { isEmpty: false, segments: [optionSegment(field, String(value), 'badge')] };
-		case 'multiSelect':
-			return { isEmpty: false, segments: (value as string[]).map((v) => optionSegment(field, v, 'chip')) };
+		case 'multiSelect': {
+			const items = Array.isArray(value) ? value : [value];
+			return { isEmpty: false, segments: items.map((v) => optionSegment(field, String(v), 'chip')) };
+		}
 		case 'reference': {
 			const items = (Array.isArray(value) ? value : [value]) as { id: string; display?: string }[];
 			const target = field.reference?.targets[0] ?? '';
