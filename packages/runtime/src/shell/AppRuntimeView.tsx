@@ -32,6 +32,7 @@ import {
 	useState,
 } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useParams } from 'react-router';
+import { AccessRequestProvider } from '../actions/access-request-ctx.tsx';
 import { CopyLinkButton } from '../actions/CopyLink.tsx';
 import { type DesignTarget, makeEnv, type RuntimeEnv, RuntimeProvider, useRuntimeEnv } from '../env.tsx';
 import { ListView } from '../list/ListView.tsx';
@@ -166,6 +167,7 @@ export function AppRuntimeView({
 	trailHref,
 	shareRoot,
 	share,
+	requestAccess,
 	notifications,
 }: {
 	runtime: AppRuntime;
@@ -190,6 +192,8 @@ export function AppRuntimeView({
 	shareRoot?: string;
 	/** Share from inside the app (§11.6.3); left out where it can't be offered (the preview, people not signed in). */
 	share?: RuntimeEnv['share'];
+	/** Request higher access from disabled controls, for signed-in non-builders (or builder "Preview as"). */
+	requestAccess?: RuntimeEnv['requestAccess'];
 	notifications?: RuntimeEnv['notifications'];
 }) {
 	const env = useMemo(() => {
@@ -203,9 +207,10 @@ export function AppRuntimeView({
 			...(trailHref ? { trailHref } : {}),
 			...(shareRoot ? { shareRoot } : {}),
 			...(share ? { share } : {}),
+			...(requestAccess ? { requestAccess } : {}),
 			...(notifications ? { notifications } : {}),
 		};
-	}, [runtime, source, root, design, inspect, homePath, trailHref, shareRoot, share, notifications]);
+	}, [runtime, source, root, design, inspect, homePath, trailHref, shareRoot, share, requestAccess, notifications]);
 	useAppEvents(source);
 	return (
 		<RuntimeProvider value={env}>
@@ -216,11 +221,13 @@ export function AppRuntimeView({
 					brand={runtime.brand}
 					className="relative flex h-full min-w-0 flex-1 flex-col overflow-hidden"
 				>
-					<PeekSequenceProvider>
-						<div className="relative min-h-0 flex-1">
-							<Shell runtime={runtime} root={root} />
-						</div>
-					</PeekSequenceProvider>
+					<AccessRequestProvider>
+						<PeekSequenceProvider>
+							<div className="relative min-h-0 flex-1">
+								<Shell runtime={runtime} root={root} />
+							</div>
+						</PeekSequenceProvider>
+					</AccessRequestProvider>
 				</AppRoot>
 				{aside && (
 					<aside className="h-full w-[380px] shrink-0 overflow-hidden border-l border-black/10" aria-label="Design">

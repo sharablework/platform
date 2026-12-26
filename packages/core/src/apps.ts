@@ -78,6 +78,8 @@ export interface AppRuntime {
 	appRoles?: { name: string; label: string }[];
 	/** Set while a builder previews the app as someone else: who, in words. */
 	previewAs?: string;
+	/** Set when previewing as a member who also builds this app. */
+	previewAsBuilder?: boolean;
 	/**
 	 * Forms on pages shared on their own (public forms, §12.4), by form view: the data type as the form may write it
 	 * (its fields only, add only), whatever the person may otherwise do in the app.
@@ -484,6 +486,7 @@ export class AppsService {
 					? { appRoles: app.roles.map((r) => ({ name: r.name, label: r.label })) }
 					: {}),
 				...(p.previewAs ? { previewAs: p.previewAs.label } : {}),
+				...(p.previewAs?.builder ? { previewAsBuilder: true } : {}),
 				recordTypes,
 				views,
 				pages,

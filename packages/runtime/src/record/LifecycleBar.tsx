@@ -27,9 +27,11 @@ import {
 import { IconCheck, IconShieldCheck, IconX } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
+import { useOpenAccessRequest } from '../actions/access-request-ctx.tsx';
 import { useRuntimeEnv } from '../env.tsx';
 import { optionColor } from '../fields/FieldValue.tsx';
 import { useRecordEditor } from '../mutations.ts';
+import { canEditRecord, effectiveBuilder, fieldReadOnlyReason } from '../permissions.ts';
 import { relativeTime } from '../util.ts';
 
 interface ApprovalItem {
@@ -62,6 +64,7 @@ export function LifecycleBar({
 	lifecycle: LifecycleDef;
 }) {
 	const env = useRuntimeEnv();
+	const openAccessRequest = useOpenAccessRequest();
 	const qc = useQueryClient();
 	const editor = useRecordEditor(rt);
 	const [requesting, setRequesting] = useState<LifecycleTransition | null>(null);
@@ -159,7 +162,10 @@ export function LifecycleBar({
 	const fieldLabel = (name: string) => rt.fields.find((f) => f.name === name)?.label ?? name;
 	const memberName = (id: string) => env.runtime.members.find((m) => m.id === id)?.displayName ?? 'Someone';
 
-	const canEditRecord = rt.operations.update || Boolean(rt.editableRecords?.ids.includes(row.id));
+	const isEffectiveBuilder = effectiveBuilder(env.runtime);
+	const canRequestApproval = !env.runtime.visitor && Boolean(env.runtime.currentMember);
+	const stateFieldLocked = stateField ? fieldReadOnlyReason(rt, stateField, { id: row.id }) : undefined;
+	const canEditState = canEditRecord(rt, row.id) && !stateFieldLocked;
 
 	// Build ordered stage list from the field's options (falling back to states named in transitions).
 	const stages = useMemo(() => {
@@ -211,14 +217,15 @@ export function LifecycleBar({
 		const tr = allowedByTarget.get(stage.value);
 		if (tr) {
 			const roleAllowed =
-				!tr.roles?.length || env.runtime.canBuild || tr.roles.some((r) => env.runtime.roles.includes(r));
+				!tr.roles?.length || isEffectiveBuilder || tr.roles.some((r) => env.runtime.roles.includes(r));
 			const missing = (tr.requireFields ?? []).filter((f) => isEmptyVal(row[f])).map(fieldLabel);
-			const canTrigger = Boolean(
-				(tr.approval ? !env.runtime.visitor : canEditRecord) && roleAllowed && missing.length === 0,
-			);
+			const permitted = tr.approval ? canRequestApproval : canEditState;
+			const canTrigger = Boolean(permitted && roleAllowed && missing.length === 0);
 			const actionTitle = tr.label || (tr.approval ? `Request ${stage.label}` : `Move to ${stage.label}`);
 			let hint = actionTitle;
 			if (!roleAllowed) hint = `Only ${tr.roles?.join(', ')} can move here`;
+			else if (tr.approval && !canRequestApproval) hint = 'Sign in as a workspace member to request approval';
+			else if (!tr.approval && !canEditState) hint = stateFieldLocked ?? 'You can see this record but not change it';
 			else if (missing.length) hint = `Fill in ${missing.join(', ')} first`;
 			else if (tr.approval) hint = `${actionTitle} (requires approval)`;
 
@@ -255,25 +262,50 @@ export function LifecycleBar({
 	});
 
 	const canDecide = (a: ApprovalItem) =>
-		env.runtime.canBuild ||
+		isEffectiveBuilder ||
 		(Boolean(env.runtime.currentMember) && a.approverMemberId === env.runtime.currentMember) ||
 		a.approverRoles.some((r) => env.runtime.roles.includes(r));
 
 	const canCancel = (a: ApprovalItem) =>
-		env.runtime.canBuild || (Boolean(env.runtime.currentMember) && a.requestedBy === env.runtime.currentMember);
+		isEffectiveBuilder || (Boolean(env.runtime.currentMember) && a.requestedBy === env.runtime.currentMember);
+
+	const hasAvailableStep = steps.some((s) => s.status === 'available');
+	const blockedByAccess =
+		!hasAvailableStep &&
+		allowed.some((tr) => {
+			const roleAllowed =
+				!tr.roles?.length || isEffectiveBuilder || tr.roles.some((r) => env.runtime.roles.includes(r));
+			return !roleAllowed || (!tr.approval && !canEditState);
+		});
 
 	return (
 		<div className="flex flex-col gap-3">
 			<div className="rounded-ui border border-line bg-surface px-4 py-3 shadow-ui">
 				<div className="mb-2 flex items-center justify-between gap-2">
 					<span className="text-xs font-medium text-muted">{stateField?.label ?? 'Stage'}</span>
-					{allowed.length > 0 && (
+					{hasAvailableStep ? (
 						<span className="text-xs text-muted">
-							{allowed.some((t) => t.approval)
+							{steps.some((s) => s.status === 'available' && s.requiresApproval)
 								? 'Click a dashed stage to move or request approval'
 								: 'Click a dashed stage to advance'}
 						</span>
-					)}
+					) : blockedByAccess && openAccessRequest ? (
+						<Button
+							type="button"
+							variant="link"
+							size="sm"
+							className="text-xs"
+							onClick={() =>
+								openAccessRequest({
+									reason:
+										stateFieldLocked ?? `Your current access doesn't allow advancing ${stateField?.label ?? 'stage'}.`,
+									actionLabel: `Advance ${stateField?.label ?? 'stage'}`,
+								})
+							}
+						>
+							Request access to advance
+						</Button>
+					) : null}
 				</div>
 				<StagePath steps={steps} label={`${stateField?.label ?? 'Stage'} progression`} />
 			</div>

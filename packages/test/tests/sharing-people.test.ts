@@ -250,6 +250,53 @@ describe('requests for access', () => {
 			link: `/w/${ws}/a/crm/v/deal_list?sort=amount`,
 		});
 	});
+
+	it('lets a view-only member request a higher level (edit) and upgrades them when approved', async () => {
+		const viewer = await signUp(env, 'val@example.com', 'Val Viewer');
+		await ok(maker.request('POST', admin('/members'), { email: 'val@example.com', role: 'member' }));
+		await share(['val@example.com'], { level: 'view' });
+		const company = await ok(maker.request('POST', data('/company'), { name: 'Acme Co' }));
+		const created = await ok(
+			maker.request('POST', data('/deal'), { title: 'Acme Renewal', company: company.id, amount: 5000 }),
+		);
+		// Val can read the deal, but cannot edit it yet.
+		expect((await viewer.request('GET', data(`/deal/${created.id}`))).status).toBe(200);
+		expect((await viewer.request('PATCH', data(`/deal/${created.id}`), { amount: 6000 })).status).toBe(403);
+
+		// Request context gives workspace members the available levels.
+		const ctx = await ok(viewer.request('GET', `/api/access-requests/${ws}/crm`));
+		expect(ctx.requested).toBe(false);
+		expect(ctx.levels).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ value: 'view' }),
+				expect.objectContaining({ value: 'edit', label: 'Can edit' }),
+			]),
+		);
+
+		// Val asks for Can edit access.
+		await ok(
+			viewer.request('POST', `/api/access-requests/${ws}/crm`, {
+				path: `/r/deal/${created.id}`,
+				level: 'edit',
+				note: 'Need to update deal amounts',
+			}),
+		);
+		const ctxAfter = await ok(viewer.request('GET', `/api/access-requests/${ws}/crm`));
+		expect(ctxAfter).toMatchObject({ requested: true, requestedLevel: 'edit' });
+
+		const { items } = await ok(maker.request('GET', admin('/apps/crm/access-requests')));
+		const req = items.find((r: { email: string }) => r.email === 'val@example.com');
+		expect(req).toMatchObject({
+			email: 'val@example.com',
+			requestedLevel: 'edit',
+			requestedLevelLabel: 'Can edit',
+			note: 'Need to update deal amounts',
+		});
+
+		// Approving without overriding level automatically grants the requested 'edit' level.
+		await ok(maker.request('POST', admin(`/apps/crm/access-requests/${req.id}`), { approve: true }));
+		expect((await viewer.request('PATCH', data(`/deal/${created.id}`), { amount: 6000 })).status).toBe(200);
+	});
 });
 
 describe('workspace invitations', () => {

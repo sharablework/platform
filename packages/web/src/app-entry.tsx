@@ -5,6 +5,8 @@
 import '@sharablework/ui/styles.css';
 import { ApiError, api, appSource, useAppRuntime } from '@sharablework/renderer';
 import {
+	type AccessRequestAdapter,
+	type AccessRequestContext,
 	AppLoading,
 	AppProblem,
 	AppRuntimeView,
@@ -67,6 +69,14 @@ function SharedApp() {
 		() => (runtime && !runtime.visitor ? shareAdapter(ws, app, Boolean(runtime.canBuild)) : undefined),
 		[runtime, ws, app],
 	);
+	const requestAccess = useMemo<AccessRequestAdapter | undefined>(() => {
+		if (!runtime || runtime.visitor || runtime.canBuild) return undefined;
+		const url = `/api/access-requests/${encodeURIComponent(ws)}/${encodeURIComponent(runtime.app.slug)}`;
+		return {
+			context: () => api.get<AccessRequestContext>(url),
+			send: (input) => api.post(url, input).then(() => undefined),
+		};
+	}, [runtime, ws]);
 	// The bell, for anyone signed in (members and guests); not for anonymous visitors.
 	const notifications = useMemo(() => (runtime?.signedIn ? notificationsAdapter(ws) : undefined), [runtime, ws]);
 	const needsSignIn = q.error instanceof ApiError && (q.error.status === 401 || q.error.status === 404);
@@ -85,6 +95,7 @@ function SharedApp() {
 			root={`/w/${ws}/a/${app}`}
 			homePath={runtime.visitor ? undefined : `/w/${ws}`}
 			share={share}
+			requestAccess={requestAccess}
 			notifications={notifications}
 		/>
 	);

@@ -4,6 +4,7 @@ import { Dialog as D, DropdownMenu as M, Popover as P, Tabs as T, Tooltip as Tip
 import {
 	type ComponentProps,
 	forwardRef,
+	isValidElement,
 	type ReactNode,
 	type RefObject,
 	useLayoutEffect,
@@ -169,9 +170,13 @@ export function Tooltip({
 }) {
 	const container = usePortalContainer();
 	if (!label) return <>{children}</>;
+	// Disabled native controls swallow pointer events (`disabled:pointer-events-none`), so wrap them in a span
+	// so hover tooltips still explain why an action is unavailable.
+	const isDisabled = isValidElement<{ disabled?: boolean }>(children) && Boolean(children.props.disabled);
+	const trigger = isDisabled ? <span className="inline-flex cursor-not-allowed">{children}</span> : children;
 	return (
 		<Tip.Root>
-			<Tip.Trigger asChild>{children}</Tip.Trigger>
+			<Tip.Trigger asChild>{trigger}</Tip.Trigger>
 			<Tip.Portal container={container}>
 				<Tip.Content
 					side={side}

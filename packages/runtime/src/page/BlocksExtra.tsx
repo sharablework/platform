@@ -24,8 +24,10 @@ import { IconBolt, IconClick, IconExternalLink, IconPlus } from '@tabler/icons-r
 import { useQueryClient } from '@tanstack/react-query';
 import { lazy, type ReactNode, Suspense, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
+import { AccessGate } from '../actions/AccessGate.tsx';
 import { resultWords } from '../actions/ActionButtons.tsx';
 import { useRuntimeEnv } from '../env.tsx';
+import { actionDisabledReason } from '../permissions.ts';
 import { DetailSkeleton, RecordBody } from '../record/Detail.tsx';
 
 const ActionFlowDialog = lazy(() => import('../actions/ActionFlowDialog.tsx'));
@@ -93,31 +95,70 @@ function PageActionButton({ item, size = 'sm' }: { item: PageActionItem; size?: 
 		}
 	};
 
+	const foundAction =
+		target.kind === 'action' ? (env.runtime.actions ?? []).find((a) => a.name === target.action) : undefined;
+	const disabledReason = (() => {
+		if (target.kind === 'create') {
+			const rt = env.runtime.recordTypes[target.recordType];
+			if (!rt) return "You don't have access to add these records";
+			if (!rt.operations.create) return `You don't have permission to add ${rt.pluralLabel.toLowerCase()}`;
+			return undefined;
+		}
+		if (target.kind === 'action') {
+			if (!foundAction) {
+				return env.runtime.visitor || !env.runtime.currentMember
+					? 'Sign in as a workspace member to run this action'
+					: "This action isn't available with your current access";
+			}
+			return actionDisabledReason(foundAction, env.runtime);
+		}
+		if (target.kind === 'view') {
+			return env.runtime.views[target.view] ? undefined : "You don't have access to this view";
+		}
+		if (target.kind === 'page') {
+			return env.runtime.pages[target.page] ? undefined : "You don't have access to this page";
+		}
+		return undefined;
+	})();
+
 	const onClick = () => {
+		if (disabledReason) return;
 		if (target.kind === 'view') {
 			navigate(env.viewPath(target.view));
 		} else if (target.kind === 'page') {
 			navigate(env.pagePath(target.page));
 		} else if (target.kind === 'create') {
 			navigate(env.newPath(target.recordType));
-		} else if (target.kind === 'action') {
-			const found = (env.runtime.actions ?? []).find((a) => a.name === target.action);
-			if (!found) {
-				notify(`Action '${target.action}' isn't available.`, { tone: 'warning' });
-				return;
-			}
-			if (found.screens?.length || found.inputs.length) setAsking(found);
-			else void runAction(found, {});
+		} else if (target.kind === 'action' && foundAction) {
+			if (foundAction.screens?.length || foundAction.inputs.length) setAsking(foundAction);
+			else void runAction(foundAction, {});
 		}
 	};
 
+	const btn = (
+		<Button
+			type="button"
+			variant={variant}
+			size={size}
+			disabled={Boolean(disabledReason)}
+			loading={busy}
+			onClick={onClick}
+		>
+			{target.kind === 'create' && <IconPlus className="size-3.5" />}
+			{target.kind === 'action' && <IconBolt className="size-3.5" />}
+			{item.label}
+		</Button>
+	);
+
 	return (
 		<>
-			<Button type="button" variant={variant} size={size} loading={busy} onClick={onClick}>
-				{target.kind === 'create' && <IconPlus className="size-3.5" />}
-				{target.kind === 'action' && <IconBolt className="size-3.5" />}
-				{item.label}
-			</Button>
+			{disabledReason ? (
+				<AccessGate reason={disabledReason} actionLabel={item.label}>
+					{btn}
+				</AccessGate>
+			) : (
+				btn
+			)}
 			{asking && (
 				<Suspense fallback={null}>
 					<ActionFlowDialog
@@ -165,11 +206,16 @@ export function RecordDetailBlock({ block, scope }: { block: Extract<Block, { ki
 		return <p className="text-sm text-muted">This record type isn't available to you.</p>;
 	}
 	if (!selectedId) {
+		const canChangeAny = rt.operations.update || Boolean(rt.editableRecords?.ids.length);
 		return (
 			<EmptyState
 				icon={<IconClick />}
 				title={block.emptyTitle ?? `Select a ${rt.label.toLowerCase()} to inspect`}
-				description="Click any row in the linked list to view and edit its details here."
+				description={
+					canChangeAny
+						? 'Click any row in the linked list to view and edit its details here.'
+						: 'Click any row in the linked list to view its details here.'
+				}
 				className="py-10"
 			/>
 		);

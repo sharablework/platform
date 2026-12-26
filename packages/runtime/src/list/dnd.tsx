@@ -46,6 +46,7 @@ import { useRuntimeEnv } from '../env.tsx';
 import { optionColor } from '../fields/FieldValue.tsx';
 import { isFresh, markFresh, useRecordEditor } from '../mutations.ts';
 import { usePeek, usePeekSequence } from '../peek.tsx';
+import { createFieldDisabledReason, fieldReadOnlyReason } from '../permissions.ts';
 import { recordTitle } from '../util.ts';
 import { type ModeProps, RecordCard } from './cards.tsx';
 import { cardFieldsOf } from './data.ts';
@@ -182,7 +183,18 @@ export function BoardMode({
 			keyboardCodes: { start: ['Space'], cancel: ['Escape'], end: ['Space', 'Enter'] },
 		}),
 	);
-	const canMove = rt.operations.update && field && !field.readOnly && field.updateable;
+	const canMoveRow = (rowId: string) => Boolean(field && !fieldReadOnlyReason(rt, field, { id: rowId }));
+	const canMoveAny = Boolean(
+		field &&
+			(canMoveRow('') ||
+				(rt.editableRecords?.ids.length &&
+					!field.readOnly &&
+					field.updateable &&
+					!rt.editableRecords.lockedFields.includes(field.name))),
+	);
+	const canQuickAdd = Boolean(
+		field && rt.fields[0] && !createFieldDisabledReason(rt, field) && !createFieldDisabledReason(rt, rt.fields[0]),
+	);
 	const sequence = usePeekSequence();
 	useEffect(
 		() =>
@@ -219,7 +231,7 @@ export function BoardMode({
 		setDragId(null);
 		const to = e.over?.id as string | undefined;
 		const row = rows.find((r) => r.id === e.active.id);
-		if (to === undefined || !row || (row[groupField] ?? '') === to) return;
+		if (to === undefined || !row || (row[groupField] ?? '') === to || !canMoveRow(row.id)) return;
 		const from = String(row[groupField] ?? '');
 		const wasLastInFrom = byColumn(from).length <= 1;
 		const label = columns.find((c) => c.value === to)?.label ?? 'No value';
@@ -258,7 +270,7 @@ export function BoardMode({
 					const wipLimit = wipLimits?.[col.value];
 					const overWip = wipLimit !== undefined && items.length > wipLimit;
 					return (
-						<BoardColumn key={col.value} id={col.value} label={col.label} disabled={!canMove}>
+						<BoardColumn key={col.value} id={col.value} label={col.label} disabled={!canMoveAny}>
 							<div className="mb-2 flex flex-col gap-1 px-1">
 								<div className="flex items-center justify-between gap-2">
 									<Chip color={col.color} dot>
@@ -282,7 +294,7 @@ export function BoardMode({
 								)}
 							</div>
 							<div className="flex min-h-16 flex-col gap-2">
-								{rt.operations.create && col.value !== '' && (
+								{canQuickAdd && col.value !== '' && (
 									<QuickAdd
 										open={adding === col.value}
 										onOpen={() => setAdding(col.value)}
@@ -300,7 +312,7 @@ export function BoardMode({
 									/>
 								)}
 								{items.map((row, i) => (
-									<BoardCard key={row.id} id={row.id} disabled={!canMove}>
+									<BoardCard key={row.id} id={row.id} disabled={!canMoveRow(row.id)}>
 										{(drag) => (
 											<RecordCard
 												rt={rt}
@@ -588,11 +600,20 @@ export function CalendarMode({
 				: new Date(a.getTime() + n * 7 * 86_400_000),
 		);
 	};
-	const canMove = rt.operations.update && field && !field.readOnly && field.updateable;
+	const canMoveRow = (rowId: string) => Boolean(field && !fieldReadOnlyReason(rt, field, { id: rowId }));
+	const canMoveAny = Boolean(
+		field &&
+			(canMoveRow('') ||
+				(rt.editableRecords?.ids.length &&
+					!field.readOnly &&
+					field.updateable &&
+					!rt.editableRecords.lockedFields.includes(field.name))),
+	);
+	const canQuickAdd = Boolean(field && !createFieldDisabledReason(rt, field));
 
 	const move = async (id: string, day: string) => {
 		const row = rows.find((r) => r.id === id);
-		if (!row || !field) return;
+		if (!row || !field || !canMoveRow(row.id)) return;
 		const old = String(row[dateField] ?? '');
 		const oldDay = field.type === 'date' ? old.slice(0, 10) : localIso(old);
 		if (oldDay === day) return;
@@ -625,12 +646,13 @@ export function CalendarMode({
 		}
 	};
 	const add = async (day: string) => {
-		if (!rt.operations.create || !field) return;
+		if (!canQuickAdd || !field) return;
 		const titleField = rt.fields[0];
+		const canSetTitle = titleField && titleField.name !== dateField && !createFieldDisabledReason(rt, titleField);
 		const r = await editor.create({
 			...prefillFrom(filter, env.runtime.currentMember),
 			[dateField]: field.type === 'date' ? day : new Date(`${day}T09:00:00`).toISOString(),
-			...(titleField && titleField.name !== dateField ? { [titleField.name]: `New ${rt.label.toLowerCase()}` } : {}),
+			...(canSetTitle ? { [titleField.name]: `New ${rt.label.toLowerCase()}` } : {}),
 		});
 		if (r.ok && r.row) {
 			markFresh(r.row.id);
@@ -765,7 +787,7 @@ export function CalendarMode({
 								<CalendarDay
 									key={k}
 									id={k}
-									disabled={!canMove}
+									disabled={!canMoveAny}
 									className={cn(
 										'group/day relative flex flex-col gap-1 border-line p-1.5',
 										i % 7 !== 6 && 'border-r',
@@ -787,7 +809,7 @@ export function CalendarMode({
 										>
 											{d.getUTCDate()}
 										</span>
-										{rt.operations.create && (
+										{canQuickAdd && (
 											<Tooltip
 												label={`Add on ${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })}`}
 											>
@@ -808,7 +830,7 @@ export function CalendarMode({
 											row={r}
 											rt={rt}
 											color={highlight(r)}
-											disabled={!canMove || seg === 'middle' || seg === 'end'}
+											disabled={!canMoveRow(r.id) || seg === 'middle' || seg === 'end'}
 											timeField={
 												field?.type === 'datetime' && (seg === 'single' || seg === 'start') ? dateField : undefined
 											}

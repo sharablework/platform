@@ -25,14 +25,27 @@ export function ExportButton({
 	filter,
 	search,
 	sort,
+	disabled,
+	disabledReason,
 }: {
 	base: string;
 	recordType: string;
 	filter?: Filter;
 	search?: string;
 	sort?: SortSpec[];
+	disabled?: boolean;
+	disabledReason?: string;
 }) {
 	const [busy, setBusy] = useState(false);
+	if (disabled) {
+		return (
+			<Tooltip label={disabledReason ?? "You don't have permission to export"}>
+				<Button variant="ghost" size="icon" aria-label="Export" disabled>
+					<IconDownload className="size-4" />
+				</Button>
+			</Tooltip>
+		);
+	}
 	const run = async (format: 'csv' | 'parquet') => {
 		setBusy(true);
 		try {

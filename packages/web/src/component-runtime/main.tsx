@@ -19,6 +19,10 @@ type Init = {
 	props: Record<string, unknown>;
 	record?: Record<string, unknown>;
 	params: Record<string, unknown>;
+	permissions?: {
+		recordTypes: Record<string, { create: boolean; read: boolean; update: boolean; delete: boolean }>;
+		actions: string[];
+	};
 	value?: unknown;
 	field?: Record<string, unknown>;
 	theme: {
@@ -97,6 +101,7 @@ transport.listen((data) => {
 			props: m.props ?? {},
 			record: m.record,
 			params: m.params ?? {},
+			permissions: m.permissions,
 			value: m.value,
 			field: m.field,
 			theme: m.theme ?? { colorScheme: 'light', primaryColor: 'sharable' },
@@ -150,6 +155,7 @@ function Root() {
 						props={init.props}
 						record={init.record}
 						params={init.params}
+						permissions={init.permissions}
 						value={init.value}
 						field={init.field}
 						theme={init.theme}

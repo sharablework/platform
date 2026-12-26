@@ -5,6 +5,27 @@ import { createContext, useContext } from 'react';
 import type { NotificationsAdapter } from './actions/Notifications.tsx';
 import type { ShareAdapter } from './actions/Share.tsx';
 
+export interface AccessRequestLevel {
+	value: string;
+	label: string;
+	guests: boolean;
+}
+
+export interface AccessRequestContext {
+	app: string;
+	workspace: string;
+	requested: boolean;
+	requestedLevel?: string;
+	levels?: AccessRequestLevel[];
+}
+
+export interface AccessRequestAdapter {
+	context(): Promise<AccessRequestContext>;
+	send(input: { path?: string; note?: string; level?: string }): Promise<void>;
+	/** Builder "Preview as" simulation: lets builders inspect the request dialog without writing to the database. */
+	preview?: boolean;
+}
+
 export interface RuntimeEnv {
 	runtime: AppRuntime;
 	source: RecordSource;
@@ -45,6 +66,8 @@ export interface RuntimeEnv {
 	shareRoot?: string;
 	/** Share (§11.6.3), where the host offers it: the published app, for someone signed in. */
 	share?: ShareAdapter;
+	/** Request a higher level of access from inside the app, for signed-in non-builders (or "Preview as"). */
+	requestAccess?: AccessRequestAdapter;
 	/** The bell (§11.6.7), where the host offers it: someone signed in. */
 	notifications?: NotificationsAdapter;
 }

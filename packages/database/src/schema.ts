@@ -210,6 +210,7 @@ export interface AccessRequestsTable {
 	name: string;
 	target_path: string;
 	note: string | null;
+	requested_level: string | null;
 	status: Generated<string>;
 	decided_by: string | null;
 	decided_at: NullableTimestamp;

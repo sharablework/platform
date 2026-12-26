@@ -202,19 +202,23 @@ export function accessRequestMail(o: {
 	note?: string;
 	/** Who passed the link on, when they can't answer themselves. */
 	via?: string;
+	/** When someone who already has access asks for a higher level (e.g. "Can edit" or a role label). */
+	requestedLevelLabel?: string;
 	url: string;
 }): MailMessage {
-	const subject = line(`${o.requester.name} asks to open ${o.app}`);
+	const subject = o.requestedLevelLabel
+		? line(`${o.requester.name} asks for ${o.requestedLevelLabel} access to ${o.app}`)
+		: line(`${o.requester.name} asks to open ${o.app}`);
+	const lead = o.requestedLevelLabel
+		? `${o.requester.name} (${o.requester.email}) asked for ${line(o.requestedLevelLabel)} access to ${o.app}.`
+		: `${o.requester.name} (${o.requester.email}) followed a link to ${o.app}${o.via ? ` that ${line(o.via)} passed on` : ''} and can't open it yet.`;
 	return {
 		to: o.to,
 		subject,
 		...layout({
 			heading: subject,
 			note: o.note,
-			paragraphs: [
-				`${o.requester.name} (${o.requester.email}) followed a link to ${o.app}${o.via ? ` that ${line(o.via)} passed on` : ''} and can't open it yet.`,
-				'The button shows what they asked for, with Approve and Decline. You sign in to answer.',
-			],
+			paragraphs: [lead, 'The button shows what they asked for, with Approve and Decline. You sign in to answer.'],
 			button: { label: 'Approve or decline', url: o.url },
 		}),
 		tag: 'access-request',
@@ -226,10 +230,13 @@ export function accessGrantedMail(o: {
 	to: string;
 	app: string;
 	by: string;
+	levelLabel?: string;
 	url: string;
 	brand?: MailBrand;
 }): MailMessage {
-	const subject = line(`You can open ${o.app} now`);
+	const subject = o.levelLabel
+		? line(`You have ${o.levelLabel} access to ${o.app} now`)
+		: line(`You can open ${o.app} now`);
 	return {
 		to: o.to,
 		subject,

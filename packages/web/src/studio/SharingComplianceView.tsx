@@ -106,6 +106,8 @@ interface AccessRequest {
 	email: string;
 	name: string;
 	note?: string;
+	requestedLevel?: string;
+	requestedLevelLabel?: string;
 }
 
 function problem(e: unknown): string {
@@ -432,12 +434,19 @@ export function SharingComplianceView({
 					{pendingRequests.map((r) => (
 						<Group key={r.id} justify="space-between" wrap="nowrap">
 							<div style={{ minWidth: 0 }}>
-								<Text size="sm" truncate>
-									{r.name}{' '}
-									<Text span c="dimmed">
-										({r.email})
+								<Group gap={6} wrap="wrap">
+									<Text size="sm" truncate>
+										{r.name}{' '}
+										<Text span c="dimmed">
+											({r.email})
+										</Text>
 									</Text>
-								</Text>
+									{r.requestedLevelLabel && (
+										<Badge size="xs" color="blue" variant="light">
+											Asking for {r.requestedLevelLabel}
+										</Badge>
+									)}
+								</Group>
 								{r.note && (
 									<Text size="xs" c="dimmed" lineClamp={2}>
 										“{r.note}”
@@ -446,7 +455,7 @@ export function SharingComplianceView({
 							</div>
 							<Group gap={6} wrap="nowrap">
 								<Button size="compact-sm" onClick={() => decide.mutate({ id: r.id, approve: true })}>
-									Let in
+									{r.requestedLevelLabel ? 'Approve' : 'Let in'}
 								</Button>
 								<Button size="compact-sm" variant="default" onClick={() => decide.mutate({ id: r.id, approve: false })}>
 									No

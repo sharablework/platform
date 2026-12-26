@@ -425,26 +425,34 @@ export class ApprovalsService {
 		approverMemberId: string | null,
 		approverRoles: string[],
 	): Promise<boolean> {
-		if (p.workspaceRole === 'owner' || p.workspaceRole === 'admin') return true;
-		if (approverMemberId && p.memberId === approverMemberId) return true;
+		const effectiveMemberId = p.previewAs ? p.previewAs.memberId : p.memberId;
+		const elevated = p.previewAs
+			? Boolean(p.previewAs.builder)
+			: p.workspaceRole === 'owner' || p.workspaceRole === 'admin';
+		if (elevated) return true;
+		if (approverMemberId && effectiveMemberId === approverMemberId) return true;
 		if (approverRoles.length) {
 			const callerRoles = p.previewAs?.roles ?? p.appRoles ?? [];
 			if (approverRoles.some((r) => callerRoles.includes(r))) return true;
-			// Also check app_access roles stored live for this member (`level = 'role:<name>'`).
-			const accessRow = await this.db
-				.asMember(p)
-				.run((tx) =>
-					tx
-						.selectFrom('app_access')
-						.select('level')
-						.where('app_id', '=', app.id)
-						.where('member_id', '=', p.memberId!)
-						.executeTakeFirst(),
-				);
-			const roleName = accessRow?.level?.startsWith('role:') ? accessRow.level.slice(5) : undefined;
-			if (roleName && approverRoles.includes(roleName)) return true;
+			if (!p.previewAs && p.memberId) {
+				// Also check app_access roles stored live for this member (`level = 'role:<name>'`).
+				const accessRow = await this.db
+					.asMember(p)
+					.run((tx) =>
+						tx
+							.selectFrom('app_access')
+							.select('level')
+							.where('app_id', '=', app.id)
+							.where('member_id', '=', p.memberId!)
+							.executeTakeFirst(),
+					);
+				const roleName = accessRow?.level?.startsWith('role:') ? accessRow.level.slice(5) : undefined;
+				if (roleName && approverRoles.includes(roleName)) return true;
+			}
 		}
-		if (!approverMemberId && !approverRoles.length) return isAppBuilder(p, app);
+		if (!approverMemberId && !approverRoles.length) {
+			return p.previewAs ? Boolean(p.previewAs.builder) : isAppBuilder(p, app);
+		}
 		return false;
 	}
 

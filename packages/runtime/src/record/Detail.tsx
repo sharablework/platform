@@ -6,7 +6,7 @@
 
 import type { DetailViewDef, ResolvedField, ResolvedRecordType, Section } from '@sharablework/metadata';
 import { api, type RecordRow, useRecord, useRecordHistory, viewFor, visibleFields } from '@sharablework/renderer';
-import { Button, Chip, Confirm, cn, EmptyState, Expand, Skeleton, Timeline, Tooltip } from '@sharablework/ui';
+import { Button, Chip, Confirm, cn, EmptyState, Expand, notify, Skeleton, Timeline, Tooltip } from '@sharablework/ui';
 import {
 	IconArrowBackUp,
 	IconChevronDown,
@@ -20,6 +20,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
+import { ViewOnlyBadge } from '../actions/AccessGate.tsx';
 import { ActionButtons } from '../actions/ActionButtons.tsx';
 
 const LifecycleBar = lazy(() => import('./LifecycleBar.tsx').then((m) => ({ default: m.LifecycleBar })));
@@ -35,9 +36,9 @@ import { useRuntimeEnv } from '../env.tsx';
 import { referenceLabels } from '../fields/FieldEditor.tsx';
 import { FieldValue } from '../fields/FieldValue.tsx';
 import { RichFieldEditor as FieldEditor } from '../fields/RichFieldEditor.tsx';
-import { readOnlyReason } from '../list/Grid.tsx';
 import { ListView } from '../list/ListView.tsx';
 import { useRecordEditor } from '../mutations.ts';
+import { canDeleteComment, canEditRecord, canPostComment, fieldReadOnlyReason } from '../permissions.ts';
 import { recordTitle, relativeTime } from '../util.ts';
 import { OP_WORDS } from '../words.ts';
 
@@ -135,11 +136,12 @@ export function RecordBody({
 	const titleField = 'field' in rt.display.title ? byName.get(rt.display.title.field) : undefined;
 	const list = viewFor(env.runtime, rt.name, 'list');
 	const deleted = Boolean(row.archived_at);
+	const viewOnly = !deleted && !canEditRecord(rt, row.id);
 	return (
 		<article className="flex flex-col gap-5" aria-label={recordTitle(rt, row)}>
 			<header className="flex flex-wrap items-start justify-between gap-3">
 				<div className="flex min-w-0 flex-col gap-2">
-					{titleField && !readOnlyReason(rt, titleField, row.id) && !deleted ? (
+					{titleField && !fieldReadOnlyReason(rt, titleField, { id: row.id, archived: deleted }) ? (
 						<EditableTitle rt={rt} row={row} field={titleField} compact={compact} />
 					) : (
 						<h1
@@ -149,12 +151,13 @@ export function RecordBody({
 							{recordTitle(rt, row)}
 						</h1>
 					)}
-					{(badges.length > 0 || deleted) && (
+					{(badges.length > 0 || deleted || viewOnly) && (
 						<div className="flex flex-wrap items-center gap-1.5">
 							{badges.map((f) => (
 								<FieldValue key={f.name} field={f} value={row[f.name]} record={row} />
 							))}
 							{deleted && <Chip color="red">Deleted</Chip>}
+							{viewOnly && <ViewOnlyBadge reason="You can view this record, not change it" />}
 						</div>
 					)}
 				</div>
@@ -387,7 +390,7 @@ export function InlineField({
 	const [editing, setEditing] = useState(false);
 	const [error, setError] = useState<string>();
 	const pending = useRef<{ value: unknown; display?: unknown; changed: boolean }>({ value: null, changed: false });
-	const locked = readOnlyReason(rt, field, row.id) ?? (row.archived_at ? 'Restore it to change it' : undefined);
+	const locked = fieldReadOnlyReason(rt, field, { id: row.id, archived: Boolean(row.archived_at) });
 	// Only the field that was saved tints and shows its check (§7.9.3).
 	const [saved, setSaved] = useState<number>();
 	const start = () => {
@@ -413,7 +416,7 @@ export function InlineField({
 				{field.label}
 				{locked && (
 					<Tooltip label={locked}>
-						<IconLock className="size-3 opacity-0 transition-opacity group-hover/f:opacity-100" aria-label={locked} />
+						<IconLock className="size-3 opacity-50 transition-opacity group-hover/f:opacity-100" aria-label={locked} />
 					</Tooltip>
 				)}
 			</dt>
@@ -601,34 +604,50 @@ function CommentsSection({ rt, id, label }: { rt: ResolvedRecordType; id: string
 	const qc = useQueryClient();
 	const [draftBody, setDraftBody] = useState('');
 	const endpoint = `${env.source.base}/${rt.name}/${id}/_comments`;
-	const queryKey = ['comments', env.source.key, rt.name, id];
+	const headers = env.source.as ? { 'sharable-preview-as': env.source.as } : undefined;
+	const queryKey = ['comments', env.source.key, rt.name, id, env.source.as ?? null];
+	const canComment = canPostComment(env.runtime);
 
 	const q = useQuery({
 		queryKey,
-		queryFn: () => api.get<{ items: RecordCommentItem[] }>(endpoint),
+		queryFn: () => api.get<{ items: RecordCommentItem[] }>(endpoint, { headers }),
 	});
 
 	const post = useMutation({
-		mutationFn: (body: string) => api.post<RecordCommentItem>(endpoint, { body }),
+		mutationFn: (body: string) => api.post<RecordCommentItem>(endpoint, { body }, { headers }),
 		onSuccess: () => {
 			setDraftBody('');
 			void qc.invalidateQueries({ queryKey });
 		},
+		onError: (e: unknown) => {
+			notify("Couldn't post comment", { tone: 'danger', description: e instanceof Error ? e.message : String(e) });
+		},
 	});
 
 	const remove = useMutation({
-		mutationFn: (commentId: string) => api.delete(`${endpoint}/${commentId}`),
+		mutationFn: (commentId: string) => api.delete(`${endpoint}/${commentId}`, { headers }),
 		onSuccess: () => {
 			void qc.invalidateQueries({ queryKey });
+		},
+		onError: (e: unknown) => {
+			notify("Couldn't delete comment", { tone: 'danger', description: e instanceof Error ? e.message : String(e) });
 		},
 	});
 
 	const items = q.data?.items ?? [];
 	const submit = () => {
+		if (!canComment) return;
 		const trimmed = draftBody.trim();
 		if (!trimmed || post.isPending) return;
 		post.mutate(trimmed);
 	};
+
+	const postBtn = (
+		<Button size="sm" onClick={submit} disabled={!canComment || !draftBody.trim() || post.isPending}>
+			<IconSend className="size-3.5" />
+			Post
+		</Button>
+	);
 
 	return (
 		<section className="rounded-ui border border-line bg-surface p-5 shadow-ui">
@@ -645,35 +664,44 @@ function CommentsSection({ rt, id, label }: { rt: ResolvedRecordType; id: string
 			) : (
 				<div className="space-y-3">
 					{items.length === 0 ? (
-						<p className="text-sm text-muted">No comments yet. Mention teammates with @email.</p>
+						<p className="text-sm text-muted">
+							{canComment ? 'No comments yet. Mention teammates with @email.' : 'No comments yet.'}
+						</p>
 					) : (
 						<ul className="space-y-3">
-							{items.map((c) => (
-								<li key={c.id} className="group rounded-control border border-line bg-subtle/40 px-3.5 py-2.5">
-									<div className="mb-1 flex items-center justify-between gap-2 text-xs text-muted">
-										<span className="font-medium text-ink">{c.authorName}</span>
-										<div className="flex items-center gap-2">
-											<time dateTime={c.createdAt} title={new Date(c.createdAt).toLocaleString()}>
-												{relativeTime(c.createdAt)}
-											</time>
-											<button
-												type="button"
-												aria-label="Delete comment"
-												onClick={() => remove.mutate(c.id)}
-												className="opacity-0 transition-opacity hover:text-danger group-hover:opacity-100 focus:opacity-100"
-											>
-												<IconTrash className="size-3.5" />
-											</button>
+							{items.map((c) => {
+								const allowDelete = canDeleteComment(c.authorMemberId, env.runtime);
+								return (
+									<li key={c.id} className="group rounded-control border border-line bg-subtle/40 px-3.5 py-2.5">
+										<div className="mb-1 flex items-center justify-between gap-2 text-xs text-muted">
+											<span className="font-medium text-ink">{c.authorName}</span>
+											<div className="flex items-center gap-2">
+												<time dateTime={c.createdAt} title={new Date(c.createdAt).toLocaleString()}>
+													{relativeTime(c.createdAt)}
+												</time>
+												{allowDelete && (
+													<button
+														type="button"
+														aria-label="Delete comment"
+														disabled={remove.isPending}
+														onClick={() => remove.mutate(c.id)}
+														className="opacity-0 transition-opacity hover:text-danger disabled:opacity-40 group-hover:opacity-100 focus:opacity-100"
+													>
+														<IconTrash className="size-3.5" />
+													</button>
+												)}
+											</div>
 										</div>
-									</div>
-									<p className="whitespace-pre-wrap text-sm text-ink">{c.body}</p>
-								</li>
-							))}
+										<p className="whitespace-pre-wrap text-sm text-ink">{c.body}</p>
+									</li>
+								);
+							})}
 						</ul>
 					)}
 					<div className="flex items-end gap-2 pt-1">
 						<textarea
 							rows={2}
+							disabled={!canComment}
 							value={draftBody}
 							onChange={(e) => setDraftBody(e.target.value)}
 							onKeyDown={(e) => {
@@ -682,13 +710,14 @@ function CommentsSection({ rt, id, label }: { rt: ResolvedRecordType; id: string
 									submit();
 								}
 							}}
-							placeholder="Write a comment… (mention with @email, ⌘Enter to send)"
-							className="min-h-[60px] flex-1 resize-y rounded-control border border-line bg-canvas px-3 py-2 text-sm text-ink outline-none placeholder:text-muted focus:border-accent focus:ring-2 focus:ring-ring/25"
+							placeholder={
+								canComment
+									? 'Write a comment… (mention with @email, ⌘Enter to send)'
+									: 'Sign in as a workspace member to post comments'
+							}
+							className="min-h-[60px] flex-1 resize-y rounded-control border border-line bg-canvas px-3 py-2 text-sm text-ink outline-none placeholder:text-muted focus:border-accent focus:ring-2 focus:ring-ring/25 disabled:cursor-not-allowed disabled:bg-subtle disabled:opacity-60"
 						/>
-						<Button size="sm" onClick={submit} disabled={!draftBody.trim() || post.isPending}>
-							<IconSend className="size-3.5" />
-							Post
-						</Button>
+						{canComment ? postBtn : <Tooltip label="Sign in as a workspace member to post comments">{postBtn}</Tooltip>}
 					</div>
 				</div>
 			)}
