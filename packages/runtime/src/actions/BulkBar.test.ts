@@ -38,10 +38,29 @@ describe('bulk actions on a list', () => {
 			rt({ update: true, delete: false }, [
 				{ name: 'total', computed: true },
 				{ name: 'code', unique: true },
+				{ name: 'created_tag', updateable: false },
 			]),
 			[],
 		);
 		expect(o).toEqual({ edit: false, delete: false, actions: [] });
 		expect(anyBulk(o)).toBe(false);
+	});
+
+	it('excludes bulk actions the person lacks permission to run when runtime is provided', () => {
+		const viewOnly = rt({ update: false, delete: false });
+		const guardedActions = [
+			{
+				name: 'mark_won',
+				recordType: 'deal',
+				bulk: true,
+				capabilities: { data: { deal: ['read' as const, 'update' as const] } },
+			},
+			{ name: 'summarize', recordType: 'deal', bulk: true, capabilities: { data: { deal: ['read' as const] } } },
+		];
+		const o = bulkOptions({}, viewOnly, guardedActions, {
+			recordTypes: { deal: viewOnly },
+			currentMember: 'mem_1',
+		});
+		expect(o).toEqual({ edit: false, delete: false, actions: ['summarize'] });
 	});
 });

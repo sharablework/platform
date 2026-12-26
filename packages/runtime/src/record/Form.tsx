@@ -6,6 +6,7 @@
 import type { FormViewDef, ResolvedField, ResolvedRecordType } from '@sharablework/metadata';
 import { ApiError, api, type RecordRow, toFormValues, useRecord, useRecordForm, viewFor } from '@sharablework/renderer';
 import {
+	Alert,
 	Appear,
 	Button,
 	celebrate,
@@ -15,10 +16,11 @@ import {
 	seriesColors,
 	shake,
 	sparkle,
+	Tooltip,
 	useMotionSettings,
 	useTheme,
 } from '@sharablework/ui';
-import { IconCheck } from '@tabler/icons-react';
+import { IconCheck, IconLock } from '@tabler/icons-react';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { DesignHandle, InspectHandle } from '../DesignHandle.tsx';
@@ -27,6 +29,7 @@ import { referenceLabels } from '../fields/FieldEditor.tsx';
 import { FieldValue } from '../fields/FieldValue.tsx';
 import { RichFieldEditor as FieldEditor } from '../fields/RichFieldEditor.tsx';
 import { type EditResult, markFresh, useRecordEditor } from '../mutations.ts';
+import { canEditRecord } from '../permissions.ts';
 import { recordTitle } from '../util.ts';
 import { DetailSkeleton, fieldsSections } from './Detail.tsx';
 
@@ -75,9 +78,15 @@ function RecordForm({ rt, row }: { rt: ResolvedRecordType; row?: RecordRow }) {
 	const env = useRuntimeEnv();
 	const navigate = useNavigate();
 	const mode = row ? 'edit' : 'create';
+	const canSubmit = mode === 'create' ? rt.operations.create : canEditRecord(rt, row?.id);
+	const submitDisabledReason = canSubmit
+		? undefined
+		: mode === 'create'
+			? `You have view-only access and can't add ${rt.pluralLabel.toLowerCase()}.`
+			: `You have view-only access and can't change this ${rt.label.toLowerCase()}.`;
 	const formView = viewFor(env.runtime, rt.name, 'form')?.view as FormViewDef | undefined;
 	const initial = useMemo(() => toFormValues(rt, row), [rt, row]);
-	const form = useRecordForm(rt, mode, initial, env.runtime.timeZone);
+	const form = useRecordForm(rt, mode, initial, env.runtime.timeZone, { recordId: row?.id });
 	const editor = useRecordEditor(rt, formView?.name);
 	const [busy, setBusy] = useState(false);
 	const byName = new Map(rt.fields.map((f) => [f.name, f]));
@@ -113,6 +122,7 @@ function RecordForm({ rt, row }: { rt: ResolvedRecordType; row?: RecordRow }) {
 
 	const submit = async (e: FormEvent) => {
 		e.preventDefault();
+		if (!canSubmit) return;
 		if (stepped && step < last) return next();
 		if (stepped) {
 			const bad = stepFields.findIndex((names) => !form.check(names));
@@ -176,6 +186,19 @@ function RecordForm({ rt, row }: { rt: ResolvedRecordType; row?: RecordRow }) {
 		const s = form.states.get(f.name);
 		if (!s?.visible) return null;
 		if (!s.editable) {
+			if (!canSubmit) {
+				if (mode === 'create' && !f.createable) return null;
+				return (
+					<FieldEditor
+						field={f}
+						value={form.values[f.name]}
+						onChange={() => {}}
+						disabled
+						required={s.required}
+						labels={row ? referenceLabels(row[f.name]) : undefined}
+					/>
+				);
+			}
 			if (mode === 'create') return null;
 			return (
 				<div className="flex flex-col gap-1.5">
@@ -197,6 +220,21 @@ function RecordForm({ rt, row }: { rt: ResolvedRecordType; row?: RecordRow }) {
 	};
 
 	const titleOf = (i: number) => sections[i]?.label || `Step ${i + 1}`;
+	const submitLabel = formView?.submitLabel ?? (row ? 'Save changes' : `Add ${rt.label.toLowerCase()}`);
+	const submitButton = (
+		<Button
+			type="submit"
+			variant="primary"
+			disabled={!canSubmit}
+			loading={busy}
+			data-inspect-action={formView ? `view:${formView.name}` : `recordType:${rt.name}`}
+			data-inspect-label={submitLabel}
+			data-inspect-role="Submit button"
+			data-inspect-focus="submit-button"
+		>
+			{submitLabel}
+		</Button>
+	);
 	return (
 		<form ref={formRef} onSubmit={submit} className="mx-auto flex w-full max-w-3xl flex-col gap-5" noValidate>
 			<div className="flex items-start justify-between gap-3">
@@ -211,6 +249,14 @@ function RecordForm({ rt, row }: { rt: ResolvedRecordType; row?: RecordRow }) {
 					/>
 				</div>
 			</div>
+			{submitDisabledReason && (
+				<Alert
+					tone="info"
+					icon={<IconLock className="size-4 shrink-0" />}
+					title="View-only access"
+					description={submitDisabledReason}
+				/>
+			)}
 			{form.formError && (
 				<p
 					role="alert"
@@ -310,18 +356,10 @@ function RecordForm({ rt, row }: { rt: ResolvedRecordType; row?: RecordRow }) {
 					<Button variant="primary" onClick={next}>
 						Next
 					</Button>
+				) : submitDisabledReason ? (
+					<Tooltip label={submitDisabledReason}>{submitButton}</Tooltip>
 				) : (
-					<Button
-						type="submit"
-						variant="primary"
-						loading={busy}
-						data-inspect-action={formView ? `view:${formView.name}` : `recordType:${rt.name}`}
-						data-inspect-label={formView?.submitLabel ?? (row ? 'Save changes' : `Add ${rt.label.toLowerCase()}`)}
-						data-inspect-role="Submit button"
-						data-inspect-focus="submit-button"
-					>
-						{formView?.submitLabel ?? (row ? 'Save changes' : `Add ${rt.label.toLowerCase()}`)}
-					</Button>
+					submitButton
 				)}
 				<Button variant="ghost" onClick={() => navigate(-1)}>
 					Cancel
@@ -383,6 +421,7 @@ export function PageForm({ page, formView, title }: { page: string; formView: st
 			rt={rt}
 			view={view}
 			title={title}
+			allowCreate={Boolean(shared)}
 			submit={async (values) => {
 				if (shared) {
 					const r = await api.post<{ message: string }>(`${env.source.base}/_forms/${page}/${formView}`, { values });
@@ -399,24 +438,35 @@ function PageFormBody({
 	rt,
 	view,
 	title,
+	allowCreate,
 	submit,
 	onDone,
 }: {
 	rt: ResolvedRecordType;
 	view: FormViewDef;
 	title?: string;
+	allowCreate?: boolean;
 	submit: (values: Record<string, unknown>) => Promise<string | undefined>;
 	onDone: (message?: string) => void;
 }) {
 	const env = useRuntimeEnv();
+	const canSubmit = Boolean(allowCreate) || rt.operations.create;
+	const disabledReason = canSubmit
+		? undefined
+		: `You have view-only access and can't add ${rt.pluralLabel.toLowerCase()}.`;
 	const initial = useMemo(() => toFormValues(rt, undefined), [rt]);
-	const form = useRecordForm(rt, 'create', initial, env.runtime.timeZone);
+	const form = useRecordForm(rt, 'create', initial, env.runtime.timeZone, { allowCreate });
 	const editor = useRecordEditor(rt);
 	const [busy, setBusy] = useState(false);
 	const formRef = useRef<HTMLFormElement>(null);
 	const byName = new Map(rt.fields.map((f) => [f.name, f]));
 	const cells = view.sections.flatMap((s) =>
 		s.kind === 'fields' ? s.layout.rows.flatMap((r) => r.cells.flatMap((c) => (c.field ? [c] : []))) : [],
+	);
+	const submitBtn = (
+		<Button type="submit" variant="primary" disabled={!canSubmit} loading={busy} size="lg">
+			{view.submitLabel ?? 'Send'}
+		</Button>
 	);
 	return (
 		<form
@@ -425,6 +475,7 @@ function PageFormBody({
 			className="flex flex-col gap-5 rounded-ui border border-line bg-surface p-5 shadow-ui"
 			onSubmit={async (e) => {
 				e.preventDefault();
+				if (!canSubmit) return;
 				if (!form.check()) {
 					shakeInvalid(formRef.current);
 					return;
@@ -446,6 +497,14 @@ function PageFormBody({
 			}}
 		>
 			{(title ?? view.label) && <h2 className="text-base font-semibold">{title ?? view.label}</h2>}
+			{disabledReason && (
+				<Alert
+					tone="info"
+					icon={<IconLock className="size-4 shrink-0" />}
+					title="View-only access"
+					description={disabledReason}
+				/>
+			)}
 			{form.formError && (
 				<p role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-sm font-medium text-danger-text">
 					{form.formError}
@@ -455,7 +514,8 @@ function PageFormBody({
 				{cells.map((c, i) => {
 					const f = c.field ? byName.get(c.field) : undefined;
 					const s = f ? form.states.get(f.name) : undefined;
-					if (!f || !s?.visible || !s.editable) return null;
+					if (!f || !s?.visible) return null;
+					if (!s.editable && (canSubmit || !f.createable)) return null;
 					return (
 						<div
 							key={c.field}
@@ -467,6 +527,7 @@ function PageFormBody({
 								field={f}
 								value={form.values[f.name]}
 								onChange={(v) => form.setValue(f.name, v)}
+								disabled={!s.editable}
 								required={s.required}
 								error={s.error}
 							/>
@@ -474,11 +535,7 @@ function PageFormBody({
 					);
 				})}
 			</div>
-			<div>
-				<Button type="submit" variant="primary" loading={busy} size="lg">
-					{view.submitLabel ?? 'Send'}
-				</Button>
-			</div>
+			<div>{disabledReason ? <Tooltip label={disabledReason}>{submitBtn}</Tooltip> : submitBtn}</div>
 		</form>
 	);
 }

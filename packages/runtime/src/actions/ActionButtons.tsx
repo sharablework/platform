@@ -5,11 +5,12 @@
  */
 
 import { ApiError, type AppRuntime, api } from '@sharablework/renderer';
-import { Button, notify } from '@sharablework/ui';
+import { Button, notify, Tooltip } from '@sharablework/ui';
 import { IconBolt } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useState } from 'react';
 import { useRuntimeEnv } from '../env.tsx';
+import { actionDisabledReason } from '../permissions.ts';
 
 const ActionFlowDialog = lazy(() => import('./ActionFlowDialog.tsx'));
 
@@ -82,26 +83,38 @@ export function ActionButtons({
 	};
 	return (
 		<>
-			{actions.map((a) => (
-				<Button
-					key={a.name}
-					variant="secondary"
-					size={size}
-					loading={busy === a.name}
-					data-inspect-action={`function:${a.name}`}
-					data-inspect-label={a.label}
-					data-inspect-role="Action button"
-					data-inspect-focus="action"
-					onClick={() => {
-						if (a.screens?.length || a.inputs.length) {
-							setAsking(a);
-						} else void run(a, {});
-					}}
-				>
-					<IconBolt className="size-4 text-accent" />
-					{a.label}
-				</Button>
-			))}
+			{actions.map((a) => {
+				const disabledReason = actionDisabledReason(a, env.runtime, { id, ids });
+				const btn = (
+					<Button
+						key={a.name}
+						variant="secondary"
+						size={size}
+						disabled={Boolean(disabledReason)}
+						loading={busy === a.name}
+						data-inspect-action={`function:${a.name}`}
+						data-inspect-label={a.label}
+						data-inspect-role="Action button"
+						data-inspect-focus="action"
+						onClick={() => {
+							if (disabledReason) return;
+							if (a.screens?.length || a.inputs.length) {
+								setAsking(a);
+							} else void run(a, {});
+						}}
+					>
+						<IconBolt className="size-4 text-accent" />
+						{a.label}
+					</Button>
+				);
+				return disabledReason ? (
+					<Tooltip key={a.name} label={disabledReason}>
+						{btn}
+					</Tooltip>
+				) : (
+					btn
+				);
+			})}
 			{asking && (
 				<Suspense fallback={null}>
 					<ActionFlowDialog

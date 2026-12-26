@@ -58,6 +58,7 @@ export function useRecordForm(
 	mode: FormMode,
 	initial: Record<string, unknown>,
 	timeZone = 'UTC',
+	opts?: { recordId?: string; allowCreate?: boolean },
 ) {
 	const [values, setValues] = useState<Record<string, unknown>>(initial);
 	const [touched, setTouched] = useState<Set<string>>(new Set());
@@ -68,11 +69,18 @@ export function useRecordForm(
 
 	const states = useMemo(() => {
 		const map = new Map<string, FieldState>();
+		const recordId = opts?.recordId;
+		const allowCreate = Boolean(opts?.allowCreate);
+		const sharedEdit = Boolean(recordId && rt.editableRecords?.ids.includes(recordId));
+		const canCreate = allowCreate || rt.operations.create;
+		const canUpdate = rt.operations.update || sharedEdit;
 		for (const f of rt.fields) {
 			const visible = f.visibleWhen ? Boolean(evaluateIn('visibility', f.visibleWhen, vars, { timeZone })) : true;
 			const required =
 				f.required || (f.requiredWhen ? Boolean(evaluateIn('visibility', f.requiredWhen, vars, { timeZone })) : false);
-			const editable = mode === 'create' ? f.createable : f.updateable;
+			const lockedByGrant =
+				sharedEdit && !rt.operations.update && Boolean(rt.editableRecords?.lockedFields.includes(f.name));
+			const editable = mode === 'create' ? canCreate && f.createable : canUpdate && f.updateable && !lockedByGrant;
 			map.set(f.name, { field: f, visible, required, editable });
 		}
 		for (const e of serverErrors) {
@@ -80,7 +88,7 @@ export function useRecordForm(
 			if (s && !s.error) s.error = e.message;
 		}
 		return map;
-	}, [rt, vars, mode, serverErrors, timeZone]);
+	}, [rt, vars, mode, serverErrors, timeZone, opts?.recordId, opts?.allowCreate]);
 
 	const setValue = useCallback((name: string, value: unknown) => {
 		setValues((v) => ({ ...v, [name]: value }));

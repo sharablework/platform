@@ -31,6 +31,17 @@ export { useRendered } from './fields/renderers.ts';
 export { ListView } from './list/ListView.tsx';
 export { Markdown } from './page/Markdown.tsx';
 export { PageView } from './page/PageView.tsx';
+export {
+	actionDisabledReason,
+	canDeleteComment,
+	canEditRecord,
+	canExportRecords,
+	canPostComment,
+	createFieldDisabledReason,
+	effectiveBuilder,
+	fieldReadOnlyReason,
+	isViewOnlyRecordType,
+} from './permissions.ts';
 export { DetailView, RecordBody } from './record/Detail.tsx';
 export { FormView } from './record/Form.tsx';
 export { AppLoading, AppProblem, AppRuntimeView } from './shell/AppRuntimeView.tsx';

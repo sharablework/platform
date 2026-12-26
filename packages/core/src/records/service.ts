@@ -2047,10 +2047,11 @@ export class RecordsService {
 							errors.push({ path: stateField, code: 'approval_required', message: msg });
 						} else {
 							if (transition.roles?.length && !isApproving) {
-								const elevated =
-									p?.workspaceRole === 'owner' ||
-									p?.workspaceRole === 'admin' ||
-									(ctx.app && isAppBuilder(p!, ctx.app));
+								const elevated = p?.previewAs
+									? Boolean(p.previewAs.builder)
+									: p?.workspaceRole === 'owner' ||
+										p?.workspaceRole === 'admin' ||
+										(ctx.app && isAppBuilder(p!, ctx.app));
 								const callerRoles = p?.previewAs?.roles ?? p?.appRoles ?? [];
 								if (!elevated && !transition.roles.some((r) => callerRoles.includes(r))) {
 									const msg = `Only ${transition.roles.join(' or ')} can move this to '${nextState}'.`;

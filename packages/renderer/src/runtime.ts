@@ -60,10 +60,13 @@ export interface AppRuntime {
 		bulk: boolean;
 		inputs: ActionInput[];
 		screens?: FlowScreen[];
+		runAs?: 'app' | 'invoker';
+		capabilities?: { data?: Record<string, ('read' | 'create' | 'update' | 'delete')[]> };
 	}[];
 	currentMember?: string;
 	appRoles?: { name: string; label: string }[];
 	previewAs?: string;
+	previewAsBuilder?: boolean;
 	/** Forms on pages shared on their own (public forms), by form view: what the form may write. */
 	forms?: Record<string, { recordType: ResolvedRecordType; view: ResolvedView; page: string }>;
 	/** Someone outside the workspace (a guest, or not signed in). */

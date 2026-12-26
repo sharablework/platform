@@ -14,12 +14,13 @@ import {
 	type SortSpec,
 } from '@sharablework/metadata';
 import type { RecordRow } from '@sharablework/renderer';
-import { Button, EmptyState, SearchInput, TabBar } from '@sharablework/ui';
+import { Button, Chip, EmptyState, SearchInput, TabBar, Tooltip } from '@sharablework/ui';
 import {
 	IconCalendar,
 	IconFilterOff,
 	IconLayoutCards,
 	IconLayoutKanban,
+	IconLock,
 	IconPlus,
 	IconSitemap,
 	IconTable,
@@ -30,6 +31,7 @@ import { useNavigate } from 'react-router';
 import { formatSort, parseSort, sameSort, useAddress } from '../address.ts';
 import { DesignHandle, InspectHandle } from '../DesignHandle.tsx';
 import { useRuntimeEnv } from '../env.tsx';
+import { canExportRecords, isViewOnlyRecordType } from '../permissions.ts';
 import { arrange, useColumnPrefs } from './columns.ts';
 import { cardFieldsOf } from './data.ts';
 import { Grid } from './Grid.tsx';
@@ -191,6 +193,14 @@ export function ListView({
 			<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
 				<div className="flex min-w-0 items-center gap-2">
 					<h2 className={embedded ? 'text-base font-semibold' : 'ui-title'}>{title ?? view.label}</h2>
+					{!embedded && isViewOnlyRecordType(rt) && (
+						<Tooltip label="You can see these, not change them">
+							<Chip color="slate">
+								<IconLock className="size-3" aria-hidden />
+								View only
+							</Chip>
+						</Tooltip>
+					)}
 					{/* On a page, the block's settings cover the list (design mode's grid), so it has no handle of its own. */}
 					{!embedded && <DesignHandle target={{ kind: 'list', view: view.name }} label="Edit list" />}
 					{!embedded && <InspectHandle blockRef={`view:${view.name}`} label={title ?? view.label} />}
@@ -234,7 +244,15 @@ export function ListView({
 					/>
 					{!embedded && !env.source.base.startsWith('/api/admin/') && !phone && (
 						<Suspense fallback={null}>
-							<ExportButton base={env.source.base} recordType={rt.name} filter={filter} search={search} sort={sort} />
+							<ExportButton
+								base={env.source.base}
+								recordType={rt.name}
+								filter={filter}
+								search={search}
+								sort={sort}
+								disabled={!canExportRecords(env.runtime)}
+								disabledReason="Sign in as a workspace member to export"
+							/>
 						</Suspense>
 					)}
 					{view.headerActions?.length ? (

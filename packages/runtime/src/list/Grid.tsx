@@ -71,6 +71,7 @@ const BulkBar = lazy(() => import('../actions/BulkBar.tsx').then((m) => ({ defau
 
 import { changedAt, isFresh, useRecordEditor } from '../mutations.ts';
 import { usePeek, usePeekSequence } from '../peek.tsx';
+import { createFieldDisabledReason, fieldReadOnlyReason } from '../permissions.ts';
 import { recordTitle } from '../util.ts';
 import { count, TOTAL_WORDS } from '../words.ts';
 import { arrange, defaultWidth, useColumnPrefs } from './columns.ts';
@@ -83,16 +84,7 @@ type Column = ResolvedField & { width?: number; pinned?: boolean };
  * record shared with them to change (§11.6.3), though not the rest, and not who it belongs to.
  */
 export function readOnlyReason(rt: ResolvedRecordType, f: ResolvedField, id?: string): string | undefined {
-	if (f.mask) return "Hidden by your organisation's data rules";
-	if (f.formula || f.computed) return 'Worked out automatically';
-	if (f.unavailable) return `${f.unavailable}: it can't be set here`;
-	const shared = Boolean(id && rt.editableRecords?.ids.includes(id));
-	if (!rt.operations.update && !shared) return 'You can see these but not change them';
-	if (shared && !rt.operations.update && rt.editableRecords?.lockedFields.includes(f.name))
-		return 'Shared with you: who it belongs to stays as it is';
-	if (f.readOnly || !f.updateable) return "This can't be changed here";
-	if (f.type === 'json' || f.type === 'file') return 'Open the record to change this';
-	return undefined;
+	return fieldReadOnlyReason(rt, f, { id, inGrid: true });
 }
 
 /** Values a "new row" starts with: whatever the list's filter fixes (status = open, owner = me). */
@@ -224,7 +216,7 @@ export function Grid({
 	const rt = resolved.recordType;
 	const view = resolved.view as ListViewDef;
 	// Ticked rows, for bulk actions (full-page lists only; embedded dashboard tables stay compact).
-	const bulk = bulkOptions(view, rt, env.runtime.actions ?? []);
+	const bulk = bulkOptions(view, rt, env.runtime.actions ?? [], env.runtime);
 	const canTick = !embedded && anyBulk(bulk);
 	const [ticked, setTicked] = useState<Set<string>>(new Set());
 	const editor = useRecordEditor(rt, view.name);
@@ -247,7 +239,7 @@ export function Grid({
 	const { prefs, update } = useColumnPrefs(`${env.prefsKey}:${view.name}:columns`);
 	const all = (resolved.columns ?? []) as Column[];
 	const { visible: columns } = useMemo(() => arrange(all, prefs), [all, prefs]);
-	const canCreate = rt.operations.create && Boolean(columns[0]) && !readOnlyReason(rt, columns[0]);
+	const canCreate = Boolean(columns[0]) && !createFieldDisabledReason(rt, columns[0]);
 	const grouped = useMemo(
 		() => buildGridItems(rawRows, groupField, collapsedGroups, totals, canCreate),
 		[rawRows, groupField, collapsedGroups, totals, canCreate],

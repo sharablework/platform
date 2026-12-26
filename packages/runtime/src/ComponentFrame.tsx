@@ -8,6 +8,7 @@ import { notify, themeVars, useTheme } from '@sharablework/ui';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useRuntimeEnv } from './env.tsx';
+import { actionDisabledReason } from './permissions.ts';
 
 type Capabilities = { data?: Record<string, string[]>; actions?: string[] };
 
@@ -106,6 +107,10 @@ export function ComponentFrame({
 			if (m?.ul !== 1) return;
 			if (m.type === 'ready') {
 				const i = init.current;
+				const permissions = {
+					recordTypes: Object.fromEntries(Object.entries(env.runtime.recordTypes).map(([k, rt]) => [k, rt.operations])),
+					actions: (env.runtime.actions ?? []).filter((a) => !actionDisabledReason(a, env.runtime)).map((a) => a.name),
+				};
 				frame.current.contentWindow?.postMessage(
 					{
 						ul: 1,
@@ -113,6 +118,7 @@ export function ComponentFrame({
 						props: i.props ?? {},
 						record: i.record,
 						params: i.params ?? {},
+						permissions,
 						...(i.field ? { field: i.field, value: i.value ?? null } : {}),
 						// The app's theme (§7.10) as the same variables the app uses, so a custom block looks native.
 						theme: {
