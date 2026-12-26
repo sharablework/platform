@@ -31,7 +31,7 @@
 		"@sharablework/platform-local": "workspace:*",
 		"@sharablework/slack": "workspace:*",
 		"better-auth": "^1.7.14",
-		"hono": "^4.13.16",
+		"hono": "^4.13.26",
 		"pg": "^8.16.0",
 		"stripe": "^23.4.0",
 		"yaml": "^2.9.1",
