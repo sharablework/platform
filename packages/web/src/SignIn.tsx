@@ -21,6 +21,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { SchemeLogoMark } from './brand/Logo.tsx';
+import { trackGrowthEvent } from './growth-telemetry.ts';
 import { describePendingPlan, type PendingPlanIntent, readPendingPlan } from './pending-plan.ts';
 import { readPendingPrompt } from './pending-prompt.ts';
 
@@ -195,6 +196,12 @@ export function SignIn({
 		setError(undefined);
 		try {
 			await api.post('/api/auth/sign-in/magic-link', { email, callbackURL: window.location.href });
+			trackGrowthEvent('auth_signup_submitted', {
+				method: 'magic_link',
+				mode,
+				has_idea: Boolean(idea),
+				plan: plan?.plan,
+			});
 			setByEmail('link');
 		} catch (err) {
 			setError(err instanceof ApiError ? (err.problem.detail ?? "Couldn't send the link.") : "Couldn't send the link.");
@@ -221,6 +228,12 @@ export function SignIn({
 		setError(undefined);
 		try {
 			await api.post('/api/auth/sign-in/email-otp', { email, otp: code.trim() });
+			trackGrowthEvent('auth_signup_submitted', {
+				method: 'email_otp',
+				mode,
+				has_idea: Boolean(idea),
+				plan: plan?.plan,
+			});
 			await qc.invalidateQueries({ queryKey: ['me'] });
 		} catch {
 			setError("That code didn't work. Check it, or ask for a new one.");
@@ -244,6 +257,14 @@ export function SignIn({
 							name: name || email.split('@')[0],
 							oauth_query,
 						});
+			if (mode === 'up') {
+				trackGrowthEvent('auth_signup_submitted', {
+					method: 'password',
+					mode,
+					has_idea: Boolean(idea),
+					plan: plan?.plan,
+				});
+			}
 			// In an MCP client's sign-in, the server continues the authorization and says where to go next.
 			if (oauth && r?.url) {
 				window.location.assign(r.url);

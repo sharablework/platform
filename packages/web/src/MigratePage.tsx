@@ -35,6 +35,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router';
+import { trackGrowthEvent } from './growth-telemetry.ts';
 import { clearPendingHandoff, readPendingHandoff, readQueryHandoff } from './pending-handoff.ts';
 import { canBuild, useMe } from './session.tsx';
 import { TopBreadcrumb, WorkspaceLogoLink, WorkspaceNav } from './WorkspaceChrome.tsx';
@@ -128,6 +129,18 @@ export function MigratePage() {
 				if (res.blueprint.appName) setAppName(res.blueprint.appName);
 				if (res.blueprint.supabaseUrl) setSupabaseUrl(res.blueprint.supabaseUrl);
 				setSelectedTables(res.blueprint.tables.map((t) => t.nativeName));
+				trackGrowthEvent(
+					'scanner_handoff_landed',
+					{
+						platform: res.blueprint.platform,
+						table_count: res.blueprint.tables.length,
+						grade: res.blueprint.scanSummary?.grade,
+						score: res.blueprint.scanSummary?.score,
+						critical_count: res.blueprint.scanSummary?.critical,
+						high_count: res.blueprint.scanSummary?.high,
+					},
+					me.data?.user.id,
+				);
 				clearPendingHandoff();
 			})
 			.catch(() => {
@@ -171,6 +184,16 @@ export function MigratePage() {
 				audience,
 			});
 			setExecuted(res);
+			trackGrowthEvent(
+				'scanner_migration_completed',
+				{
+					platform: res.blueprint.platform,
+					installed_table_count: res.installedTables.length,
+					audience,
+					from_handoff: Boolean(handoffToken),
+				},
+				me.data?.user.id,
+			);
 		} catch (err) {
 			setError(err instanceof Error ? err.message : 'Migration failed.');
 		} finally {

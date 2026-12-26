@@ -5,6 +5,7 @@ import { ApiError, api } from '@sharablework/renderer';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { syncAuthHint } from './auth-hint.ts';
 import type { WorkspaceSurround } from './brand/surround.ts';
+import { identifyGrowthUser } from './growth-telemetry.ts';
 
 export interface Me {
 	user: { id: string; name: string; email: string };
@@ -26,6 +27,7 @@ export function useMe() {
 			try {
 				const me = await api.get<Me>('/api/me');
 				syncAuthHint(true);
+				identifyGrowthUser(me);
 				return me;
 			} catch (e) {
 				if (e instanceof ApiError && e.status === 401) {
