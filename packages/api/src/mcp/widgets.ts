@@ -48,12 +48,23 @@ export function widgetOnlyToolMeta(): Record<string, unknown> {
 	return { ui: { visibility: ['app'] }, 'openai/widgetAccessible': true, 'openai/visibility': 'private' };
 }
 
-function resourceMeta(): Record<string, unknown> {
+const WIDGET_DESCRIPTIONS: Record<WidgetName, string> = {
+	page: 'Complete interactive Sharable dashboard already rendered above for the user with all KPI cards, charts, tables, filters, and live record lists. Do not redraw or duplicate its KPI cards, charts, or tables in your reply — write only a brief 1–2 sentence summary or offer next steps.',
+	'record-list':
+		'Interactive Sharable record list already rendered above for the user (table, cards, board, search, filters, and inline detail view). Do not repeat the full table in your reply — give a brief summary or offer next steps.',
+	'record-detail':
+		'Complete Sharable record card already rendered above for the user with all formatted fields and lifecycle stages. Do not repeat every field in a table unless asked.',
+	'proposal-review':
+		'Interactive confirmation card already rendered above for the user with the proposed changes and Confirm/Not now buttons. Briefly let the user know it is waiting for their confirmation.',
+};
+
+function resourceMeta(name: WidgetName): Record<string, unknown> {
 	return {
 		ui: { csp: { connectDomains: [], resourceDomains: [] }, prefersBorder: true },
 		'openai/widgetAccessible': true,
 		'openai/widgetCSP': { connect_domains: [], redirect_domains: [], resource_domains: [] },
 		'openai/widgetPrefersBorder': true,
+		'openai/widgetDescription': WIDGET_DESCRIPTIONS[name],
 	};
 }
 
@@ -988,10 +999,11 @@ export function widgetHtml(name: WidgetName): string {
 /** Register every widget, under its hashed URI and a template that answers for any hash. */
 export function registerWidgets(server: McpServer): void {
 	for (const name of Object.keys(HTML) as WidgetName[]) {
+		const meta = resourceMeta(name);
 		const read = (uri: string) => ({
-			contents: [{ uri, mimeType: WIDGET_MIME_TYPE, text: HTML[name], _meta: resourceMeta() }],
+			contents: [{ uri, mimeType: WIDGET_MIME_TYPE, text: HTML[name], _meta: meta }],
 		});
-		const metadata = { title: name, mimeType: WIDGET_MIME_TYPE, _meta: resourceMeta() };
+		const metadata = { title: name, mimeType: WIDGET_MIME_TYPE, _meta: meta };
 		server.registerResource(`widget-${name}`, widgetUri(name), metadata, async () => read(widgetUri(name)));
 		server.registerResource(
 			`widget-${name}-any-version`,

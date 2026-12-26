@@ -149,6 +149,8 @@ describe('MCP widgets', () => {
 			const html = widgetHtml(name);
 			expect(html).toContain('<!doctype html>');
 			expect(html).toContain('ui/initialize');
+			// Symmetrical outer margins on all four sides
+			expect(html).toContain('padding:20px');
 			// Keep well below ChatGPT widget cache limits (official MCP Apps client alone is ~600 KB)
 			expect(html.length, name).toBeLessThan(name === 'page' ? 120_000 : 70_000);
 			// Security: no raw innerHTML anywhere in widget scripts
