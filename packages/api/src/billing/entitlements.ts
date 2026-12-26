@@ -34,6 +34,7 @@ export interface WorkspaceEntitlements {
 		enterprise: boolean;
 	};
 	customDomains: boolean;
+	showSharableBadge: boolean;
 	githubSync: boolean;
 	webhooks: boolean;
 	ssoScim: boolean;
@@ -83,6 +84,7 @@ export function evaluateEntitlements(
 			maxConnectors: null,
 			connectors: { standard: true, enterprise: true },
 			customDomains: true,
+			showSharableBadge: false,
 			githubSync: true,
 			webhooks: true,
 			ssoScim: true,
@@ -115,6 +117,7 @@ export function evaluateEntitlements(
 				maxConnectors: 1,
 				connectors: { standard: false, enterprise: false },
 				customDomains: false,
+				showSharableBadge: true,
 				githubSync: false,
 				webhooks: false,
 				ssoScim: false,
@@ -138,6 +141,7 @@ export function evaluateEntitlements(
 				maxConnectors: null,
 				connectors: { standard: true, enterprise: false },
 				customDomains: true,
+				showSharableBadge: false,
 				githubSync: true,
 				webhooks: true,
 				ssoScim: false,
@@ -161,6 +165,7 @@ export function evaluateEntitlements(
 				maxConnectors: null,
 				connectors: { standard: true, enterprise: true },
 				customDomains: true,
+				showSharableBadge: false,
 				githubSync: true,
 				webhooks: true,
 				ssoScim: true,
@@ -184,6 +189,7 @@ export function evaluateEntitlements(
 				maxConnectors: null,
 				connectors: { standard: true, enterprise: true },
 				customDomains: true,
+				showSharableBadge: false,
 				githubSync: true,
 				webhooks: true,
 				ssoScim: true,

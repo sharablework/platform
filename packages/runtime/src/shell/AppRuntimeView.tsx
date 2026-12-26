@@ -570,7 +570,44 @@ function Shell({ runtime, root }: { runtime: AppRuntime; root: string }) {
 					<Shortcuts open={shortcuts} onOpenChange={setShortcuts} />
 				</Suspense>
 			)}
+			{runtime.showBadge && !env.design && <SharableRemixBadge appName={runtime.app.name} appSlug={runtime.app.slug} />}
 		</div>
+	);
+}
+
+/** Build the UTM-tagged Remix sign-up URL for the Free-tier badge on published apps. */
+export function buildRemixBadgeUrl(appName: string, appSlug: string): string {
+	const cleanName = appName.trim().slice(0, 80);
+	const params = new URLSearchParams({
+		prompt: cleanName ? `Build an app like ${cleanName}` : 'Build an internal app for my team',
+		utm_source: 'app_badge',
+		utm_medium: 'product',
+		utm_campaign: 'remix',
+		ref: appSlug.slice(0, 60),
+	});
+	return `https://app.sharable.work/sign-up?${params.toString()}`;
+}
+
+function SharableRemixBadge({ appName, appSlug }: { appName: string; appSlug: string }) {
+	const href = buildRemixBadgeUrl(appName, appSlug);
+	return (
+		<a
+			href={href}
+			target="_blank"
+			rel="noopener noreferrer"
+			aria-label="Built with Sharable - Remix this app"
+			className="fixed right-3.5 bottom-3.5 z-30 inline-flex items-center gap-1.5 rounded-full border border-line bg-surface/95 px-3 py-1.5 text-xs font-medium text-fg shadow-ui backdrop-blur transition-all hover:-translate-y-0.5 hover:border-line-strong hover:shadow-ui-lg print:hidden"
+		>
+			<svg width="14" height="14" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+				<path d="M16 3C19.5 8 19.5 13 16 15C12.5 13 12.5 8 16 3Z" fill="var(--chip-red-dot, currentColor)" />
+				<path d="M29 16C24 19.5 19 19.5 17 16C19 12.5 24 12.5 29 16Z" fill="var(--chip-orange-dot, currentColor)" />
+				<path d="M16 29C12.5 24 12.5 19 16 17C19.5 19 19.5 24 16 29Z" fill="var(--chip-blue-dot, currentColor)" />
+				<path d="M3 16C8 12.5 13 12.5 15 16C13 19.5 8 19.5 3 16Z" fill="var(--chip-green-dot, currentColor)" />
+			</svg>
+			<span>Built with Sharable</span>
+			<span className="text-muted">·</span>
+			<span className="font-semibold text-accent">Remix →</span>
+		</a>
 	);
 }
 

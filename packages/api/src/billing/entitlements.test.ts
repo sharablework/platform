@@ -14,6 +14,7 @@ describe('billing entitlements evaluation', () => {
 		expect(ent.maxApps).toBeNull();
 		expect(ent.maxConnectors).toBeNull();
 		expect(ent.ssoScim).toBe(true);
+		expect(ent.showSharableBadge).toBe(false);
 		expect(ent.dataRulesAndSandboxes).toBe(true);
 		expect(ent.connectors.enterprise).toBe(true);
 	});
@@ -27,6 +28,7 @@ describe('billing entitlements evaluation', () => {
 		expect(ent.maxApps).toBe(3);
 		expect(ent.maxConnectors).toBe(1);
 		expect(ent.customDomains).toBe(false);
+		expect(ent.showSharableBadge).toBe(true);
 		expect(ent.githubSync).toBe(false);
 		expect(ent.webhooks).toBe(false);
 		expect(ent.ssoScim).toBe(false);
@@ -51,6 +53,7 @@ describe('billing entitlements evaluation', () => {
 		expect(ent.maxApps).toBeNull();
 		expect(ent.maxConnectors).toBeNull();
 		expect(ent.customDomains).toBe(true);
+		expect(ent.showSharableBadge).toBe(false);
 		expect(ent.githubSync).toBe(true);
 		expect(ent.webhooks).toBe(true);
 		expect(ent.ssoScim).toBe(false);
