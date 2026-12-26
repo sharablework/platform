@@ -19,13 +19,15 @@ export type RuleData = z.infer<typeof RuleData>;
 
 export const RULE_WHERE = ['anywhere', 'app', 'ai', 'api', 'export', 'codeWithNetwork', 'share'] as const;
 export const RULE_WHO = ['everyone', 'guests', 'outside'] as const;
+export const SHAPE_RULE_EFFECTS = ['hide', 'maskPartial', 'maskFull', 'maskHash', 'record'] as const;
+export type ShapeRuleEffect = (typeof SHAPE_RULE_EFFECTS)[number];
 
 /** A shaping rule as a sentence. */
 export const ShapeRule = z.object({
 	data: RuleData,
 	where: z.enum(RULE_WHERE),
 	who: z.enum(RULE_WHO),
-	effect: z.enum(['hide', 'maskPartial', 'maskFull', 'maskHash', 'record']),
+	effect: z.enum(SHAPE_RULE_EFFECTS),
 });
 export type ShapeRule = z.infer<typeof ShapeRule>;
 

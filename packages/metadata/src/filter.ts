@@ -3,7 +3,9 @@ import { z } from 'zod';
 import { type FieldDef, type FilterOp, FilterOp as FilterOpSchema, isNumeric, MEMBER_TARGET, Value } from './fields.ts';
 import type { PathError } from './problem.ts';
 
-export const ContextRef = z.object({ context: z.enum(['currentUser', 'currentUserGroups', 'today', 'now']) });
+export const CONTEXT_REFS = ['currentUser', 'currentUserGroups', 'today', 'now'] as const;
+export type ContextRefKind = (typeof CONTEXT_REFS)[number];
+export const ContextRef = z.object({ context: z.enum(CONTEXT_REFS) });
 export type ContextRef = z.infer<typeof ContextRef>;
 export const ParamRef = z.object({ param: z.string().min(1) });
 export type ParamRef = z.infer<typeof ParamRef>;

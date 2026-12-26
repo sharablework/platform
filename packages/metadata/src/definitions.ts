@@ -207,6 +207,9 @@ export type ChartKind = z.infer<typeof ChartKind>;
 export const CalloutTone = z.enum(['neutral', 'info', 'success', 'warning', 'danger']);
 export type CalloutTone = z.infer<typeof CalloutTone>;
 
+export const PAGE_ACTION_TARGET_KINDS = ['view', 'page', 'create', 'action', 'url'] as const;
+export type PageActionTargetKind = (typeof PAGE_ACTION_TARGET_KINDS)[number];
+
 /** Where a button on an `actions` or `callout` block goes. */
 export const PageActionTarget = z.discriminatedUnion('kind', [
 	z.object({ kind: z.literal('view'), view: z.string().min(1) }),
@@ -694,6 +697,9 @@ export const PrincipalRef = z.union([
 ]);
 export type PrincipalRef = z.infer<typeof PrincipalRef>;
 
+export const NAV_ITEM_KINDS = ['page', 'view', 'group', 'link'] as const;
+export type NavItemKind = (typeof NAV_ITEM_KINDS)[number];
+
 export type NavItem =
 	| { kind: 'page'; page: string; label?: string; icon?: string }
 	| { kind: 'view'; view: string; label?: string; icon?: string }
@@ -808,6 +814,17 @@ export const APP_EVENT_TYPES = [
 	'version.published',
 ] as const;
 export type AppEventType = (typeof APP_EVENT_TYPES)[number];
+
+export const FUNCTION_TRIGGER_KINDS = [
+	'schedule',
+	'manual',
+	'hook',
+	'http',
+	'pipelineStep',
+	'event',
+	'action',
+] as const;
+export type FunctionTriggerKind = (typeof FUNCTION_TRIGGER_KINDS)[number];
 
 export const FunctionTrigger = z.discriminatedUnion('kind', [
 	z.object({
