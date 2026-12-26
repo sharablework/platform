@@ -4,9 +4,17 @@
  */
 import {
 	type AppTheme,
+	CHART_KIND_CONFORMANCE,
+	CHART_KINDS,
+	conformanceContext,
 	defaultRecordType,
+	FIELD_TYPE_CONFORMANCE,
+	FIELD_TYPES,
+	LIST_MODES,
 	MEMBER_TARGET,
 	makeNativeTable,
+	PAGE_BLOCK_CONFORMANCE,
+	PAGE_BLOCK_KINDS,
 	type PageDef,
 	type ResolvedView,
 	resolveRecordType,
@@ -269,6 +277,110 @@ export interface FixtureOptions {
 	empty?: boolean;
 }
 
+const conformanceApp = conformanceContext();
+const conformanceRt = resolveRecordType(conformanceApp.table, conformanceApp.recordType);
+const conformanceListDef = {
+	...conformanceApp.listView,
+	modes: [...LIST_MODES],
+	defaultMode: 'table' as const,
+	board: { groupField: 'stage', aggregate: { field: 'amount', fn: 'sum' as const } },
+	calendar: { startField: 'start_date', endField: 'end_date' },
+	timeline: { startField: 'start_date', endField: 'end_date', groupField: 'stage' },
+	tree: { parentField: 'parent' },
+};
+const conformanceDetailDef = {
+	...conformanceApp.detailView,
+	sections: [
+		{
+			kind: 'fields' as const,
+			label: 'All 18 field types',
+			layout: {
+				columns: 12,
+				rows: FIELD_TYPES.map((t) => ({
+					cells: [{ span: 6, field: FIELD_TYPE_CONFORMANCE[t].fieldName }],
+				})),
+			},
+		},
+	],
+};
+
+/** Kitchen-sink conformance page covering all 15 PageBlockKinds (unlisted in nav so existing screenshots stay identical). */
+const conformanceBlocksPage: PageDef = {
+	id: 'pg_conformance',
+	name: 'conformance',
+	label: 'Conformance Blocks',
+	path: '/conformance',
+	kind: 'dashboard',
+	parameters: [
+		{ name: 'stage', label: 'Stage', type: 'select', field: 'stage', options: ['Open', 'In Progress', 'Done'] },
+	],
+	layout: {
+		columns: 12,
+		rows: PAGE_BLOCK_KINDS.map((kind) => ({
+			cells: [{ span: 12, block: PAGE_BLOCK_CONFORMANCE[kind].valid }],
+		})),
+	},
+};
+
+/** Kitchen-sink chart conformance page covering all 10 ChartKinds. */
+const conformanceChartsPage: PageDef = {
+	id: 'pg_conformance_charts',
+	name: 'conformance_charts',
+	label: 'Conformance Charts',
+	path: '/conformance-charts',
+	kind: 'dashboard',
+	layout: {
+		columns: 12,
+		rows: CHART_KINDS.map((chart) => ({
+			cells: [{ span: 6, block: CHART_KIND_CONFORMANCE[chart] }],
+		})),
+	},
+};
+
+function makeConformanceItems(): RecordRow[] {
+	const base = Object.fromEntries(
+		FIELD_TYPES.map((t) => [FIELD_TYPE_CONFORMANCE[t].fieldName, FIELD_TYPE_CONFORMANCE[t].validValue]),
+	);
+	return [
+		{
+			id: 'itm_00001',
+			version: 1,
+			created_at: now.toISOString(),
+			updated_at: now.toISOString(),
+			created_by: 'member:mem_ana',
+			updated_by: 'member:mem_ana',
+			archived_at: null,
+			...base,
+			title: 'Root conformance item',
+			stage: 'Open',
+			region: 'NA',
+			amount: 2500,
+			start_date: '2026-12-12',
+			end_date: '2026-12-18',
+			parent: null,
+			owner: { id: 'mem_ana', display: 'Ana Lopez' },
+		},
+		{
+			id: 'itm_00002',
+			version: 1,
+			created_at: now.toISOString(),
+			updated_at: now.toISOString(),
+			created_by: 'member:mem_ben',
+			updated_by: 'member:mem_ben',
+			archived_at: null,
+			...base,
+			title: 'Child conformance item',
+			stage: 'In Progress',
+			region: 'EMEA',
+			amount: 1400,
+			start_date: '2026-12-14',
+			end_date: '2026-12-20',
+			parent: { id: 'itm_00001', display: 'Root conformance item' },
+			owner: { id: 'mem_ben', display: 'Ben Carter' },
+		},
+	];
+}
+
 export function fixtureRuntime(theme?: AppTheme): AppRuntime {
 	const rt = resolveRecordType(table, rtDef);
 	const v = (def: typeof views.list | typeof views.detail | typeof views.form): ResolvedView => resolveView(def, rt);
@@ -287,13 +399,35 @@ export function fixtureRuntime(theme?: AppTheme): AppRuntime {
 		},
 		canBuild: false,
 		roles: [],
-		recordTypes: { booking: rt },
-		views: { booking_list: v(views.list), booking_detail: v(views.detail), booking_form: v(views.form) },
-		pages: { overview: page, embedded_list: embeddedListPage, narrow_embedded: narrowEmbeddedPage },
+		recordTypes: { booking: rt, item: conformanceRt },
+		views: {
+			booking_list: v(views.list),
+			booking_detail: v(views.detail),
+			booking_form: v(views.form),
+			items_list: resolveView(conformanceListDef, conformanceRt),
+			items_detail: resolveView(conformanceDetailDef, conformanceRt),
+			items_form: resolveView(conformanceApp.formView, conformanceRt),
+		},
+		pages: {
+			overview: page,
+			embedded_list: embeddedListPage,
+			narrow_embedded: narrowEmbeddedPage,
+			conformance: conformanceBlocksPage,
+			conformance_charts: conformanceChartsPage,
+		},
 		members,
 		timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 		environment: 'production',
 		currentMember: 'mem_ana',
+		actions: [{ name: 'quick_create', label: 'Quick create', bulk: false, inputs: [] }],
+		components: {
+			summary_card: {
+				code: '/* conformance fixture stub */',
+				hash: 'fx001',
+				slots: ['block'],
+				capabilities: {},
+			},
+		},
 	};
 }
 
@@ -368,6 +502,12 @@ export function installFakeApi(o: FixtureOptions = {}) {
 		const path = url.pathname.slice(BASE.length).split('/').filter(Boolean);
 		if (path[0] === '_runtime') return json(runtime);
 		if (path[0] === '_queries') return json(query(path[1], rows, url.searchParams));
+		if (path[0] === 'item') {
+			const itemRows = makeConformanceItems();
+			if (!path[1]) return json({ items: itemRows, nextCursor: null, total: itemRows.length });
+			const found = itemRows.find((x) => x.id === path[1]);
+			return found ? json(found) : problem(404, 'There is no such record.');
+		}
 		if (path[0] !== 'booking') return problem(404, 'Not found');
 		const id = path[1];
 		if (!id) {
@@ -477,6 +617,23 @@ function query(name: string, rows: RecordRow[], params: URLSearchParams): QueryR
 	const filter = params.get('pageFilter') ? (JSON.parse(params.get('pageFilter') ?? '[]') as Filter[]) : [];
 	const live = rows.filter((r) => !r.archived_at && filter.every((f) => matches(r, f)));
 	const base = { recordType: 'booking', labels: {} };
+	if (name === 'item_summary') {
+		return {
+			recordType: 'item',
+			labels: {},
+			columns: [
+				{ name: 'stage', label: 'Stage', type: 'select', kind: 'group', field: 'stage' },
+				{ name: 'region', label: 'Region', type: 'select', kind: 'group', field: 'region' },
+				{ name: 'count', label: 'Count', type: 'number', kind: 'measure', fn: 'count' },
+				{ name: 'total', label: 'Total amount', type: 'currency', kind: 'measure', field: 'amount', fn: 'sum' },
+			],
+			rows: [
+				{ stage: 'Open', region: 'NA', count: 3, total: 2500 },
+				{ stage: 'In Progress', region: 'EMEA', count: 2, total: 1400 },
+				{ stage: 'Done', region: 'APAC', count: 4, total: 3200 },
+			],
+		};
+	}
 	if (name === 'revenue' || name === 'revenue_before') {
 		const total = live.filter((r) => r.paid).reduce((a, r) => a + Number(r.price), 0) * (name === 'revenue' ? 1 : 0.86);
 		return {

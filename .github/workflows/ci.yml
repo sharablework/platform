@@ -69,6 +69,33 @@ jobs:
             packages/web/test-results
           retention-days: 7
 
+  e2e-real:
+    name: Real-API browser E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Configure GitHub Packages read auth
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm config set --location global "//npm.pkg.github.com/:_authToken" "$GITHUB_TOKEN"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @sharablework/web exec playwright install --with-deps chromium
+      - run: pnpm --filter @sharablework/web test:real
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-real-report
+          path: |
+            packages/web/playwright-report
+            packages/web/test-results
+          retention-days: 7
+
   image:
     name: API image builds
     runs-on: ubuntu-latest
