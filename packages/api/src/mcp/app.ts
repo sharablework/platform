@@ -10,11 +10,26 @@
  *   record, and proposals as a review card.
  * - With `mcp.toolStyle: 'perRecordType'`, named tools such as `create_deal` come alongside the generic ones.
  */
-import { type AppRuntime, type Core, type RecordOutput, transparencyMarkdown } from '@sharablework/core';
-import { Filter, jsonSchemaFor, ProblemError, type ResolvedRecordType } from '@sharablework/metadata';
+import {
+	type AppRuntime,
+	type Core,
+	type QueryResult,
+	type RecordOutput,
+	transparencyMarkdown,
+} from '@sharablework/core';
+import { andFilters, Filter, jsonSchemaFor, ProblemError, type ResolvedRecordType } from '@sharablework/metadata';
 import { z } from 'zod';
 import { appLinks, defineTool, type ToolContext, type ToolDef, WithMeta } from './common.ts';
-import { pageBlocks } from './pages.ts';
+import {
+	buildListDisplay,
+	buildPageDisplay,
+	buildRecordDisplay,
+	collectPageQueries,
+	type PageFilterCondition,
+	pageBlocks,
+	queryToSummaryWords,
+} from './pages.ts';
+import { widgetTheme } from './theme.ts';
 import { componentWidgetUri, widgetOnlyToolMeta, widgetToolMeta, widgetUri } from './widgets.ts';
 
 export type ToolStyle = 'generic' | 'perRecordType';
@@ -48,18 +63,6 @@ export function appInstructions(rt: AppRuntime): string {
 /** Web address where the person confirms a proposal when their chat app can't show the card. */
 export function confirmUrl(ctx: ToolContext, app: string, id: string): string {
 	return `${ctx.webUrl}/w/${ctx.principal.workspaceSlug}/a/${app}/confirm/${id}`;
-}
-
-/** A record as the detail widget shows it: labelled values, in the data type's order. */
-function display(r: ResolvedRecordType, rec: RecordOutput, link: string) {
-	const titleField = r.fields.find((f) => f.role === 'name' || f.role === 'title') ?? r.fields[0];
-	const t = titleField ? rec[titleField.name] : undefined;
-	return {
-		title: typeof t === 'object' && t ? String((t as { display?: unknown }).display ?? r.label) : String(t ?? r.label),
-		recordTypeLabel: r.label,
-		fields: r.fields.map((f) => ({ label: f.label, value: rec[f.name] ?? null })),
-		link,
-	};
 }
 
 const SORT = z.string().optional();
@@ -135,42 +138,41 @@ export function appTools(
 	// Summaries (queries) the app's pages show: what AI may run, by name, with the heading people see.
 	const summaries = new Map<string, { title: string; page: string }>();
 	for (const page of Object.values(runtime.pages)) {
-		for (const row of page.layout.rows) {
-			for (const cell of row.cells) {
-				const b = cell.block;
-				if (b && 'query' in b && !summaries.has(b.query))
-					summaries.set(b.query, { title: ('title' in b && b.title) || b.query, page: page.label });
-			}
+		for (const q of collectPageQueries(page)) {
+			if (!summaries.has(q.query)) summaries.set(q.query, { title: q.title, page: page.label });
 		}
 	}
-	/** Run a summary as the person; values come back as words, and grouped untrusted text arms the guard. */
-	const runSummary = async (ctx: ToolContext, name: string, params?: Record<string, unknown>) => {
+	/** Run a summary as the person, enforcing exposure and untrusted-content guards, returning raw QueryResult. */
+	const runQueryRaw = async (
+		ctx: ToolContext,
+		name: string,
+		params?: Record<string, unknown>,
+		pageFilter?: PageFilterCondition[],
+	): Promise<QueryResult> => {
 		if (!summaries.has(name))
 			throw new ProblemError('notFound', `This app has no summary '${name}'.`, undefined, { nextTool: 'describe_app' });
-		const res = await core.records.aggregate(ctx.principal, name, { ...call, params });
+		const res = await core.records.aggregate(ctx.principal, name, {
+			...call,
+			params,
+			...(pageFilter?.length ? { pageFilter } : {}),
+		});
 		const r = resolved(res.recordType);
-		const words = (column: (typeof res.columns)[number], v: unknown) => {
-			if (v === null || v === undefined) return null;
-			if (column.kind === 'measure') return v;
-			const label = res.labels[column.name]?.[String(v)];
-			if (label) return label;
-			const f = r.fields.find((x) => x.name === column.field);
-			return f?.options?.find((o) => o.value === v)?.label ?? v;
-		};
-		const rows = res.rows.map((row) => Object.fromEntries(res.columns.map((c) => [c.label, words(c, row[c.name])])));
 		const grouped = untrustedFields(r).filter((f) => res.columns.some((c) => c.kind === 'group' && c.field === f.name));
-		if (grouped.length && rows.length)
+		if (grouped.length && res.rows.length)
 			await core.proposals.markUntrusted(
 				ctx.principal,
 				guardKeys(ctx).all,
 				grouped.map((f) => `${r.label}: ${f.label}`),
 			);
-		return {
-			columns: res.columns.map((c) => c.label),
-			rows,
-			measures: res.columns.filter((c) => c.kind === 'measure'),
-		};
+		return res;
 	};
+	/** Run a summary as the person; values come back as words, and grouped untrusted text arms the guard. */
+	const runSummary = async (
+		ctx: ToolContext,
+		name: string,
+		params?: Record<string, unknown>,
+		pageFilter?: PageFilterCondition[],
+	) => queryToSummaryWords(await runQueryRaw(ctx, name, params, pageFilter), runtime);
 	const confirms = (op: 'create' | 'update' | 'delete') =>
 		anyUntrusted || exposed(runtime).some((r) => r.ai.confirmWrites[op]);
 	const proposalMeta = (op: 'create' | 'update' | 'delete') =>
@@ -199,7 +201,12 @@ export function appTools(
 			ctx,
 			r,
 			[rec],
-			new WithMeta(rec, { 'sharable/display': display(r, rec, appLinks(ctx, appSlug).app) }),
+			new WithMeta(rec, {
+				'sharable/display': buildRecordDisplay(r, rec, runtime, {
+					link: appLinks(ctx, appSlug).app,
+					includeTheme: true,
+				}),
+			}),
 		);
 	};
 	/** A write, or a Proposal for the person to confirm when the data type asks for one. */
@@ -236,7 +243,7 @@ export function appTools(
 					confirmUrl: url,
 					message: `Nothing is saved yet. The person confirms this in the card shown with this result, or at ${url}. You can't confirm it for them.`,
 				},
-				{ 'sharable/confirmToken': token, 'sharable/proposal': proposal.id },
+				{ 'sharable/confirmToken': token, 'sharable/proposal': proposal.id, 'sharable/theme': widgetTheme(runtime) },
 			);
 		}
 		if (op === 'create') return core.records.create(ctx.principal, a.recordType, a.values ?? {}, call);
@@ -366,10 +373,11 @@ export function appTools(
 				const recordType = v?.recordType.name ?? a.recordType;
 				if (!recordType) throw new ProblemError('badRequest', 'Name a view or a recordType.');
 				const r = resolved(recordType);
+				const viewFilter = v?.view.kind === 'list' ? v.view.filter : undefined;
 				const viewSort = v?.view.kind === 'list' ? v.view.sort : undefined;
 				const result = await core.records.list(ctx.principal, recordType, {
 					...call,
-					filter: parseFilter(a.filter),
+					filter: andFilters(viewFilter, parseFilter(a.filter)),
 					sort: parseSort(a.sort) ?? viewSort,
 					limit: a.limit ?? 20,
 					count: true,
@@ -378,13 +386,28 @@ export function appTools(
 					field: f.name,
 					label: f.label,
 				}));
-				return noteRead(ctx, r, result.items, {
+				const link = appLinks(ctx, appSlug).app;
+				const listDisplay = buildListDisplay(r, result.items, result.total ?? result.items.length, runtime, {
+					resolved: v,
 					title: v ? v.view.label : r.pluralLabel,
-					columns,
-					items: result.items,
-					total: result.total,
-					link: appLinks(ctx, appSlug).app,
+					link,
+					includeTheme: true,
 				});
+				return noteRead(
+					ctx,
+					r,
+					result.items,
+					new WithMeta(
+						{
+							title: v ? v.view.label : r.pluralLabel,
+							columns,
+							items: result.items,
+							total: result.total,
+							link,
+						},
+						{ 'sharable/list': listDisplay },
+					),
+				);
 			},
 		}),
 		defineTool({
@@ -409,7 +432,10 @@ export function appTools(
 			description:
 				'Everything on one of the app’s pages (describe_app → pages): each number, chart and table worked out for the person, and the lists it shows.',
 			servers: ['app'],
-			input: { page: z.string().describe('A page from describe_app → pages') },
+			input: {
+				page: z.string().describe('A page from describe_app → pages'),
+				filters: z.record(z.string(), z.string()).optional().describe('Optional filter values by page parameter name'),
+			},
 			readOnly: true,
 			next: 'describe_app',
 			meta: widgetToolMeta(widgetUri('page'), { invoking: 'Working out the dashboard…', invoked: 'Here it is' }),
@@ -419,8 +445,51 @@ export function appTools(
 					throw new ProblemError('notFound', `This app has no page '${a.page}'.`, undefined, {
 						nextTool: 'describe_app',
 					});
-				const blocks = await pageBlocks(page, runtime, (q) => runSummary(ctx, q));
-				return { page: page.label, blocks, link: appLinks(ctx, appSlug).app };
+				const link = appLinks(ctx, appSlug).app;
+				const cache = new Map<string, Promise<QueryResult>>();
+				const runQuery = (q: string, pf?: PageFilterCondition[]) => {
+					const key = `${q}::${pf?.length ? JSON.stringify(pf) : ''}`;
+					let p = cache.get(key);
+					if (!p) {
+						p = runQueryRaw(ctx, q, undefined, pf);
+						cache.set(key, p);
+					}
+					return p;
+				};
+				const pageDisplay = await buildPageDisplay(
+					page,
+					runtime,
+					{
+						runQuery,
+						listView: async (rt, opts) => {
+							const r = resolved(rt.name);
+							const res = await core.records.list(ctx.principal, r.name, {
+								...call,
+								filter: opts.filter,
+								sort: opts.sort,
+								limit: opts.limit,
+								count: true,
+							});
+							await noteRead(ctx, r, res.items, undefined);
+							return { items: res.items, total: res.total ?? res.items.length };
+						},
+						getRecord: async (recordType, id) => {
+							const r = resolved(recordType);
+							const rec = await core.records.get(ctx.principal, r.name, id, call);
+							await noteRead(ctx, r, [rec], undefined);
+							return rec;
+						},
+					},
+					{
+						mode: 'live',
+						tool: { name: 'show_page', baseArgs: {} },
+						filters: a.filters,
+						links: { primary: link, primaryLabel: 'Open in the app', app: link },
+						allowInlineForms: true,
+					},
+				);
+				const blocks = await pageBlocks(page, runtime, async (q) => queryToSummaryWords(await runQuery(q), runtime));
+				return new WithMeta({ page: page.label, blocks, link }, { 'sharable/page': pageDisplay });
 			},
 		}),
 		defineTool({
@@ -613,7 +682,11 @@ export function appTools(
 								confirmUrl: url,
 								message: `Nothing has run yet. The person confirms it in the card shown with this result, or at ${url}. You can't confirm it for them.`,
 							},
-							{ 'sharable/confirmToken': token, 'sharable/proposal': proposal.id },
+							{
+								'sharable/confirmToken': token,
+								'sharable/proposal': proposal.id,
+								'sharable/theme': widgetTheme(runtime),
+							},
 						);
 					}
 					const run = await core.functions.runAction(ctx.principal, appSlug, act.name, {
