@@ -171,7 +171,7 @@ function newScreen(taken: Set<string>, index: number): FlowScreen {
 }
 
 /** Clean out empty optional properties before saving so strict Zod schemas always accept the payload. */
-function cleanInput(inp: ActionInput): ActionInput {
+export function cleanInput(inp: ActionInput): ActionInput {
 	const out: ActionInput = {
 		name: inp.name.trim(),
 		label: inp.label.trim() || inp.name.trim(),
@@ -195,7 +195,16 @@ function cleanInput(inp: ActionInput): ActionInput {
 		if (typeof inp.constraints.min === 'number') cleaned.min = inp.constraints.min;
 		if (typeof inp.constraints.max === 'number') cleaned.max = inp.constraints.max;
 		if (typeof inp.constraints.maxLength === 'number') cleaned.maxLength = inp.constraints.maxLength;
+		if (inp.constraints.pattern?.trim()) cleaned.pattern = inp.constraints.pattern.trim();
+		if (inp.constraints.allowCustom) cleaned.allowCustom = true;
+		if (inp.constraints.jsonSchema && Object.keys(inp.constraints.jsonSchema).length > 0) {
+			cleaned.jsonSchema = inp.constraints.jsonSchema;
+		}
+		if (typeof inp.constraints.maxSize === 'number' && inp.constraints.maxSize > 0) {
+			cleaned.maxSize = inp.constraints.maxSize;
+		}
 		if (inp.constraints.accept?.length) cleaned.accept = inp.constraints.accept;
+		if (inp.constraints.capture) cleaned.capture = inp.constraints.capture;
 		if (Object.keys(cleaned).length > 0) out.constraints = cleaned;
 	}
 	if (inp.default !== undefined && inp.default !== '') out.default = inp.default;

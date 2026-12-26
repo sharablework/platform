@@ -20,12 +20,13 @@ Before we can merge a pull request, you must agree to the Sharable Contributor L
 ## Development workflow
 
 1. Fork the repository and create a branch from `main`.
-2. Make focused changes and add tests where appropriate.
+2. Make focused changes and add tests where appropriate. When adding or modifying atomic metadata blocks, follow the conformance checklist in [`docs/decisions/0004-atomic-block-conformance-testing.md`](docs/decisions/0004-atomic-block-conformance-testing.md).
 3. Verify your changes locally:
    ```sh
    pnpm typecheck
    pnpm lint
-   pnpm test
+   pnpm test:unit      # fast, zero-Docker unit + block conformance loop
+   pnpm test           # full suite including Postgres integration tests
    pnpm build:packages
    pnpm --filter @sharablework/web build && pnpm --filter @sharablework/web budget
    pnpm bundle:api

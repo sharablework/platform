@@ -11,13 +11,52 @@
  * - Interactive footer: Refresh, Filter… modal, Pin to Channel, Open in Sharable.
  */
 import {
+	assertNever,
 	type Block,
+	type CapabilityMap,
+	type ChartKind,
 	displayText,
 	type Filter,
 	formatValue,
+	type LeafBlock,
+	type PageBlockKind,
 	type PageDef,
 	type ResolvedRecordType,
 } from '@sharablework/metadata';
+
+/** Declared Slack dashboard compiler support across all canonical PageBlockKind variants (ADR 0004). */
+export const SLACK_PAGE_BLOCK_CAPABILITIES: CapabilityMap<PageBlockKind> = {
+	view: 'full',
+	form: { level: 'unsupported', reason: 'Embedded forms are interactive and require opening the web app.' },
+	metric: 'full',
+	chart: 'full',
+	table: 'full',
+	pivot: { level: 'unsupported', reason: 'Pivot matrices are only rendered in the web app.' },
+	embed: { level: 'unsupported', reason: 'External embeds cannot be framed inside Slack messages.' },
+	markdown: 'full',
+	image: { level: 'unsupported', reason: 'App file images require authenticated web viewing.' },
+	callout: 'full',
+	actions: { level: 'unsupported', reason: 'Custom page action buttons run in the web app.' },
+	detail: { level: 'unsupported', reason: 'Master-detail split blocks require interactive row selection.' },
+	component: { level: 'unsupported', reason: 'Custom UI components run in a sandboxed web iframe.' },
+	tabs: 'full',
+	accordion: 'full',
+};
+
+/** Declared Slack chart support across all canonical ChartKind variants (ADR 0004). */
+export const SLACK_CHART_CAPABILITIES: CapabilityMap<ChartKind> = {
+	bar: 'full',
+	horizontalBar: { level: 'degraded', reason: 'Rendered as a standard vertical bar chart in Slack.' },
+	stackedBar: { level: 'degraded', reason: 'Rendered as a grouped bar chart in Slack.' },
+	line: 'full',
+	area: 'full',
+	pie: 'full',
+	donut: 'full',
+	scatter: { level: 'unsupported', reason: 'Slack data_visualization does not support scatter plots.' },
+	combo: { level: 'degraded', reason: 'Rendered as a bar chart in Slack.' },
+	funnel: { level: 'degraded', reason: 'Rendered as a bar chart in Slack.' },
+};
+
 import type { SharableApiClient } from './sharable-client.ts';
 import type { DashboardSnapshotModel, SnapshotChart, SnapshotMetric } from './snapshot.ts';
 import type {
@@ -146,10 +185,26 @@ export async function evaluateDashboard(opts: {
 	const app = runtime.app.slug;
 	const pageFilter = buildPageFilterConditions(page, filters);
 
-	const cells = page.layout.rows
-		.flatMap((r) => r.cells)
-		.map((c) => c.block)
-		.filter((b): b is Block => Boolean(b));
+	const flattenBlocks = (list: Block[]): LeafBlock[] => {
+		const out: LeafBlock[] = [];
+		for (const b of list) {
+			if (b.kind === 'tabs') {
+				for (const tab of b.tabs) for (const c of tab.blocks) out.push(c.block);
+			} else if (b.kind === 'accordion') {
+				for (const item of b.items) for (const c of item.blocks) out.push(c.block);
+			} else {
+				out.push(b);
+			}
+		}
+		return out;
+	};
+
+	const cells = flattenBlocks(
+		page.layout.rows
+			.flatMap((r) => r.cells)
+			.map((c) => c.block)
+			.filter((b): b is Block => Boolean(b)),
+	);
 	const queryCache = new Map<string, Promise<SharableQueryResult>>();
 	const fetchQuery = (name: string) => {
 		let p = queryCache.get(name);
@@ -313,10 +368,22 @@ export async function evaluateDashboard(opts: {
 			if (b.kind === 'markdown') {
 				return { kind: 'markdown' as const, text: b.content };
 			}
-			if (b.kind === 'component') {
-				hasUnsupportedVisuals = true;
+			if (b.kind === 'callout') {
+				return { kind: 'markdown' as const, text: b.title ? `*${b.title}*\n${b.content}` : b.content };
 			}
-			return null;
+			switch (b.kind) {
+				case 'form':
+				case 'pivot':
+				case 'embed':
+				case 'image':
+				case 'actions':
+				case 'detail':
+				case 'component':
+					hasUnsupportedVisuals = true;
+					return null;
+				default:
+					return assertNever(b, 'Unhandled LeafBlock kind in Slack evaluateDashboard');
+			}
 		}),
 	);
 

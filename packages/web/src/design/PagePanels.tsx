@@ -277,7 +277,12 @@ function addOptions(a: ReturnType<typeof useAddBlock>) {
 function PageSettings({ def, save, cells }: { def: PageDef; save: (patch: Partial<PageDef>) => void; cells: Cell[] }) {
 	// A page shared on its own may hold only forms and text (§12.4): it collects and shows nothing back.
 	const writeOnly = cells.every(
-		(c) => !c.block || c.block.kind === 'form' || c.block.kind === 'markdown' || c.block.kind === 'image',
+		(c) =>
+			!c.block ||
+			c.block.kind === 'form' ||
+			c.block.kind === 'markdown' ||
+			c.block.kind === 'image' ||
+			c.block.kind === 'callout',
 	);
 	return (
 		<>

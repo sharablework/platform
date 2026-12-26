@@ -477,26 +477,40 @@ export function validateRecordType(rt: RecordTypeDef, ctx: DefinitionContext): P
 		}
 	});
 	if (rt.lifecycle) errors.push(...validateLifecycle(rt.lifecycle, table.fields));
-	const title = rt.display.title;
-	if ('field' in title && !byName.has(title.field)) {
-		errors.push({ path: 'display.title.field', code: 'unknown_field', message: `Unknown field '${title.field}'.` });
-	}
-	if ('template' in title) {
-		const t = checkTemplate(title.template);
-		if (!t.valid)
-			errors.push({ path: 'display.title.template', code: 'invalid_template', message: t.error ?? 'Invalid template' });
-		for (const v of t.variables) {
-			if (!byName.has(v))
-				errors.push({
-					path: 'display.title.template',
-					code: 'unknown_field',
-					message: `Unknown field '${v}' in the title.`,
-				});
+	const checkTitleSource = (path: string, src: { field: string } | { template: string }) => {
+		if ('field' in src && !byName.has(src.field)) {
+			errors.push({ path: `${path}.field`, code: 'unknown_field', message: `Unknown field '${src.field}'.` });
 		}
-	}
+		if ('template' in src) {
+			const t = checkTemplate(src.template);
+			if (!t.valid)
+				errors.push({ path: `${path}.template`, code: 'invalid_template', message: t.error ?? 'Invalid template' });
+			for (const v of t.variables) {
+				if (!byName.has(v))
+					errors.push({
+						path: `${path}.template`,
+						code: 'unknown_field',
+						message: `Unknown field '${v}' in ${path}.`,
+					});
+			}
+		}
+	};
+	checkTitleSource('display.title', rt.display.title);
+	if (rt.display.subtitle) checkTitleSource('display.subtitle', rt.display.subtitle);
 	rt.display.cardFields.forEach((c, i) => {
 		if (!byName.has(c))
 			errors.push({ path: `display.cardFields.${i}`, code: 'unknown_field', message: `Unknown field '${c}'.` });
+	});
+	rt.actions?.forEach((name, i) => {
+		if (!ctx.functions) return;
+		const fn = ctx.functions.get(name);
+		if (fn?.trigger.kind !== 'action') {
+			errors.push({
+				path: `actions.${i}`,
+				code: 'unknown_action',
+				message: `Unknown action '${name}'. Create it with upsert_action first.`,
+			});
+		}
 	});
 	if (rt.operations.create && !table.capabilities.create) {
 		errors.push({
@@ -623,6 +637,22 @@ export function validateView(view: ViewDef, ctx: DefinitionContext): PathError[]
 		}
 		view.columns.forEach((c, i) => {
 			need(`columns.${i}.field`, c.field);
+			if (c.renderer && ctx.components) {
+				const comp = ctx.components.get(c.renderer);
+				const f = byName.get(c.field);
+				if (comp?.kind !== 'renderer')
+					errors.push({
+						path: `columns.${i}.renderer`,
+						code: 'unknown_component',
+						message: `There is no render function '${c.renderer}'.`,
+					});
+				else if (f && !comp.appliesTo.includes(f.type))
+					errors.push({
+						path: `columns.${i}.renderer`,
+						code: 'wrong_type',
+						message: `'${comp.label}' shows ${comp.appliesTo.join(' or ')} fields, and '${f.label}' is ${f.type}.`,
+					});
+			}
 		});
 		if (view.filter) {
 			errors.push(...validateFilter(view.filter, table.fields, { path: 'filter', live }));
@@ -1058,6 +1088,8 @@ export function validatePage(page: PageDef, ctx: DefinitionContext): PathError[]
 	) => {
 		if (target.kind === 'view' && !ctx.view(target.view))
 			errors.push({ path: `${at}.view`, code: 'unknown_view', message: `Unknown view '${target.view}'.` });
+		if (target.kind === 'page' && ctx.page && !ctx.page(target.page))
+			errors.push({ path: `${at}.page`, code: 'unknown_page', message: `Unknown page '${target.page}'.` });
 		if (target.kind === 'create' && !ctx.recordType(target.recordType))
 			errors.push({
 				path: `${at}.recordType`,

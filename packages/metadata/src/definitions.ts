@@ -66,6 +66,9 @@ export type TableDef = z.infer<typeof TableDef>;
 // Record types (§6)
 // ---------------------------------------------------------------------------------------------
 
+export const VALUE_SOURCE_KINDS = ['literal', 'context', 'expression', 'template', 'generated'] as const;
+export type ValueSourceKind = (typeof VALUE_SOURCE_KINDS)[number];
+
 export const ValueSource = z.discriminatedUnion('kind', [
 	z.object({ kind: z.literal('literal'), value: Value }),
 	z.object({ kind: z.literal('context'), ref: z.enum(['currentUser', 'today', 'now']) }),
@@ -317,6 +320,26 @@ const LEAF_BLOCK_OPTIONS = [
 	}),
 ] as const;
 
+export const LEAF_BLOCK_KINDS = [
+	'view',
+	'form',
+	'metric',
+	'chart',
+	'table',
+	'pivot',
+	'embed',
+	'markdown',
+	'image',
+	'callout',
+	'actions',
+	'detail',
+	'component',
+] as const;
+export type LeafBlockKind = (typeof LEAF_BLOCK_KINDS)[number];
+
+export const PAGE_BLOCK_KINDS = [...LEAF_BLOCK_KINDS, 'tabs', 'accordion'] as const;
+export type PageBlockKind = (typeof PAGE_BLOCK_KINDS)[number];
+
 export const LeafBlock = z.discriminatedUnion('kind', LEAF_BLOCK_OPTIONS);
 export type LeafBlock = z.infer<typeof LeafBlock>;
 
@@ -394,10 +417,14 @@ export const ListHeaderAction = z
 	.strict();
 export type ListHeaderAction = z.infer<typeof ListHeaderAction>;
 
-export const ListMode = z.enum(['table', 'cards', 'board', 'calendar', 'timeline', 'tree']);
+export const LIST_MODES = ['table', 'cards', 'board', 'calendar', 'timeline', 'tree'] as const;
+export const ListMode = z.enum(LIST_MODES);
 export type ListMode = z.infer<typeof ListMode>;
 const SortSpec = z.object({ field: z.string(), direction: z.enum(['asc', 'desc']) });
 export type SortSpec = z.infer<typeof SortSpec>;
+
+export const SECTION_KINDS = ['fields', 'related', 'history', 'comments', 'component'] as const;
+export type SectionKind = (typeof SECTION_KINDS)[number];
 
 export const Section = z.discriminatedUnion('kind', [
 	z.object({
@@ -877,6 +904,17 @@ export type FunctionDef = z.infer<typeof FunctionDef>;
 // ---------------------------------------------------------------------------------------------
 // Pipelines (§13.3): read tables, transform the rows in declared steps, and keep an output table.
 // ---------------------------------------------------------------------------------------------
+
+export const PIPELINE_STEP_KINDS = [
+	'normalise',
+	'filter',
+	'dedupe',
+	'combine',
+	'aggregate',
+	'function',
+	'mask',
+] as const;
+export type PipelineStepKind = (typeof PIPELINE_STEP_KINDS)[number];
 
 export const PipelineStep = z.discriminatedUnion('step', [
 	/** Tidy text: trim spaces, change case, lower-case email domains, phone numbers in international form. */

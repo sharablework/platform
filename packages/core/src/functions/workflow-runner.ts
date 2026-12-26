@@ -14,9 +14,11 @@ import { evaluateIn, renderTemplate } from '@sharablework/expressions';
 import {
 	type AppDef,
 	aiOutputToJsonSchema,
+	assertNever,
 	dateInZone,
 	deriveWorkflowCapabilities,
 	type Filter,
+	type FilterContext,
 	type FunctionDef,
 	matchesFilter,
 	type Principal,
@@ -68,14 +70,14 @@ export interface WorkflowRunOutput {
 	logs: unknown[];
 }
 
-interface ExecScope {
+export interface WorkflowExecScope {
 	record?: Record<string, unknown>;
 	records?: Record<string, unknown>[];
 	input: Record<string, unknown>;
 	steps: Record<string, unknown>;
 	item?: Record<string, unknown>;
 	event?: Record<string, unknown>;
-	user: { id: string; name?: string; email?: string };
+	user: { id: string; name?: string; email?: string; groups?: string[] };
 	today: string;
 	now: string;
 }
@@ -99,12 +101,22 @@ function idOf(v: unknown): string | undefined {
 	return undefined;
 }
 
-function resolveValue(v: StepValue, scope: ExecScope, timeZone: string, now: Date): unknown {
+export function resolveStepValue(v: StepValue, scope: WorkflowExecScope, timeZone: string, now: Date): unknown {
 	if (v === null || typeof v !== 'object' || Array.isArray(v)) return v;
-	if ('context' in v) {
-		if (v.context === 'currentUser') return scope.user.id;
-		if (v.context === 'today') return scope.today;
-		return scope.now;
+	if ('context' in v && typeof v.context === 'string') {
+		const ref = v.context as 'currentUser' | 'currentUserGroups' | 'today' | 'now';
+		switch (ref) {
+			case 'currentUser':
+				return scope.user.id;
+			case 'currentUserGroups':
+				return scope.user.groups ?? [];
+			case 'today':
+				return scope.today;
+			case 'now':
+				return scope.now;
+			default:
+				return assertNever(ref, 'Unsupported workflow StepValue context');
+		}
 	}
 	if ('ref' in v && typeof v.ref === 'string') return getPath(scope as unknown as Record<string, unknown>, v.ref);
 	if ('template' in v && typeof v.template === 'string')
@@ -126,25 +138,59 @@ function resolveValue(v: StepValue, scope: ExecScope, timeZone: string, now: Dat
 	return v;
 }
 
+/** Evaluate a workflow `if` step condition: when both `when` and `cel` are supplied, both must hold. */
+export function evaluateIfCondition(
+	s: { when?: Filter; cel?: string },
+	scope: WorkflowExecScope,
+	filterCtx: FilterContext,
+	timeZone: string,
+	now: Date,
+): boolean {
+	if (!s.when && !s.cel) return false;
+	if (s.when) {
+		const subject = scope.item ?? scope.record ?? {};
+		const resolvedWhen = resolveFilter(s.when, scope, timeZone, now);
+		if (!matchesFilter(subject, resolvedWhen, filterCtx)) return false;
+	}
+	if (s.cel) {
+		const ok = Boolean(
+			evaluateIn(
+				'formula',
+				s.cel,
+				{
+					record: scope.record ?? {},
+					item: scope.item ?? {},
+					input: scope.input,
+					steps: scope.steps,
+					event: scope.event ?? {},
+				},
+				{ now, timeZone },
+			),
+		);
+		if (!ok) return false;
+	}
+	return true;
+}
+
 function resolveMap(
 	map: Record<string, StepValue>,
-	scope: ExecScope,
+	scope: WorkflowExecScope,
 	timeZone: string,
 	now: Date,
 ): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
-	for (const [k, v] of Object.entries(map)) out[k] = resolveValue(v, scope, timeZone, now);
+	for (const [k, v] of Object.entries(map)) out[k] = resolveStepValue(v, scope, timeZone, now);
 	return out;
 }
 
 /** Resolve any `{ ref }` / `{ context }` leaves inside a dynamic Filter AST. */
-function resolveFilter(filter: Filter, scope: ExecScope, timeZone: string, now: Date): Filter {
+function resolveFilter(filter: Filter, scope: WorkflowExecScope, timeZone: string, now: Date): Filter {
 	if ('and' in filter) return { and: filter.and.map((f) => resolveFilter(f, scope, timeZone, now)) };
 	if ('or' in filter) return { or: filter.or.map((f) => resolveFilter(f, scope, timeZone, now)) };
 	if ('not' in filter) return { not: resolveFilter(filter.not, scope, timeZone, now) };
 	if (filter.value && typeof filter.value === 'object' && !Array.isArray(filter.value)) {
 		if ('ref' in filter.value || 'template' in filter.value || 'cel' in filter.value) {
-			const val = resolveValue(filter.value as StepValue, scope, timeZone, now);
+			const val = resolveStepValue(filter.value as StepValue, scope, timeZone, now);
 			return { ...filter, value: (idOf(val) ?? val) as Filter extends { value?: infer V } ? V : never };
 		}
 	}
@@ -179,6 +225,21 @@ export async function runDeclarativeWorkflow(
 		return { ok: false, error: 'Could not find the member this automation acts as.', logs };
 	}
 
+	const groupRows = await db.systemRead('workflow-member-groups').run((tx) =>
+		tx
+			.selectFrom('workspace_group_members')
+			.innerJoin('workspace_groups', (join) =>
+				join
+					.onRef('workspace_groups.workspace_id', '=', 'workspace_group_members.workspace_id')
+					.onRef('workspace_groups.id', '=', 'workspace_group_members.group_id'),
+			)
+			.select('workspace_groups.name')
+			.where('workspace_group_members.workspace_id', '=', p.workspaceId)
+			.where('workspace_group_members.member_id', '=', member.id)
+			.execute(),
+	);
+	const memberGroups = Array.isArray(groupRows) ? groupRows.map((g) => g.name) : [];
+
 	const principal: RecordPrincipal = {
 		workspaceId: p.workspaceId,
 		environment: p.environment,
@@ -186,6 +247,7 @@ export async function runDeclarativeWorkflow(
 		memberId: member.id,
 		workspaceRole: member.role as WorkspaceRole,
 		appRoles: [],
+		groups: memberGroups,
 		actor: 'function',
 		functionId: `${app.slug}/${fn.name}`,
 		displayName: member.display_name,
@@ -229,19 +291,24 @@ export async function runDeclarativeWorkflow(
 		primaryRecord = { ...(h.values ?? {}), ...(h.id ? { id: h.id } : {}) };
 	}
 
-	const scope: ExecScope = {
+	const scope: WorkflowExecScope = {
 		record: primaryRecord,
 		records: input.action?.records,
 		input: input.action?.input ?? {},
 		steps: { ...(input.initialSteps ?? {}) },
 		event: input.event,
-		user: { id: member.id, name: member.display_name, email: member.email },
+		user: { id: member.id, name: member.display_name, email: member.email, groups: memberGroups },
 		today: dateInZone(now, timeZone),
 		now: now.toISOString(),
 	};
 
 	// Optional trigger `when` gate (evaluated over the triggering record).
-	const filterCtx = { currentUser: member.id, now, timeZone };
+	const filterCtx: FilterContext = {
+		currentUser: member.id,
+		currentUserGroups: memberGroups,
+		today: scope.today,
+		now,
+	};
 	if (fn.when && primaryRecord) {
 		const resolvedWhen = resolveFilter(fn.when, scope, timeZone, now);
 		if (!matchesFilter(primaryRecord, resolvedWhen, filterCtx)) {
@@ -291,7 +358,7 @@ export async function runDeclarativeWorkflow(
 					requireCap(s.recordType, 'update');
 					const targetId =
 						s.recordId !== undefined
-							? idOf(resolveValue(s.recordId, scope, timeZone, now))
+							? idOf(resolveStepValue(s.recordId, scope, timeZone, now))
 							: idOf(scope.item?.id ?? scope.record?.id);
 					if (!targetId) throw new Error(`Update ${s.recordType} has no record id.`);
 					const updated = await records.update(principal, s.recordType, targetId, values, callOpts);
@@ -304,7 +371,7 @@ export async function runDeclarativeWorkflow(
 					requireCap(s.recordType, 'delete');
 					const targetId =
 						s.recordId !== undefined
-							? idOf(resolveValue(s.recordId, scope, timeZone, now))
+							? idOf(resolveStepValue(s.recordId, scope, timeZone, now))
 							: idOf(scope.item?.id ?? scope.record?.id);
 					if (!targetId) throw new Error(`Delete ${s.recordType} has no record id.`);
 					await records.delete(principal, s.recordType, targetId, callOpts);
@@ -327,13 +394,13 @@ export async function runDeclarativeWorkflow(
 				}
 				case 'ai': {
 					if (!input.models) throw new ProblemError('unavailable', 'AI is not set up on this server.');
-					const promptText = String(resolveValue(s.prompt, scope, timeZone, now) ?? '').trim();
+					const promptText = String(resolveStepValue(s.prompt, scope, timeZone, now) ?? '').trim();
 					if (!promptText) throw new Error(`AI step '${s.id}' produced an empty prompt.`);
 					const systemText =
-						s.system !== undefined ? String(resolveValue(s.system, scope, timeZone, now) ?? '').trim() : undefined;
+						s.system !== undefined ? String(resolveStepValue(s.system, scope, timeZone, now) ?? '').trim() : undefined;
 					const fileIds: string[] = [];
 					for (const att of s.attachments ?? []) {
-						const resolved = resolveValue(att, scope, timeZone, now);
+						const resolved = resolveStepValue(att, scope, timeZone, now);
 						const fid = extractFileId(resolved);
 						if (fid) fileIds.push(fid);
 					}
@@ -381,7 +448,7 @@ export async function runDeclarativeWorkflow(
 					break;
 				}
 				case 'forEach': {
-					const raw = resolveValue(s.over, scope, timeZone, now);
+					const raw = resolveStepValue(s.over, scope, timeZone, now);
 					const items = Array.isArray(raw) ? raw.slice(0, MAX_FOREACH) : [];
 					const prevItem = scope.item;
 					for (const entry of items) {
@@ -392,37 +459,17 @@ export async function runDeclarativeWorkflow(
 					break;
 				}
 				case 'if': {
-					let matched = false;
-					if (s.when) {
-						const subject = scope.item ?? scope.record ?? {};
-						const resolvedWhen = resolveFilter(s.when, scope, timeZone, now);
-						matched = matchesFilter(subject, resolvedWhen, filterCtx);
-					} else if (s.cel) {
-						matched = Boolean(
-							evaluateIn(
-								'formula',
-								s.cel,
-								{
-									record: scope.record ?? {},
-									item: scope.item ?? {},
-									input: scope.input,
-									steps: scope.steps,
-									event: scope.event ?? {},
-								},
-								{ now, timeZone },
-							),
-						);
-					}
+					const matched = evaluateIfCondition(s, scope, filterCtx, timeZone, now);
 					if (matched) await runList(s.do);
 					else if (s.otherwise?.length) await runList(s.otherwise);
 					break;
 				}
 				case 'sendNotification': {
-					const toVal = resolveValue(s.to, scope, timeZone, now);
+					const toVal = resolveStepValue(s.to, scope, timeZone, now);
 					const recipientId = idOf(toVal);
-					const title = String(resolveValue(s.title, scope, timeZone, now) ?? '').trim();
-					const bodyRaw = s.body !== undefined ? resolveValue(s.body, scope, timeZone, now) : undefined;
-					const pathRaw = s.path !== undefined ? resolveValue(s.path, scope, timeZone, now) : undefined;
+					const title = String(resolveStepValue(s.title, scope, timeZone, now) ?? '').trim();
+					const bodyRaw = s.body !== undefined ? resolveStepValue(s.body, scope, timeZone, now) : undefined;
+					const pathRaw = s.path !== undefined ? resolveStepValue(s.path, scope, timeZone, now) : undefined;
 					if (!recipientId || !title) {
 						log('Skipped notification: missing recipient or title.', 'warn');
 						break;
@@ -458,7 +505,7 @@ export async function runDeclarativeWorkflow(
 					break;
 				}
 				case 'respond': {
-					const message = String(resolveValue(s.message, scope, timeZone, now) ?? '');
+					const message = String(resolveStepValue(s.message, scope, timeZone, now) ?? '');
 					const data = s.data ? resolveMap(s.data, scope, timeZone, now) : undefined;
 					responded = data ? { message, ...data } : message;
 					break;
