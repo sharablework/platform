@@ -16,7 +16,7 @@
 | `multiSelect` | Multiple choice | list of values | |
 | `email`, `phone`, `url` | Email, Phone, Link | string | validated |
 | `reference` | Link to another table | `{id}` or the id | `reference: {targets: ["company"], cardinality: "one"}`; people: `targets: ["@member"]` |
-| `json` | Structured data | any JSON | `constraints.jsonSchema` |
+| `json` | Structured data | any JSON | |
 | `file` | File | `{id, name, size, mime}` | `constraints.maxSize`, `accept` (e.g. `["image/*"]`), `capture` (`"environment"` for rear camera — receipts, documents, photos; `"user"` for front selfie camera) |
 
 Roles help the UI: `name`/`title` (the row's title; the first text field by default), `status` (boards group by it),

@@ -19,6 +19,8 @@ import {
 	APP_EVENT_TYPES,
 	type AppDef,
 	AppTheme,
+	Block,
+	CHART_KINDS,
 	type ComponentDef,
 	type ConnectorDef,
 	canBuild,
@@ -30,13 +32,19 @@ import {
 	describeWorkflowSteps,
 	FIELD_ROLES,
 	FIELD_TYPES,
+	FieldConstraints,
+	Filter,
 	FlowScreen,
 	NAV_STYLES,
+	NavItem,
 	NEUTRALS,
 	type PageDef,
+	PipelineStep,
 	type Principal,
 	ProblemError,
 	type RecordTypeDef,
+	RestAuth,
+	RestObject,
 	SURFACES,
 	THEME_FONTS,
 	toApiName,
@@ -77,17 +85,14 @@ const Field = z
 				via: z.string().describe('Reference field on that table pointing back to this table'),
 				fn: z.enum(['count', 'sum', 'avg', 'min', 'max']).describe('Aggregate function'),
 				field: z.string().optional().describe('Field on the related table to aggregate (optional for count)'),
-				filter: z.record(z.string(), z.unknown()).optional().describe('Optional Filter AST over the related table'),
+				filter: Filter.optional().describe('Optional Filter AST over the related table'),
 			})
 			.optional()
 			.describe('Aggregate rows from a related table linking to this record (computed on read, read-only)'),
 		defaultValue: z.unknown().optional(),
-		constraints: z
-			.record(z.string(), z.unknown())
-			.optional()
-			.describe(
-				'Optional constraints: maxLength, pattern, min, max, scale, currencyCode, allowCustom, jsonSchema, or for file fields: accept (e.g. ["image/*", "application/pdf"]), maxSize (bytes), capture ("environment" for rear camera on mobile or "user" for front camera)',
-			),
+		constraints: FieldConstraints.optional().describe(
+			'Optional constraints: maxLength, pattern, min, max, scale, currencyCode, allowCustom, or for file fields: accept (e.g. ["image/*", "application/pdf"]), maxSize (bytes), capture ("environment" for rear camera on mobile or "user" for front camera)',
+		),
 		role: z.enum(FIELD_ROLES as unknown as [string, ...string[]]).optional(),
 	})
 	.passthrough();
@@ -462,9 +467,9 @@ export function builderTools(core: Core): ToolDef[] {
 				description: z.string().optional(),
 				kind: z.enum(['rest', 'code']).optional().describe('rest (default): described; code: TypeScript'),
 				baseUrl: z.string().optional().describe('rest'),
-				auth: z.record(z.string(), z.unknown()),
+				auth: z.union([RestAuth, z.object({ kind: z.literal('apiKey'), help: z.string().optional() })]),
 				headers: z.record(z.string(), z.string()).optional().describe('rest'),
-				objects: z.array(z.record(z.string(), z.unknown())).optional().describe('rest'),
+				objects: z.array(RestObject).optional().describe('rest'),
 				network: z.array(z.string()).optional().describe('code: the hosts it calls'),
 				source: z.string().optional().describe('code'),
 				test: z.string().optional().describe('code'),
@@ -791,11 +796,11 @@ export function builderTools(core: Core): ToolDef[] {
 						z.object({
 							table: z.string(),
 							columns: z.array(z.object({ from: z.string(), to: z.string() })),
-							filter: z.record(z.string(), z.unknown()).optional(),
+							filter: Filter.optional(),
 						}),
 					)
 					.min(1),
-				steps: z.array(z.record(z.string(), z.unknown())).optional(),
+				steps: z.array(PipelineStep).optional(),
 				refresh: z
 					.object({
 						afterSources: z.boolean().optional(),
@@ -1337,7 +1342,7 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'upsert_view',
 			title: 'Create or change a view',
 			description:
-				'Create a list, detail or form view, or change one. Send only what changes inside `changes`. List views support `modes`, `defaultMode`, `columns`, `filter`, `userFilters`, `quickSearch`, `sort`, `groupBy`, `board`, `calendar`, `timeline`, `tree`, `headerActions` (`[{ action: "<standaloneActionName>", label?, variant?: "primary"|"secondary"|"soft" }]` for toolbar buttons like "Scan Receipt"), `rowActions`, `bulkActions`, `highlights`, `totals`, `emptyState`, `tabs` (not top-level `actions`).',
+				'Create a list, detail or form view, or change one. Send only what changes inside `changes`. List views support `modes`, `defaultMode`, `columns`, `filter`, `userFilters`, `quickSearch`, `sort`, `groupBy`, `board`, `calendar`, `timeline`, `tree`, `headerActions` (`[{ action: "<standaloneActionName>", label?, variant?: "primary"|"secondary"|"soft" }]` for toolbar buttons like "Scan Receipt"), `bulkActions`, `highlights`, `totals`, `emptyState`, `tabs` (not top-level `actions`).',
 			servers: ['builder'],
 			destructive: true,
 			input: { workspace: ws, name: z.string(), changes: z.record(z.string(), z.unknown()) },
@@ -1356,7 +1361,7 @@ export function builderTools(core: Core): ToolDef[] {
 					if (kind === 'list') {
 						throw new ProblemError(
 							'validation',
-							'List views do not support a top-level `actions` property. Use `headerActions: [{ action: "<name>", label?, variant?: "primary" }]` for toolbar buttons (requires a standalone action without `recordType`), `rowActions` / `bulkActions` for per-record actions, or an `{ kind: "actions", items: [...] }` block on a page with `upsert_page`.',
+							'List views do not support a top-level `actions` property. Use `headerActions: [{ action: "<name>", label?, variant?: "primary" }]` for toolbar buttons (requires a standalone action without `recordType`), `bulkActions` for multi-row actions, or an `{ kind: "actions", items: [...] }` block on a page with `upsert_page`.',
 						);
 					}
 				}
@@ -1430,7 +1435,10 @@ export function builderTools(core: Core): ToolDef[] {
 							.array(z.object({ via: z.string(), as: z.string().optional() }))
 							.optional()
 							.describe('Single-cardinality reference joins'),
-						filter: z.record(z.string(), z.unknown()).nullable().optional(),
+						filter: z
+							.union([Filter, z.object({}).strict()])
+							.nullable()
+							.optional(),
 						sort: z.array(z.object({ field: z.string(), direction: z.enum(['asc', 'desc']) })).optional(),
 						limit: z.number().int().positive().optional(),
 					})
@@ -1512,7 +1520,7 @@ export function builderTools(core: Core): ToolDef[] {
 				'Optional `filters: ["stage", "close_date"]` add a filter bar and enable interactive cross-filtering. Blocks, in reading order: ' +
 				'{kind:"actions", title?, items:[{label, variant?:"primary"|"secondary"|"soft", target:{kind:"action", action:"<name>"}|{kind:"create", recordType:"<name>"}|{kind:"view", view:"<name>"}|{kind:"page", page:"<name>"}|{kind:"url", url:"https://..."}}]} quick-action buttons (great for launching a Screen Flow or Create form right from the home page); ' +
 				'{kind:"callout", tone?:"neutral"|"info"|"success"|"warning"|"danger", title?, content, action?:{label, variant?, target}} a highlighted banner with optional CTA button; ' +
-				'{kind:"metric", query, measure, format?, target?, title} a KPI number; {kind:"chart", query, chart: bar|line|area|pie|donut|scatter, ' +
+				`{kind:"metric", query, measure, format?, target?, title} a KPI number; {kind:"chart", query, chart: ${CHART_KINDS.join('|')}, ` +
 				'x: the group field (e.g. "stage" or joined "account.tier"), series: [measure names], selectParam?: "<paramName>" (clicking a bar/slice toggles that page parameter to cross-filter every block), title}; {kind:"table", query, title} the query as a table; {kind:"pivot", query, rows, columns, measure, title?}; ' +
 				'{kind:"view", view: a list view, selectParam?: "<paramName>", filter?, title?} (span 12, ideally filtered to actionable items); {kind:"detail", recordType, param, emptyTitle?, title?} inline detail panel for master-detail; {kind:"form", formView: a form view, title?} a form to add a record; ' +
 				'{kind:"tabs", tabs:[{id, label, blocks:[{span, block}]}], title?}; {kind:"accordion", items:[{id, label, defaultOpen?, blocks:[{span, block}]}], title?}; {kind:"embed", url, height?, title?}; {kind:"image", file, alt}; {kind:"component", component, props?, title?}; {kind:"markdown", content}. ' +
@@ -1524,7 +1532,7 @@ export function builderTools(core: Core): ToolDef[] {
 				app: appArg,
 				name: z.string().describe('lower_snake_case'),
 				label: z.string().describe('The page name people see, e.g. "Sales dashboard"'),
-				blocks: z.array(z.object({ span: z.number().int().min(1).max(12), block: z.record(z.string(), z.unknown()) })),
+				blocks: z.array(z.object({ span: z.number().int().min(1).max(12), block: Block })),
 				home: z.boolean().optional().describe('Open the app on this page'),
 				filters: z
 					.array(z.string())
@@ -1675,7 +1683,7 @@ export function builderTools(core: Core): ToolDef[] {
 					.describe(
 						'Optional multi-step interactive Screen Flow (form → optional mid-flow AI/read `steps` → review form with `{ref: "steps.<id>.<field>"}` defaults and conditional `branches`)',
 					),
-				when: z.record(z.string(), z.unknown()).optional().describe('Optional Filter AST condition on the record'),
+				when: Filter.optional().describe('Optional Filter AST condition on the record'),
 				steps: z
 					.array(WorkflowStep)
 					.min(1)
@@ -1763,10 +1771,7 @@ export function builderTools(core: Core): ToolDef[] {
 					)
 					.optional()
 					.describe('Bind as a declarative hook before or after saving a record'),
-				when: z
-					.record(z.string(), z.unknown())
-					.optional()
-					.describe('Optional Filter AST condition on the triggering record'),
+				when: Filter.optional().describe('Optional Filter AST condition on the triggering record'),
 				steps: z.array(WorkflowStep).min(1).describe('Ordered declarative steps to run through the data plane'),
 			},
 			next: 'run_checks',
@@ -2314,7 +2319,7 @@ export function builderTools(core: Core): ToolDef[] {
 				'Set the app’s menu: items of {kind:"view", view, label?}, {kind:"page", page}, {kind:"group", label, items} or {kind:"link", url, label}.',
 			servers: ['builder'],
 			destructive: true,
-			input: { workspace: ws, app: appArg, navigation: z.array(z.record(z.string(), z.unknown())) },
+			input: { workspace: ws, app: appArg, navigation: z.array(NavItem) },
 			async run(ctx, a) {
 				return definitionWrite(core, ctx, 'app', a.app, { navigation: a.navigation });
 			},
