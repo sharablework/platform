@@ -1,7 +1,11 @@
 /**
- * API test harness: a throwaway Postgres 17 container, migrated, with the real server in-process. Requests go
- * through Hono's `app.request` (no sockets), signed in with bearer tokens from Better Auth.
+ * API test harness: an isolated Postgres 17 database, migrated, with the real server in-process.
+ *
+ * When run under Vitest's `pg-pool-setup.ts` (`SHARABLE_TEST_PG_ADMIN_URL` set), clones the pre-migrated
+ * `sharable_template` database in ~25 ms instead of booting a fresh Docker container per test file (ADR 0004).
+ * When run standalone (e.g. `e2e-server.ts`), falls back cleanly to starting its own `postgres:17-alpine` container.
  */
+import { randomBytes } from 'node:crypto';
 import { serve } from '@hono/node-server';
 import {
 	type AppSlackMount,
@@ -19,10 +23,18 @@ import type { Host } from '@sharablework/platform';
 import { createTestHost, type InProcessJobs } from '@sharablework/platform-local';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 
+const TEMPLATE_LOCK_ID = 727275;
+
+function replaceDbName(uri: string, dbName: string): string {
+	const u = new URL(uri);
+	u.pathname = `/${dbName}`;
+	return u.toString();
+}
+
 export interface TestEnv {
 	server: Server;
 	config: DatabaseConfig;
-	container: StartedPostgreSqlContainer;
+	container?: StartedPostgreSqlContainer;
 	/** Run queued jobs now (automatic updates wait a minute in production) and wait for them. */
 	runJobs(): Promise<void>;
 	stop(): Promise<void>;
@@ -45,23 +57,54 @@ export async function startTestEnv(
 		ops?: FeedbackOpsConfig;
 	} = {},
 ): Promise<TestEnv> {
-	const container = await new PostgreSqlContainer('postgres:17-alpine')
-		.withDatabase('sharable')
-		.withUsername('sharable')
-		.withPassword('sharable')
-		.start();
-	const ownerUrl = container.getConnectionUri();
+	const pooledAdminUrl = process.env.SHARABLE_TEST_PG_ADMIN_URL;
+	const templateDb = process.env.SHARABLE_TEST_PG_TEMPLATE ?? 'sharable_template';
+
+	let container: StartedPostgreSqlContainer | undefined;
+	let clonedDbName: string | undefined;
+	let ownerUrl: string;
+
+	if (pooledAdminUrl) {
+		clonedDbName = `test_${randomBytes(6).toString('hex')}`;
+		const adminPool = createPool(pooledAdminUrl, 1);
+		const client = await adminPool.connect();
+		try {
+			// Serialize template cloning across parallel Vitest workers (~20 ms each).
+			await client.query(`SELECT pg_advisory_lock(${TEMPLATE_LOCK_ID})`);
+			try {
+				await client.query(`CREATE DATABASE "${clonedDbName}" TEMPLATE "${templateDb}" OWNER sharable`);
+			} finally {
+				await client.query(`SELECT pg_advisory_unlock(${TEMPLATE_LOCK_ID})`);
+			}
+		} finally {
+			client.release();
+			await adminPool.end();
+		}
+		ownerUrl = replaceDbName(pooledAdminUrl, clonedDbName);
+	} else {
+		container = await new PostgreSqlContainer('postgres:17-alpine')
+			.withDatabase('sharable')
+			.withUsername('sharable')
+			.withPassword('sharable')
+			.start();
+		ownerUrl = container.getConnectionUri();
+	}
+
 	const config: DatabaseConfig = {
 		ownerUrl,
 		appRole: 'sharable_app',
 		appPassword: 'sharable_app',
 		appUrl: withCredentials(ownerUrl, 'sharable_app', 'sharable_app'),
 	};
-	const pool = createPool(ownerUrl, 2);
-	const db = createKysely(pool);
-	await migrate(db, config);
-	await migrateAuth(pool, config.appRole);
-	await db.destroy();
+
+	if (!pooledAdminUrl) {
+		const pool = createPool(ownerUrl, 2);
+		const db = createKysely(pool);
+		await migrate(db, config);
+		await migrateAuth(pool, config.appRole);
+		await db.destroy();
+	}
+
 	// Functions run in child processes and reach the data API over HTTP, so tests that run them listen on a port.
 	let url = 'http://127.0.0.1:0';
 	const server = createServer({
@@ -97,7 +140,16 @@ export async function startTestEnv(
 		async stop() {
 			http?.close();
 			await server.close();
-			await container.stop();
+			if (container) {
+				await container.stop();
+			} else if (pooledAdminUrl && clonedDbName) {
+				const adminPool = createPool(pooledAdminUrl, 1);
+				try {
+					await adminPool.query(`DROP DATABASE IF EXISTS "${clonedDbName}" WITH (FORCE)`);
+				} finally {
+					await adminPool.end();
+				}
+			}
 		},
 	};
 }
