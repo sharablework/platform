@@ -35,8 +35,8 @@ Summaries always run as the person looking, so they only ever count records that
    - `{kind: "callout", tone?: "neutral" | "info" | "success" | "warning" | "danger", title?, content, action?: {label, variant?, target}}`:
      a highlighted callout banner with an optional CTA button.
    - `{kind: "metric", query, measure, format?, target?, title}`: one number. A grouped summary shows its total.
-   - `{kind: "chart", query, chart: "bar" | "line" | "area" | "pie" | "donut" | "scatter", x: <the group field>, series: [<measure
-     names>], selectParam?, title}`. Line and area charts suit dates; pie and donut a few groups.
+   - `{kind: "chart", query, chart: "bar" | "horizontalBar" | "stackedBar" | "line" | "area" | "pie" | "donut" | "scatter" | "combo" | "funnel", x: <the group field>, series: [<measure
+     names>], referenceLine?, selectParam?, title}`. Line and area charts suit dates; pie and donut a few groups; combo pairs bars and lines; funnel shows conversion stages.
    - `{kind: "table", query, title}`: the summary as a table.
    - `{kind: "pivot", query, rows, columns, measure, title?}`: a cross-tab pivot table over a 2-dimension summary query.
    - `{kind: "view", view: "<data type>_list", filter?, selectParam?, title?}`: a list on the page. Add
