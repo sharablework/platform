@@ -20,8 +20,8 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
+import { ViewOnlyBadge } from '../actions/AccessGate.tsx';
 import { ActionButtons } from '../actions/ActionButtons.tsx';
-import { ViewOnlyBadge } from '../actions/access-request-ctx.tsx';
 
 const LifecycleBar = lazy(() => import('./LifecycleBar.tsx').then((m) => ({ default: m.LifecycleBar })));
 const FileFieldDetail = lazy(() => import('../fields/RichFields.tsx').then((m) => ({ default: m.FileFieldDetail })));

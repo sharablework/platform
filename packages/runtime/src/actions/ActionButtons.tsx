@@ -11,7 +11,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useState } from 'react';
 import { useRuntimeEnv } from '../env.tsx';
 import { actionDisabledReason } from '../permissions.ts';
-import { AccessGate } from './access-request-ctx.tsx';
+import { AccessGate } from './AccessGate.tsx';
 
 const ActionFlowDialog = lazy(() => import('./ActionFlowDialog.tsx'));
 

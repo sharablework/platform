@@ -4,7 +4,7 @@
  */
 
 import type { Filter, SortSpec } from '@sharablework/metadata';
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api } from './client.ts';
 
 export interface RecordRow {
@@ -114,34 +114,6 @@ export function useRecordHistory(src: RecordSource, recordType: string, id: stri
 			}),
 		enabled: Boolean(id),
 	});
-}
-
-/** Create, update, delete and restore, refreshing every list and record of the source afterwards. */
-export function useRecordMutations(src: RecordSource, recordType: string) {
-	const qc = useQueryClient();
-	const done = () => qc.invalidateQueries({ queryKey: [src.key] });
-	const create = useMutation({
-		mutationFn: (values: Record<string, unknown>) =>
-			api.post<RecordRow>(`${src.base}/${recordType}`, values, { headers: sourceHeaders(src) }),
-		onSuccess: done,
-	});
-	const update = useMutation({
-		mutationFn: (v: { id: string; values: Record<string, unknown>; version?: number }) =>
-			api.patch<RecordRow>(`${src.base}/${recordType}/${v.id}`, v.values, {
-				headers: sourceHeaders(src, v.version !== undefined ? { 'if-match': `"${v.version}"` } : {}),
-			}),
-		onSuccess: done,
-	});
-	const remove = useMutation({
-		mutationFn: (id: string) => api.delete(`${src.base}/${recordType}/${id}`, { headers: sourceHeaders(src) }),
-		onSuccess: done,
-	});
-	const restore = useMutation({
-		mutationFn: (id: string) =>
-			api.post<RecordRow>(`${src.base}/${recordType}/${id}/restore`, undefined, { headers: sourceHeaders(src) }),
-		onSuccess: done,
-	});
-	return { create, update, remove, restore };
 }
 
 /** A query's answer (§7.3). */

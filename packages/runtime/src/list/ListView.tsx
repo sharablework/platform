@@ -27,7 +27,6 @@ import {
 } from '@tabler/icons-react';
 import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { ViewOnlyBadge } from '../actions/access-request-ctx.tsx';
 import { formatSort, parseSort, sameSort, useAddress } from '../address.ts';
 import { DesignHandle, InspectHandle } from '../DesignHandle.tsx';
 import { useRuntimeEnv } from '../env.tsx';
@@ -37,6 +36,8 @@ import { cardFieldsOf } from './data.ts';
 import { Grid } from './Grid.tsx';
 import { useNarrowContainer, usePhone } from './phone.ts';
 import { DisplayMenu, FilterChips, FilterMenu } from './toolbar.tsx';
+
+const ViewOnlyBadge = lazy(() => import('../actions/AccessGate.tsx').then((m) => ({ default: m.ViewOnlyBadge })));
 
 const ExportButton = lazy(() => import('../actions/ExportButton.tsx').then((m) => ({ default: m.ExportButton })));
 const ListHeaderActions = lazy(() => import('../actions/ListHeaderActions.tsx'));
@@ -193,7 +194,11 @@ export function ListView({
 			<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
 				<div className="flex min-w-0 items-center gap-2">
 					<h2 className={embedded ? 'text-base font-semibold' : 'ui-title'}>{title ?? view.label}</h2>
-					{!embedded && isViewOnlyRecordType(rt) && <ViewOnlyBadge reason="You can see these, not change them" />}
+					{!embedded && isViewOnlyRecordType(rt) && (
+						<Suspense fallback={null}>
+							<ViewOnlyBadge reason="You can see these, not change them" />
+						</Suspense>
+					)}
 					{/* On a page, the block's settings cover the list (design mode's grid), so it has no handle of its own. */}
 					{!embedded && <DesignHandle target={{ kind: 'list', view: view.name }} label="Edit list" />}
 					{!embedded && <InspectHandle blockRef={`view:${view.name}`} label={title ?? view.label} />}

@@ -24,8 +24,8 @@ import { IconBolt, IconClick, IconExternalLink, IconPlus } from '@tabler/icons-r
 import { useQueryClient } from '@tanstack/react-query';
 import { lazy, type ReactNode, Suspense, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
+import { AccessGate } from '../actions/AccessGate.tsx';
 import { resultWords } from '../actions/ActionButtons.tsx';
-import { AccessGate } from '../actions/access-request-ctx.tsx';
 import { useRuntimeEnv } from '../env.tsx';
 import { actionDisabledReason } from '../permissions.ts';
 import { DetailSkeleton, RecordBody } from '../record/Detail.tsx';

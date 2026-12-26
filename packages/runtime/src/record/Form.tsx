@@ -22,7 +22,8 @@ import {
 import { IconCheck, IconLock } from '@tabler/icons-react';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { AccessGate, useOpenAccessRequest } from '../actions/access-request-ctx.tsx';
+import { AccessGate } from '../actions/AccessGate.tsx';
+import { useOpenAccessRequest } from '../actions/access-request-ctx.tsx';
 import { DesignHandle, InspectHandle } from '../DesignHandle.tsx';
 import { useRuntimeEnv } from '../env.tsx';
 import { referenceLabels } from '../fields/FieldEditor.tsx';
