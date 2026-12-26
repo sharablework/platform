@@ -10,8 +10,11 @@ import type { AppRuntime, QueryResult, RecordOutput } from '@sharablework/core';
 import {
 	allowedTransitionsFrom,
 	andFilters,
+	assertNever,
 	type Block,
+	type CapabilityMap,
 	type ChartKind,
+	capabilityReason,
 	type DetailViewDef,
 	type Filter,
 	type FormViewDef,
@@ -19,6 +22,7 @@ import {
 	type ListViewDef,
 	matchesFilter,
 	type PageActionItem,
+	type PageBlockKind,
 	type PageDef,
 	type ResolvedField,
 	type ResolvedRecordType,
@@ -42,6 +46,25 @@ import {
 // Model-facing summary shapes (preserved for backward compatibility with model tools & tests)
 // -------------------------------------------------------------------------------------------------
 
+/** Declared MCP `pageBlocks` support across all canonical PageBlockKind variants (ADR 0004). */
+export const MCP_PAGE_BLOCK_CAPABILITIES: CapabilityMap<PageBlockKind> = {
+	view: 'full',
+	form: { level: 'degraded', reason: 'Forms are interactive and must be filled in the web app.' },
+	metric: 'full',
+	chart: 'full',
+	table: 'full',
+	pivot: 'full',
+	embed: { level: 'unsupported', reason: 'Embedded external content is only shown in the web app.' },
+	markdown: 'full',
+	image: { level: 'unsupported', reason: 'Images are only shown in the web app.' },
+	callout: 'full',
+	actions: { level: 'degraded', reason: 'Page action buttons run from the web app or MCP action tools.' },
+	detail: { level: 'degraded', reason: 'Inline master-detail selection is interactive in the web app.' },
+	component: { level: 'unsupported', reason: 'Custom UI components render in the web app.' },
+	tabs: 'full',
+	accordion: 'full',
+};
+
 /** A summary's answer in words: columns by label, group values as labels, measures as numbers. */
 export interface SummaryWords {
 	columns: string[];
@@ -53,7 +76,7 @@ export type PageBlockOut =
 	| { kind: 'number'; title?: string; value: number | null }
 	| { kind: string; title?: string; chart?: string; columns: string[]; rows: Record<string, unknown>[] }
 	| { kind: 'list'; title?: string; view: string }
-	| { kind: 'text'; text: string }
+	| { kind: 'text'; title?: string; text: string }
 	| { kind: 'unavailable'; title?: string; reason: string };
 
 /** Turn a raw `QueryResult` into model-readable `SummaryWords`. */
@@ -73,46 +96,102 @@ export function queryToSummaryWords(res: QueryResult, runtime: AppRuntime): Summ
 	};
 }
 
+async function evaluateBlock(
+	b: Block,
+	runtime: AppRuntime,
+	summary: (query: string) => Promise<SummaryWords>,
+	out: PageBlockOut[],
+	prefix?: string,
+): Promise<void> {
+	const rawTitle = 'title' in b ? b.title : undefined;
+	const title = prefix ? (rawTitle ? `${prefix}: ${rawTitle}` : prefix) : rawTitle;
+	try {
+		switch (b.kind) {
+			case 'metric': {
+				const s = await summary(b.query);
+				const label = s.measures.find((m) => m.name === b.measure)?.label ?? b.measure;
+				const values = s.rows.map((row) => row[label]).filter((v): v is number => typeof v === 'number');
+				out.push({ kind: 'number', title, value: values.length ? values.reduce((x, y) => x + y, 0) : null });
+				return;
+			}
+			case 'chart': {
+				const s = await summary(b.query);
+				out.push({
+					kind: `${b.chart} chart`,
+					title,
+					chart: b.chart,
+					columns: s.columns,
+					rows: s.rows,
+				});
+				return;
+			}
+			case 'table': {
+				const s = await summary(b.query);
+				out.push({ kind: 'table', title, columns: s.columns, rows: s.rows });
+				return;
+			}
+			case 'pivot': {
+				const s = await summary(b.query);
+				out.push({ kind: 'pivot table', title, columns: s.columns, rows: s.rows });
+				return;
+			}
+			case 'view': {
+				out.push({ kind: 'list', title: title ?? runtime.views[b.view]?.view.label, view: b.view });
+				return;
+			}
+			case 'markdown': {
+				out.push({ kind: 'text', ...(title ? { title } : {}), text: b.content });
+				return;
+			}
+			case 'callout': {
+				out.push({ kind: 'text', ...(title ? { title } : {}), text: b.content });
+				return;
+			}
+			case 'tabs': {
+				for (const tab of b.tabs) {
+					const tabPrefix = prefix ? `${prefix} › ${tab.label}` : tab.label;
+					for (const child of tab.blocks) await evaluateBlock(child.block, runtime, summary, out, tabPrefix);
+				}
+				return;
+			}
+			case 'accordion': {
+				for (const item of b.items) {
+					const itemPrefix = prefix ? `${prefix} › ${item.label}` : item.label;
+					for (const child of item.blocks) await evaluateBlock(child.block, runtime, summary, out, itemPrefix);
+				}
+				return;
+			}
+			case 'form':
+			case 'embed':
+			case 'image':
+			case 'actions':
+			case 'detail':
+			case 'component': {
+				const reason =
+					capabilityReason(MCP_PAGE_BLOCK_CAPABILITIES[b.kind]) ??
+					`Block '${b.kind}' is only available in the web app.`;
+				out.push({ kind: 'unavailable', title: title ?? (b.kind === 'image' ? b.alt : undefined), reason });
+				return;
+			}
+			default:
+				return assertNever(b, 'Unhandled PageBlock kind in MCP pageBlocks');
+		}
+	} catch (e) {
+		// A block the person can't see says so, like the page does.
+		out.push({ kind: 'unavailable', title, reason: e instanceof Error ? e.message : String(e) });
+	}
+}
+
 export async function pageBlocks(
 	page: PageDef,
 	runtime: AppRuntime,
 	summary: (query: string) => Promise<SummaryWords>,
 ): Promise<PageBlockOut[]> {
 	const blocks: PageBlockOut[] = [];
-	const visit = async (b: Block | undefined) => {
-		if (!b) return;
-		const title = 'title' in b ? b.title : undefined;
-		try {
-			if (b.kind === 'metric') {
-				const s = await summary(b.query);
-				const label = s.measures.find((m) => m.name === b.measure)?.label ?? b.measure;
-				const values = s.rows.map((row) => row[label]).filter((v): v is number => typeof v === 'number');
-				blocks.push({ kind: 'number', title, value: values.length ? values.reduce((x, y) => x + y, 0) : null });
-			} else if (b.kind === 'chart' || b.kind === 'table' || b.kind === 'pivot') {
-				const s = await summary(b.query);
-				blocks.push({
-					kind: b.kind === 'chart' ? `${b.chart} chart` : b.kind === 'pivot' ? 'pivot table' : 'table',
-					title,
-					...(b.kind === 'chart' ? { chart: b.chart } : {}),
-					columns: s.columns,
-					rows: s.rows,
-				});
-			} else if (b.kind === 'view') {
-				blocks.push({ kind: 'list', title: title ?? runtime.views[b.view]?.view.label, view: b.view });
-			} else if (b.kind === 'markdown') {
-				blocks.push({ kind: 'text', text: b.content });
-			} else if (b.kind === 'callout') {
-				blocks.push({ kind: 'text', text: b.title ? `${b.title}: ${b.content}` : b.content });
-			} else if (b.kind === 'tabs') {
-				for (const t of b.tabs) for (const c of t.blocks) await visit(c.block);
-			} else if (b.kind === 'accordion') {
-				for (const it of b.items) for (const c of it.blocks) await visit(c.block);
-			}
-		} catch (e) {
-			blocks.push({ kind: 'unavailable', title, reason: e instanceof Error ? e.message : String(e) });
-		}
-	};
-	for (const cell of page.layout.rows.flatMap((r) => r.cells)) await visit(cell.block);
+	for (const cell of page.layout.rows.flatMap((r) => r.cells)) {
+		if (!cell.block) continue;
+		await evaluateBlock(cell.block, runtime, summary, blocks);
+	}
 	return blocks;
 }
 

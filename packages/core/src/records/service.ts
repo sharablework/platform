@@ -13,11 +13,13 @@
  */
 import { createHmac } from 'node:crypto';
 import type { Db, Tx } from '@sharablework/database';
-import { check, evaluateIn, isEmptyValue } from '@sharablework/expressions';
+import { check, evaluateIn, isEmptyValue, renderTemplate } from '@sharablework/expressions';
 import {
 	type AppDef,
 	allowedTransitionsFrom,
 	andFilters,
+	assertNever,
+	type CapabilityMap,
 	type Channel,
 	celSchemaFor,
 	celVars,
@@ -41,6 +43,7 @@ import {
 	principalVars,
 	type QueryDef,
 	type RecordTypeDef,
+	type RecordTypeField,
 	type ResolvedField,
 	type ResolvedRecordType,
 	resolveRecordType,
@@ -52,6 +55,7 @@ import {
 	titleField,
 	toPathErrors,
 	type ValueSource,
+	type ValueSourceKind,
 	validationProblem,
 } from '@sharablework/metadata';
 import { sql } from 'kysely';
@@ -1888,35 +1892,9 @@ export class RecordsService {
 		return out;
 	}
 
-	/** Fill values not sent: the record type's default (literal, context, expression), then the table's default. */
+	/** Fill values not sent: the record type's default (literal, context, expression, template), then the table's default. */
 	private applyDefaults(ctx: RecordContext, byName: Record<string, unknown>, sent: Record<string, unknown>): void {
-		const defaults = new Map<string, ValueSource>();
-		for (const rf of ctx.recordType.fields) if (rf.default) defaults.set(rf.field, rf.default);
-		const pending: [FieldDef, ValueSource][] = [];
-		for (const f of ctx.table.fields) {
-			if (f.name in sent || (byName[f.name] !== null && byName[f.name] !== undefined)) continue;
-			const src = defaults.get(f.name);
-			if (src?.kind === 'literal') byName[f.name] = src.value;
-			else if (src?.kind === 'context') byName[f.name] = this.contextValue(ctx, f, src.ref);
-			else if (src?.kind === 'expression') pending.push([f, src]);
-			else if (f.defaultValue !== undefined) byName[f.name] = f.defaultValue;
-		}
-		// Expressions see the record with literal and context defaults applied.
-		if (pending.length) {
-			const vars = celVars(ctx.table.fields, byName, ctx.timeZone);
-			for (const [f, src] of pending) {
-				if (src.kind !== 'expression') continue;
-				const v = evaluateIn('default', src.cel, vars, { now: ctx.filterCtx.now, timeZone: ctx.timeZone });
-				byName[f.name] = fromCelValue(f, v, ctx.timeZone);
-			}
-		}
-	}
-
-	private contextValue(ctx: RecordContext, f: FieldDef, ref: 'currentUser' | 'today' | 'now'): unknown {
-		if (ref === 'currentUser') return ctx.filterCtx.currentUser ? { id: ctx.filterCtx.currentUser } : null;
-		if (ref === 'today') return ctx.filterCtx.today ?? null;
-		const now = (ctx.filterCtx.now ?? new Date()).toISOString();
-		return f.type === 'date' ? ctx.filterCtx.today : now;
+		applyRecordDefaults(ctx.table.fields, ctx.recordType.fields, ctx.filterCtx, ctx.timeZone, byName, sent);
 	}
 
 	/**
@@ -2454,5 +2432,85 @@ function surfaceWords(surface: string, p: Principal): string {
 			return 'From another workspace';
 		default:
 			return name.startsWith('form:') ? 'Sent from a form' : 'From the app';
+	}
+}
+
+/** Declared data-plane default support across all canonical ValueSourceKind variants (ADR 0004). */
+export const VALUE_SOURCE_CAPABILITIES: CapabilityMap<ValueSourceKind> = {
+	literal: 'full',
+	context: 'full',
+	expression: 'full',
+	template: 'full',
+	generated: {
+		level: 'unsupported',
+		reason:
+			'AI-generated defaults execute asynchronously via workflow/action AI steps, not synchronous create defaults.',
+	},
+};
+
+function defaultContextValue(filterCtx: FilterContext, f: FieldDef, ref: 'currentUser' | 'today' | 'now'): unknown {
+	if (ref === 'currentUser') return filterCtx.currentUser ? { id: filterCtx.currentUser } : null;
+	if (ref === 'today') return filterCtx.today ?? null;
+	const now = (filterCtx.now ?? new Date()).toISOString();
+	return f.type === 'date' ? filterCtx.today : now;
+}
+
+/**
+ * Fill unsent values on create: record type defaults (`literal`, `context`, `expression`, `template`), then table
+ * defaults. Extracted as a pure helper so it is unit-tested across all `VALUE_SOURCE_KINDS` without Postgres.
+ */
+export function applyRecordDefaults(
+	tableFields: FieldDef[],
+	rtFields: Pick<RecordTypeField, 'field' | 'default'>[],
+	filterCtx: FilterContext,
+	timeZone: string,
+	byName: Record<string, unknown>,
+	sent: Record<string, unknown>,
+): void {
+	const defaults = new Map<string, ValueSource>();
+	for (const rf of rtFields) if (rf.default) defaults.set(rf.field, rf.default);
+	const pendingExpr: [FieldDef, Extract<ValueSource, { kind: 'expression' }>][] = [];
+	const pendingTpl: [FieldDef, Extract<ValueSource, { kind: 'template' }>][] = [];
+	for (const f of tableFields) {
+		if (f.name in sent || (byName[f.name] !== null && byName[f.name] !== undefined)) continue;
+		const src = defaults.get(f.name);
+		if (!src) {
+			if (f.defaultValue !== undefined) byName[f.name] = f.defaultValue;
+			continue;
+		}
+		switch (src.kind) {
+			case 'literal':
+				byName[f.name] = src.value;
+				break;
+			case 'context':
+				byName[f.name] = defaultContextValue(filterCtx, f, src.ref);
+				break;
+			case 'expression':
+				pendingExpr.push([f, src]);
+				break;
+			case 'template':
+				pendingTpl.push([f, src]);
+				break;
+			case 'generated':
+				// Explicitly declared unsupported for synchronous create defaults in VALUE_SOURCE_CAPABILITIES.
+				if (f.defaultValue !== undefined) byName[f.name] = f.defaultValue;
+				break;
+			default:
+				assertNever(src, 'Unhandled ValueSource kind in applyRecordDefaults');
+		}
+	}
+	// Expressions see the record with literal and context defaults applied.
+	if (pendingExpr.length) {
+		const vars = celVars(tableFields, byName, timeZone);
+		for (const [f, src] of pendingExpr) {
+			const v = evaluateIn('default', src.cel, vars, { now: filterCtx.now, timeZone });
+			byName[f.name] = fromCelValue(f, v, timeZone);
+		}
+	}
+	// Liquid templates see the record with literal, context, and expression defaults applied.
+	if (pendingTpl.length) {
+		for (const [f, src] of pendingTpl) {
+			byName[f.name] = renderTemplate(src.template, byName, { timeZone });
+		}
 	}
 }

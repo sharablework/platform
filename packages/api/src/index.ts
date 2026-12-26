@@ -5,6 +5,7 @@ export type { FeedbackOpsConfig } from './feedback-routes.ts';
 export * from './link-session.ts';
 export { builderTools } from './mcp/builder.ts';
 export type { ToolContext } from './mcp/common.ts';
+export { MCP_PAGE_BLOCK_CAPABILITIES, pageBlocks } from './mcp/pages.ts';
 export * from './openapi.ts';
 export * from './problem.ts';
 export * from './rate-limit.ts';

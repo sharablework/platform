@@ -27,6 +27,7 @@ import {
 	describeTemplate,
 	type FieldConstraints,
 	type FieldDef,
+	type FieldType,
 	type FormulaTemplate,
 	type SelectOption,
 	type TableDef,
@@ -166,12 +167,14 @@ export function TableFieldSettings({
 	};
 	const numeric = f.type === 'number' || f.type === 'currency' || f.type === 'percent';
 	if (f.formula) return <CalculationSummary ws={ws} app={app} table={def} field={f} />;
+	const computed = Boolean(f.lookup || f.rollup);
 	const texty = f.type === 'text' || f.type === 'longText';
 	return (
 		<Stack gap="sm">
 			<Text size="xs" c="dimmed">
 				Type: {FIELD_TYPE_LABELS[f.type] ?? f.type}
-				{f.formula ? ' (calculated)' : ''}. These apply to the {def.pluralLabel} table, in every app that uses it.
+				{f.lookup ? ' (lookup)' : f.rollup ? ' (rollup)' : ''}. These apply to the {def.pluralLabel} table, in every app
+				that uses it.
 			</Text>
 			<Textarea
 				label="Description"
@@ -185,7 +188,7 @@ export function TableFieldSettings({
 					if (v !== (f.description ?? '')) set({ description: v || undefined });
 				}}
 			/>
-			{(f.type === 'select' || f.type === 'multiSelect') && (
+			{!computed && (f.type === 'select' || f.type === 'multiSelect') && (
 				<Stack gap={4}>
 					<Text size="sm" fw={500}>
 						Choices
@@ -196,7 +199,7 @@ export function TableFieldSettings({
 					</Text>
 				</Stack>
 			)}
-			{numeric && !f.formula && (
+			{numeric && !computed && (
 				<Group grow>
 					<NumberInput
 						size="xs"
@@ -220,7 +223,7 @@ export function TableFieldSettings({
 					/>
 				</Group>
 			)}
-			{f.type === 'currency' && (
+			{!computed && f.type === 'currency' && (
 				<Select
 					size="xs"
 					label="Currency"
@@ -230,7 +233,7 @@ export function TableFieldSettings({
 					onChange={(c) => c && setConstraint({ currencyCode: c })}
 				/>
 			)}
-			{texty && !f.formula && (
+			{texty && !computed && (
 				<NumberInput
 					size="xs"
 					label="Longest allowed (characters)"
@@ -239,7 +242,7 @@ export function TableFieldSettings({
 					onChange={(n) => setConstraint({ maxLength: typeof n === 'number' && n > 0 ? n : undefined })}
 				/>
 			)}
-			{!f.formula && f.type !== 'boolean' && f.type !== 'multiSelect' && f.type !== 'file' && (
+			{!computed && f.type !== 'boolean' && f.type !== 'multiSelect' && f.type !== 'file' && (
 				<Switch
 					label="No two records the same"
 					description="Each record must have a different value here."
@@ -319,7 +322,7 @@ function SensitiveData({
 	);
 }
 
-const NEW_TYPES = [
+const NEW_TYPES: FieldType[] = [
 	'text',
 	'longText',
 	'number',

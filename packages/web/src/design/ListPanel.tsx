@@ -22,6 +22,7 @@ import { IconArrowDown, IconArrowUp, IconPlus, IconX } from '@tabler/icons-react
 import { useRuntimeEnv } from '../fields/RuntimeContext.tsx';
 import { MODE_LABELS } from '../words.ts';
 import { ConditionBuilder } from './ConditionBuilder.tsx';
+import { updateBoardGroupField } from './capabilities.ts';
 import { NewFieldModal } from './FieldSettings.tsx';
 import { ListExtras } from './ListExtras.tsx';
 import { useDefinition } from './useDefinition.ts';
@@ -48,7 +49,7 @@ export function ListPanel({ ws, app, view }: { ws: string; app: string; view: st
 	const label = (name: string) => fields.find((f) => f.name === name)?.label ?? name;
 	const columns = def.columns;
 	const hidden = fields.filter((f) => !columns.some((c) => c.field === f.name));
-	const groupable = fields.filter((f) => f.type === 'select' || f.type === 'reference' || f.type === 'boolean');
+	const groupable = fields.filter((f) => f.type === 'select');
 	const dated = fields.filter((f) => f.type === 'date' || f.type === 'datetime');
 	const quickable = fields.filter((f) => f.type === 'select' || f.type === 'boolean');
 	const sort = def.sort ?? [];
@@ -93,7 +94,7 @@ export function ListPanel({ ws, app, view }: { ws: string; app: string; view: st
 						return (
 							<Tooltip
 								key={m}
-								label={m === 'board' ? 'Needs a choice or link field' : 'Needs a date field'}
+								label={m === 'board' ? 'Needs a choice field' : 'Needs a date field'}
 								disabled={!unavailable}
 							>
 								<Checkbox
@@ -125,7 +126,7 @@ export function ListPanel({ ws, app, view }: { ws: string; app: string; view: st
 						allowDeselect={false}
 						value={def.board?.groupField ?? null}
 						data={groupable.map((f) => ({ value: f.name, label: f.label }))}
-						onChange={(v) => v && save({ board: { groupField: v } })}
+						onChange={(v) => v && save({ board: updateBoardGroupField(def.board, v) })}
 					/>
 				)}
 				{def.modes.includes('calendar') && (

@@ -1,10 +1,26 @@
-# Testing by hand
+# Testing
 
-A guide for trying what is built, area by area: where it is, what to do, and what should happen. It complements the
-automated tests (`pnpm test`), which cover the same ground against real Postgres and fakes. What is built and what is
-missing is in [STATUS.md](STATUS.md).
+A guide for both automated tests and trying what is built by hand. What is built and what is missing is in [STATUS.md](STATUS.md).
 
-## Where to test
+## Automated tests
+
+The platform uses a 4-tier conformance and testing strategy ([ADR 0004](decisions/0004-atomic-block-conformance-testing.md)):
+
+| Command | Scope | Requires Docker? |
+| --- | --- | --- |
+| `pnpm test:unit` | Fast pure unit tests, atomic block conformance suites, cross-layer capability matrix gates, and static architecture/security checks. Default loop during development. | No |
+| `pnpm test:integration` | Full API, MCP, governance, RLS, and workflow integration suites in `packages/test` against Postgres 17. | Yes |
+| `pnpm test` | Runs both unit and integration Vitest suites (used by CI). | Yes |
+| `pnpm --filter @sharablework/web test:ui` | Playwright visual, WCAG 2.2 AA accessibility, interaction, and virtual-scroll performance checks on the static fixtures app. | No |
+| `pnpm --filter @sharablework/web test:real` | Real-API browser end-to-end tests (`packages/web/e2e-real`) against a throwaway Postgres instance. | Yes |
+
+When adding or changing an atomic metadata block (field type, page block, chart kind, list mode, workflow step, filter op, value source, or pipeline step), update its canonical fixture in `packages/metadata/src/conformance.ts` and every consumer capability map per [ADR 0004](decisions/0004-atomic-block-conformance-testing.md).
+
+## Testing by hand
+
+Area by area: where it is, what to do, and what should happen.
+
+### Where to test
 
 **The dev cell.** Open `https://app.sharable.work` (or `/sharable/dev/public_url` in Parameter Store, or the Deploy
 dev run's environment link). Sign up with any email; every new person gets their own workspace. Real Salesforce, Google

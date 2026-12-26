@@ -2,7 +2,8 @@
  * Product words (makers never see code, YAML, formulas' syntax or version numbers): one place for the names the
  * UI uses for platform concepts, so Studio, the runtime and the assistant speak the same language.
  */
-import type { TotalFn } from '@sharablework/metadata';
+import type { FieldType, ListMode, TotalFn } from '@sharablework/metadata';
+
 export const WORDS = {
 	table: { one: 'Table', many: 'Tables' },
 	recordType: { one: 'Data type', many: 'Data types' },
@@ -16,7 +17,7 @@ export const WORDS = {
 } as const;
 
 /** Field types as makers see them, in the order the field picker offers them. */
-export const FIELD_TYPE_LABELS: Record<string, string> = {
+export const FIELD_TYPE_LABELS: Record<FieldType, string> = {
 	text: 'Short text',
 	longText: 'Long text',
 	richText: 'Formatted text',
@@ -33,9 +34,11 @@ export const FIELD_TYPE_LABELS: Record<string, string> = {
 	phone: 'Phone',
 	url: 'Link',
 	reference: 'Link to another table',
+	json: 'JSON',
+	file: 'File',
 };
 
-export const MODE_LABELS: Record<string, string> = {
+export const MODE_LABELS: Record<ListMode, string> = {
 	table: 'Table',
 	cards: 'Cards',
 	board: 'Board',

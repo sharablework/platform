@@ -168,9 +168,10 @@ function compileCondition(c: Condition, ctx: CompileContext): Sql {
 			const now = (ctx.now ?? new Date()).toISOString();
 			const today = ctx.today ?? now.slice(0, 10);
 			if (f.type === 'date') {
+				const col = valuesCol(ctx.tableAlias);
 				return c.op === 'lastDays'
-					? sql`((values ->> ${sql.lit(f.id)})::date between (${today}::date - ${days}::int) and ${today}::date)`
-					: sql`((values ->> ${sql.lit(f.id)})::date between ${today}::date and (${today}::date + ${days}::int))`;
+					? sql`((${col} ->> ${sql.lit(f.id)})::date between (${today}::date - ${days}::int) and ${today}::date)`
+					: sql`((${col} ->> ${sql.lit(f.id)})::date between ${today}::date and (${today}::date + ${days}::int))`;
 			}
 			return c.op === 'lastDays'
 				? sql`(${x} between (${now}::timestamptz - make_interval(days => ${days}::int)) and ${now}::timestamptz)`

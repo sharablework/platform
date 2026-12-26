@@ -12,10 +12,23 @@ import { ContextRef, Filter, validateFilter } from './filter.ts';
 import type { PathError } from './problem.ts';
 import type { DefinitionContext } from './validate.ts';
 
+export const WORKFLOW_STEP_KINDS = [
+	'updateRecord',
+	'createRecord',
+	'deleteRecord',
+	'findRecords',
+	'ai',
+	'forEach',
+	'if',
+	'sendNotification',
+	'respond',
+] as const;
+export type WorkflowStepKind = (typeof WORKFLOW_STEP_KINDS)[number];
+
 /**
  * A value inside a declarative workflow step:
  * - literal JSON value (string, number, boolean, null, string[], …)
- * - `{ context: 'currentUser' | 'today' | 'now' }`
+ * - `{ context: 'currentUser' | 'currentUserGroups' | 'today' | 'now' }`
  * - `{ ref: 'record.amount' | 'input.reason' | 'steps.task.id' | 'item.id' }`
  * - `{ template: 'Onboard {{ record.title }}' }` (Liquid)
  * - `{ cel: 'record.amount * 0.1' }` (CEL)
@@ -23,7 +36,7 @@ import type { DefinitionContext } from './validate.ts';
 export type StepValue =
 	| Value
 	| null
-	| { context: 'currentUser' | 'today' | 'now' }
+	| { context: 'currentUser' | 'currentUserGroups' | 'today' | 'now' }
 	| { ref: string }
 	| { template: string }
 	| { cel: string };

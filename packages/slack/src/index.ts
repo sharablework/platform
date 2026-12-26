@@ -8,6 +8,8 @@ export {
 	type EvaluatedDashboard,
 	evaluateDashboard,
 	periodCondition,
+	SLACK_CHART_CAPABILITIES,
+	SLACK_PAGE_BLOCK_CAPABILITIES,
 	toDashboardSnapshotModel,
 } from './dashboards.ts';
 export { createSlackExtension } from './extension.ts';
