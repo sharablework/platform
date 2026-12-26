@@ -9,6 +9,7 @@
  * workspace's zone, so a fixed calendar date in CEL could be off by the zone's offset), linked records only check
  * whether they are empty, and the current user is not a CEL variable.
  */
+import { assertNever } from './conformance.ts';
 import type { FieldType, FilterOp, SelectOption } from './fields.ts';
 import { defaultFilterOps } from './fields.ts';
 import type { Condition, Filter } from './filter.ts';
@@ -104,7 +105,20 @@ export function rowsToFilter(join: 'and' | 'or', rows: Condition[]): Filter | un
 // ---------------------------------------------------------------------------------------------
 
 function valueWords(field: ConditionField | undefined, v: unknown): string {
-	if (isContextRef(v)) return v.context === 'currentUser' ? 'me' : v.context === 'today' ? 'today' : 'now';
+	if (isContextRef(v)) {
+		switch (v.context) {
+			case 'currentUser':
+				return 'me';
+			case 'currentUserGroups':
+				return 'my teams';
+			case 'today':
+				return 'today';
+			case 'now':
+				return 'now';
+			default:
+				return assertNever(v.context, 'Unsupported ContextRef in valueWords');
+		}
+	}
 	if (Array.isArray(v)) return v.map((x) => valueWords(field, x)).join(', ');
 	if (typeof v === 'boolean') return v ? 'yes' : 'no';
 	if (field?.options && typeof v === 'string') return field.options.find((o) => o.value === v)?.label ?? v;

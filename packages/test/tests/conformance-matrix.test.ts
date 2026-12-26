@@ -13,14 +13,34 @@ import {
 	CHART_KINDS,
 	capabilityLevel,
 	capabilityReason,
+	conformanceDefinitions,
+	DEFINITION_KINDS,
 	FIELD_TYPE_CONFORMANCE,
 	FIELD_TYPES,
+	FUNCTION_TRIGGER_CONFORMANCE,
+	FUNCTION_TRIGGER_KINDS,
 	LIST_MODE_CONFORMANCE,
 	LIST_MODES,
+	MESSAGE_TEMPLATE_CONFORMANCE,
+	MESSAGE_TEMPLATE_KINDS,
+	NAV_ITEM_CONFORMANCE,
+	NAV_ITEM_KINDS,
+	PAGE_ACTION_TARGET_CONFORMANCE,
+	PAGE_ACTION_TARGET_KINDS,
 	PAGE_BLOCK_CONFORMANCE,
 	PAGE_BLOCK_KINDS,
+	PIPELINE_STEP_CONFORMANCE,
+	PIPELINE_STEP_KINDS,
+	REST_AUTH_CONFORMANCE,
+	REST_AUTH_KINDS,
+	REST_PAGINATION_CONFORMANCE,
+	REST_PAGINATION_STYLES,
+	SECTION_CONFORMANCE,
+	SECTION_KINDS,
 	VALUE_SOURCE_CONFORMANCE,
 	VALUE_SOURCE_KINDS,
+	WORKFLOW_STEP_CONFORMANCE,
+	WORKFLOW_STEP_KINDS,
 } from '@sharablework/metadata';
 import { SLACK_CHART_CAPABILITIES, SLACK_PAGE_BLOCK_CAPABILITIES } from '@sharablework/slack';
 import { describe, expect, it } from 'vitest';
@@ -48,12 +68,22 @@ function assertCapabilityMap<K extends string>(name: string, canonical: readonly
 }
 
 describe('Tier 0 atomic block capability matrix & fixture registry', () => {
-	it('has golden conformance fixtures for every canonical variant in Phase 1 families', () => {
+	it('has golden conformance fixtures for every canonical variant across all registered families', () => {
 		expect(Object.keys(FIELD_TYPE_CONFORMANCE).sort()).toEqual([...FIELD_TYPES].sort());
 		expect(Object.keys(PAGE_BLOCK_CONFORMANCE).sort()).toEqual([...PAGE_BLOCK_KINDS].sort());
 		expect(Object.keys(CHART_KIND_CONFORMANCE).sort()).toEqual([...CHART_KINDS].sort());
 		expect(Object.keys(LIST_MODE_CONFORMANCE).sort()).toEqual([...LIST_MODES].sort());
 		expect(Object.keys(VALUE_SOURCE_CONFORMANCE).sort()).toEqual([...VALUE_SOURCE_KINDS].sort());
+		expect(Object.keys(WORKFLOW_STEP_CONFORMANCE).sort()).toEqual([...WORKFLOW_STEP_KINDS].sort());
+		expect(Object.keys(PIPELINE_STEP_CONFORMANCE).sort()).toEqual([...PIPELINE_STEP_KINDS].sort());
+		expect(Object.keys(FUNCTION_TRIGGER_CONFORMANCE).sort()).toEqual([...FUNCTION_TRIGGER_KINDS].sort());
+		expect(Object.keys(SECTION_CONFORMANCE).sort()).toEqual([...SECTION_KINDS].sort());
+		expect(Object.keys(NAV_ITEM_CONFORMANCE).sort()).toEqual([...NAV_ITEM_KINDS].sort());
+		expect(Object.keys(PAGE_ACTION_TARGET_CONFORMANCE).sort()).toEqual([...PAGE_ACTION_TARGET_KINDS].sort());
+		expect(Object.keys(MESSAGE_TEMPLATE_CONFORMANCE).sort()).toEqual([...MESSAGE_TEMPLATE_KINDS].sort());
+		expect(Object.keys(REST_AUTH_CONFORMANCE).sort()).toEqual([...REST_AUTH_KINDS].sort());
+		expect(Object.keys(REST_PAGINATION_CONFORMANCE).sort()).toEqual([...REST_PAGINATION_STYLES].sort());
+		expect(Object.keys(conformanceDefinitions()).sort()).toEqual([...DEFINITION_KINDS].sort());
 	});
 
 	it('enforces exhaustive PageBlockKind capability maps across MCP, Slack, and Designer', () => {

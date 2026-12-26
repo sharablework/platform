@@ -11,6 +11,9 @@ const JsonPath = z.string().regex(/^[A-Za-z0-9_$-]*(\.[A-Za-z0-9_$-]+)*$/);
 /** A path on the API, with `{id}` for the record: `/v1/contacts/{id}`. */
 const ApiPath = z.string().regex(/^\/[A-Za-z0-9_\-./{}:@]*$/);
 
+export const REST_AUTH_KINDS = ['none', 'apiKey', 'oauth2'] as const;
+export type RestAuthKind = (typeof REST_AUTH_KINDS)[number];
+
 export const RestAuth = z.discriminatedUnion('kind', [
 	z.object({ kind: z.literal('none') }),
 	/** An API key the person gives when connecting, sent in a header (`Authorization` with `Bearer `) or the query. */
@@ -34,6 +37,9 @@ export const RestAuth = z.discriminatedUnion('kind', [
 	}),
 ]);
 export type RestAuth = z.infer<typeof RestAuth>;
+
+export const REST_PAGINATION_STYLES = ['none', 'cursor', 'offset', 'page', 'link'] as const;
+export type RestPaginationStyle = (typeof REST_PAGINATION_STYLES)[number];
 
 export const RestPagination = z.discriminatedUnion('style', [
 	z.object({ style: z.literal('none') }),

@@ -10,16 +10,29 @@
  * Browser-safe: never imports `node:*`.
  */
 import type {
+	AppDef,
 	Block,
 	ChartKind,
 	ComponentDef,
+	DefinitionKind,
 	FunctionDef,
+	FunctionTrigger,
+	FunctionTriggerKind,
 	ListMode,
 	ListViewDef,
+	NavItem,
+	NavItemKind,
+	PageActionTarget,
+	PageActionTargetKind,
 	PageBlockKind,
 	PageDef,
+	PipelineDef,
+	PipelineStep,
+	PipelineStepKind,
 	QueryDef,
 	RecordTypeDef,
+	Section,
+	SectionKind,
 	TableDef,
 	ValueSource,
 	ValueSourceKind,
@@ -27,8 +40,11 @@ import type {
 } from './definitions.ts';
 import type { FieldDef, FieldType } from './fields.ts';
 import { MEMBER_TARGET } from './fields.ts';
+import type { MessageTemplateDef, MessageTemplateKind } from './message-templates.ts';
+import type { ConnectorDef, RestAuth, RestAuthKind, RestPagination, RestPaginationStyle } from './rest-connector.ts';
 import { defaultRecordType, makeNativeTable } from './scaffold.ts';
 import type { DefinitionContext } from './validate.ts';
+import type { WorkflowStep, WorkflowStepKind } from './workflows.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Capability matrix vocabulary
@@ -575,4 +591,469 @@ export function conformanceField(app: ConformanceFixtureApp, name: string): Fiel
 	const f = app.table.fields.find((x) => x.name === name);
 	if (!f) throw new Error(`Missing conformance field '${name}'.`);
 	return f;
+}
+
+// ---------------------------------------------------------------------------------------------
+// 6. Workflow Steps (9)
+// ---------------------------------------------------------------------------------------------
+
+export const WORKFLOW_STEP_CONFORMANCE = {
+	createRecord: {
+		valid: {
+			step: 'createRecord',
+			id: 'created',
+			recordType: 'item',
+			values: {
+				title: { template: 'Follow up: {{ record.title }}' },
+				stage: 'Open',
+				owner: { context: 'currentUser' },
+			},
+		},
+		invalid: { step: 'createRecord', recordType: 'item', values: {} },
+	},
+	updateRecord: {
+		valid: {
+			step: 'updateRecord',
+			recordType: 'item',
+			recordId: { ref: 'record.id' },
+			values: { stage: 'In Progress', qty: { cel: 'record.qty + 1' } },
+		},
+		invalid: { step: 'updateRecord', recordType: 'item', values: {} },
+	},
+	deleteRecord: {
+		valid: { step: 'deleteRecord', recordType: 'item', recordId: { ref: 'record.id' } },
+		invalid: { step: 'deleteRecord', recordType: '' },
+	},
+	findRecords: {
+		valid: {
+			step: 'findRecords',
+			id: 'open_items',
+			recordType: 'item',
+			filter: { field: 'stage', op: 'eq', value: 'Open' },
+			limit: 10,
+		},
+		invalid: { step: 'findRecords', id: 'bad', recordType: 'item', limit: 999 },
+	},
+	ai: {
+		valid: {
+			step: 'ai',
+			id: 'triage',
+			prompt: { template: 'Classify {{ record.title }}' },
+			output: { summary: { type: 'text', description: 'Short summary' } },
+		},
+		invalid: { step: 'ai', id: 'triage', prompt: 'Hi', output: {} },
+	},
+	forEach: {
+		valid: {
+			step: 'forEach',
+			over: { ref: 'steps.open_items.items' },
+			steps: [{ step: 'respond', message: { template: 'Visited {{ item.title }}' } }],
+		},
+		invalid: { step: 'forEach', over: { ref: 'steps.open_items.items' }, steps: [] },
+	},
+	if: {
+		valid: {
+			step: 'if',
+			when: { field: 'stage', op: 'eq', value: 'Open' },
+			cel: 'record.qty >= 0',
+			do: [{ step: 'respond', message: 'Matched' }],
+			otherwise: [{ step: 'respond', message: 'Skipped' }],
+		},
+		invalid: { step: 'if', do: [{ step: 'respond', message: 'No condition' }] },
+	},
+	sendNotification: {
+		valid: {
+			step: 'sendNotification',
+			to: { context: 'currentUser' },
+			title: { template: 'Item updated: {{ record.title }}' },
+			body: 'Review details.',
+		},
+		invalid: { step: 'sendNotification', to: { context: 'currentUser' } },
+	},
+	respond: {
+		valid: { step: 'respond', message: 'Saved', data: { id: { ref: 'record.id' } } },
+		invalid: { step: 'respond' },
+	},
+} as const satisfies Record<WorkflowStepKind, { valid: WorkflowStep; invalid: unknown }>;
+
+// ---------------------------------------------------------------------------------------------
+// 7. Pipeline Steps (7)
+// ---------------------------------------------------------------------------------------------
+
+export const PIPELINE_STEP_CONFORMANCE = {
+	normalise: {
+		valid: { step: 'normalise', columns: ['title', 'email'], options: { trim: true, emailDomain: true } },
+		invalid: { step: 'normalise', columns: [], options: { trim: true } },
+	},
+	filter: {
+		valid: { step: 'filter', filter: { field: 'stage', op: 'neq', value: 'Done' } },
+		invalid: { step: 'filter' },
+	},
+	dedupe: {
+		valid: { step: 'dedupe', keys: ['email'], keep: 'mostComplete' },
+		invalid: { step: 'dedupe', keys: [], keep: 'first' },
+	},
+	combine: {
+		valid: { step: 'combine', matchKey: ['email'], columnOwners: [{ column: 'title', sources: ['item'] }] },
+		invalid: { step: 'combine', matchKey: [] },
+	},
+	aggregate: {
+		valid: {
+			step: 'aggregate',
+			groupBy: ['stage'],
+			measures: [{ to: 'total_amount', fn: 'sum', column: 'amount' }],
+		},
+		invalid: { step: 'aggregate', groupBy: ['stage'], measures: [] },
+	},
+	function: {
+		valid: { step: 'function', function: 'clean_rows' },
+		invalid: { step: 'function' },
+	},
+	mask: {
+		valid: { step: 'mask', columns: [{ column: 'email', strategy: 'partial' }] },
+		invalid: { step: 'mask', columns: [] },
+	},
+} as const satisfies Record<PipelineStepKind, { valid: PipelineStep; invalid: unknown }>;
+
+// ---------------------------------------------------------------------------------------------
+// 8. Function Triggers (7)
+// ---------------------------------------------------------------------------------------------
+
+export const FUNCTION_TRIGGER_CONFORMANCE = {
+	schedule: {
+		valid: { kind: 'schedule', cron: '0 9 * * 1-5', timeZone: 'UTC' },
+		invalid: { kind: 'schedule', cron: 'bad' },
+	},
+	manual: {
+		valid: { kind: 'manual' },
+		invalid: { kind: 'manual', cron: '0 0 * * *' },
+	},
+	hook: {
+		valid: { kind: 'hook' },
+		invalid: { kind: 'unknown_hook' },
+	},
+	http: {
+		valid: { kind: 'http', methods: ['POST'], audience: { kind: 'workspace' } },
+		invalid: { kind: 'http', methods: ['DELETE'] },
+	},
+	pipelineStep: {
+		valid: { kind: 'pipelineStep' },
+		invalid: { kind: 'pipeline_step' },
+	},
+	event: {
+		valid: { kind: 'event', events: ['record.created', 'record.updated'], recordTypes: ['item'] },
+		invalid: { kind: 'event', events: [] },
+	},
+	action: {
+		valid: { kind: 'action', label: 'Escalate', recordType: 'item', ai: { expose: true, confirm: false } },
+		invalid: { kind: 'action', label: '' },
+	},
+} as const satisfies Record<FunctionTriggerKind, { valid: FunctionTrigger; invalid: unknown }>;
+
+// ---------------------------------------------------------------------------------------------
+// 9. Detail/Form Sections (5)
+// ---------------------------------------------------------------------------------------------
+
+export const SECTION_CONFORMANCE = {
+	fields: {
+		valid: {
+			kind: 'fields',
+			label: 'Details',
+			layout: {
+				columns: 12,
+				rows: [
+					{
+						cells: [
+							{ span: 6, field: 'title' },
+							{ span: 6, field: 'stage' },
+						],
+					},
+				],
+			},
+		},
+		invalid: { kind: 'fields', layout: { columns: 0, rows: [] } },
+	},
+	related: {
+		valid: { kind: 'related', label: 'Sub-items', recordType: 'item', via: 'parent', listView: 'items_list' },
+		invalid: { kind: 'related', label: 'Missing target' },
+	},
+	history: {
+		valid: { kind: 'history', label: 'Activity' },
+		invalid: { kind: 'history', label: 123 },
+	},
+	comments: {
+		valid: { kind: 'comments', label: 'Discussion' },
+		invalid: { kind: 'comments', label: false },
+	},
+	component: {
+		valid: { kind: 'component', component: 'summary_card', props: { compact: true } },
+		invalid: { kind: 'component' },
+	},
+} as const satisfies Record<SectionKind, { valid: Section; invalid: unknown }>;
+
+// ---------------------------------------------------------------------------------------------
+// 10. Navigation Items (4) & Page Action Targets (5)
+// ---------------------------------------------------------------------------------------------
+
+export const NAV_ITEM_CONFORMANCE = {
+	page: {
+		valid: { kind: 'page', page: 'overview', label: 'Overview' },
+		invalid: { kind: 'page' },
+	},
+	view: {
+		valid: { kind: 'view', view: 'items_list', label: 'Items' },
+		invalid: { kind: 'view' },
+	},
+	group: {
+		valid: { kind: 'group', label: 'Workspace', items: [{ kind: 'view', view: 'items_list' }] },
+		invalid: { kind: 'group', label: 'Missing items' },
+	},
+	link: {
+		valid: { kind: 'link', url: 'https://sharable.work/docs', label: 'Docs' },
+		invalid: { kind: 'link', url: 'javascript:alert(1)', label: 'XSS' },
+	},
+} as const satisfies Record<NavItemKind, { valid: NavItem; invalid: unknown }>;
+
+export const PAGE_ACTION_TARGET_CONFORMANCE = {
+	view: {
+		valid: { kind: 'view', view: 'items_list' },
+		invalid: { kind: 'view', view: '' },
+	},
+	page: {
+		valid: { kind: 'page', page: 'overview' },
+		invalid: { kind: 'page', page: '' },
+	},
+	create: {
+		valid: { kind: 'create', recordType: 'item' },
+		invalid: { kind: 'create', recordType: '' },
+	},
+	action: {
+		valid: { kind: 'action', action: 'quick_create' },
+		invalid: { kind: 'action', action: '' },
+	},
+	url: {
+		valid: { kind: 'url', url: 'https://sharable.work' },
+		invalid: { kind: 'url', url: 'javascript:void(0)' },
+	},
+} as const satisfies Record<PageActionTargetKind, { valid: PageActionTarget; invalid: unknown }>;
+
+// ---------------------------------------------------------------------------------------------
+// 11. Message Templates (3) & REST Connector Auth (3) / Pagination (5)
+// ---------------------------------------------------------------------------------------------
+
+export const MESSAGE_TEMPLATE_CONFORMANCE = {
+	email: {
+		valid: {
+			name: 'item_notice',
+			label: 'Item notice',
+			kind: 'email',
+			recordType: 'item',
+			subject: 'Update: {{ title }}',
+			body: 'Stage is now {{ stage }}.',
+			toField: 'email',
+		},
+		invalid: { name: 'bad_email', label: 'Bad', kind: 'email', recordType: 'item', subject: '', body: 'x' },
+	},
+	slack: {
+		valid: {
+			name: 'item_slack',
+			label: 'Slack alert',
+			kind: 'slack',
+			recordType: 'item',
+			subject: 'Item {{ title }}',
+			body: 'Amount: {{ amount | currency }}',
+		},
+		invalid: { name: 'bad_slack', label: 'Bad', kind: 'slack', recordType: 'item', subject: 'x', body: '' },
+	},
+	document: {
+		valid: {
+			name: 'item_brief',
+			label: 'Item brief',
+			kind: 'document',
+			recordType: 'item',
+			subject: '{{ title }}',
+			body: '# {{ title }}\n\n{{ notes }}',
+		},
+		invalid: { name: 'BadName', label: 'Bad', kind: 'document', recordType: 'item', subject: 'x', body: 'y' },
+	},
+} as const satisfies Record<MessageTemplateKind, { valid: MessageTemplateDef; invalid: unknown }>;
+
+export const REST_AUTH_CONFORMANCE = {
+	none: { valid: { kind: 'none' }, invalid: { kind: 'basic' } },
+	apiKey: {
+		valid: { kind: 'apiKey', in: 'header', name: 'Authorization', prefix: 'Bearer ' },
+		invalid: { kind: 'apiKey', in: 'cookie', name: 'sid' },
+	},
+	oauth2: {
+		valid: {
+			kind: 'oauth2',
+			authorizeUrl: 'https://auth.example.com/authorize',
+			tokenUrl: 'https://auth.example.com/token',
+			clientId: 'cli_123',
+			clientSecret: 'ACME_CLIENT_SECRET',
+			scopes: ['read'],
+			pkce: true,
+		},
+		invalid: {
+			kind: 'oauth2',
+			authorizeUrl: 'not-a-url',
+			tokenUrl: 'https://auth.example.com/token',
+			clientId: 'cli_123',
+			clientSecret: 'lowercase_not_allowed',
+			scopes: [],
+		},
+	},
+} as const satisfies Record<RestAuthKind, { valid: RestAuth; invalid: unknown }>;
+
+export const REST_PAGINATION_CONFORMANCE = {
+	none: { valid: { style: 'none' }, invalid: { style: 'infinite' } },
+	cursor: {
+		valid: { style: 'cursor', param: 'cursor', nextPath: 'meta.next_cursor', limitParam: 'limit' },
+		invalid: { style: 'cursor', param: 'cursor', nextPath: 'bad path with spaces' },
+	},
+	offset: {
+		valid: { style: 'offset', param: 'offset', limitParam: 'limit' },
+		invalid: { style: 'offset', param: 'offset' },
+	},
+	page: {
+		valid: { style: 'page', param: 'page', limitParam: 'per_page', first: 1 },
+		invalid: { style: 'page', param: 'page', first: 1.5 },
+	},
+	link: { valid: { style: 'link' }, invalid: { style: 'header' } },
+} as const satisfies Record<RestPaginationStyle, { valid: RestPagination; invalid: unknown }>;
+
+// ---------------------------------------------------------------------------------------------
+// 12. All 10 Canonical DefinitionKinds (for YAML Package Round-Trip & JSON Schema Parity)
+// ---------------------------------------------------------------------------------------------
+
+export interface ConformanceDefinitionsBundle {
+	table: TableDef;
+	recordType: RecordTypeDef;
+	view: ListViewDef;
+	query: QueryDef;
+	page: PageDef;
+	function: FunctionDef;
+	component: ComponentDef;
+	pipeline: PipelineDef;
+	connector: ConnectorDef;
+	app: AppDef;
+}
+
+export function conformanceDefinitions(): ConformanceDefinitionsBundle {
+	const base = conformanceContext();
+	const allBlocksPage: PageDef = {
+		id: 'pg_kitchensink',
+		name: 'kitchen_sink',
+		label: 'Kitchen sink',
+		path: '/kitchen-sink',
+		kind: 'dashboard',
+		parameters: [{ name: 'stage', label: 'Stage', type: 'select', field: 'stage', options: ['Open', 'Done'] }],
+		layout: {
+			columns: 12,
+			rows: Object.values(PAGE_BLOCK_CONFORMANCE).map((c) => ({
+				cells: [{ span: 12, block: c.valid }],
+			})),
+		},
+	};
+
+	const pipeline: PipelineDef = {
+		id: 'pl_itemsummary',
+		name: 'item_clean',
+		label: 'Cleaned items',
+		output: 'cleaned_items',
+		sources: [
+			{
+				table: 'item',
+				columns: [
+					{ from: 'title', to: 'title' },
+					{ from: 'email', to: 'email' },
+					{ from: 'stage', to: 'stage' },
+					{ from: 'amount', to: 'amount' },
+				],
+			},
+		],
+		steps: [
+			PIPELINE_STEP_CONFORMANCE.normalise.valid,
+			PIPELINE_STEP_CONFORMANCE.filter.valid,
+			PIPELINE_STEP_CONFORMANCE.dedupe.valid,
+			PIPELINE_STEP_CONFORMANCE.mask.valid,
+		],
+		refresh: { afterSources: true },
+	};
+
+	const connector: ConnectorDef = {
+		id: 'cnr_acmeapi',
+		name: 'acme_api',
+		label: 'Acme API',
+		kind: 'rest',
+		baseUrl: 'https://api.example.com',
+		auth: REST_AUTH_CONFORMANCE.apiKey.valid,
+		objects: [
+			{
+				name: 'ticket',
+				label: 'Ticket',
+				idField: 'id',
+				fields: [
+					{ name: 'id', label: 'ID', type: 'text', readOnly: true },
+					{ name: 'subject', label: 'Subject', type: 'text', required: true },
+				],
+				list: { path: '/v1/tickets', itemsPath: 'data' },
+				pagination: REST_PAGINATION_CONFORMANCE.cursor.valid,
+			},
+		],
+	};
+
+	const app: AppDef = {
+		id: 'app_conformance',
+		slug: 'conformance',
+		name: 'Conformance App',
+		owner: 'mem_owner01',
+		editors: [],
+		assets: [
+			'table:item',
+			'recordType:item',
+			'view:items_list',
+			'query:item_summary',
+			'page:kitchen_sink',
+			'function:quick_create',
+			'component:summary_card',
+			'pipeline:item_clean',
+		],
+		uses: [],
+		updates: 'compatible',
+		navigation: [
+			NAV_ITEM_CONFORMANCE.page.valid,
+			NAV_ITEM_CONFORMANCE.view.valid,
+			NAV_ITEM_CONFORMANCE.group.valid,
+			NAV_ITEM_CONFORMANCE.link.valid,
+		],
+		home: 'page:kitchen_sink',
+		roles: [],
+		audience: { kind: 'workspace' },
+		mcp: { enabled: true, toolStyle: 'generic' },
+		api: { enabled: true },
+		templates: [
+			MESSAGE_TEMPLATE_CONFORMANCE.email.valid,
+			MESSAGE_TEMPLATE_CONFORMANCE.slack.valid,
+			MESSAGE_TEMPLATE_CONFORMANCE.document.valid,
+		],
+	};
+
+	const bundle: ConformanceDefinitionsBundle = {
+		table: base.table,
+		recordType: base.recordType,
+		view: LIST_MODE_CONFORMANCE.board.valid,
+		query: base.query,
+		page: allBlocksPage,
+		function: base.action,
+		component: base.uiComponent,
+		pipeline,
+		connector,
+		app,
+	};
+
+	// Compile-time check that every DefinitionKind is represented in the bundle.
+	const _exhaustive: Record<DefinitionKind, unknown> = bundle;
+	void _exhaustive;
+	return bundle;
 }
