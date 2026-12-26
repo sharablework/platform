@@ -599,10 +599,10 @@ function SharableRemixBadge({ appName, appSlug }: { appName: string; appSlug: st
 			className="fixed right-3.5 bottom-3.5 z-30 inline-flex items-center gap-1.5 rounded-full border border-line bg-surface/95 px-3 py-1.5 text-xs font-medium text-fg shadow-ui backdrop-blur transition-all hover:-translate-y-0.5 hover:border-line-strong hover:shadow-ui-lg print:hidden"
 		>
 			<svg width="14" height="14" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-				<path d="M16 3C19.5 8 19.5 13 16 15C12.5 13 12.5 8 16 3Z" fill="#ff5c8a" />
-				<path d="M29 16C24 19.5 19 19.5 17 16C19 12.5 24 12.5 29 16Z" fill="#ffc45e" />
-				<path d="M16 29C12.5 24 12.5 19 16 17C19.5 19 19.5 24 16 29Z" fill="#2ccdf5" />
-				<path d="M3 16C8 12.5 13 12.5 15 16C13 19.5 8 19.5 3 16Z" fill="#22d98a" />
+				<path d="M16 3C19.5 8 19.5 13 16 15C12.5 13 12.5 8 16 3Z" fill="var(--chip-red-dot, currentColor)" />
+				<path d="M29 16C24 19.5 19 19.5 17 16C19 12.5 24 12.5 29 16Z" fill="var(--chip-orange-dot, currentColor)" />
+				<path d="M16 29C12.5 24 12.5 19 16 17C19.5 19 19.5 24 16 29Z" fill="var(--chip-blue-dot, currentColor)" />
+				<path d="M3 16C8 12.5 13 12.5 15 16C13 19.5 8 19.5 3 16Z" fill="var(--chip-green-dot, currentColor)" />
 			</svg>
 			<span>Built with Sharable</span>
 			<span className="text-muted">·</span>
