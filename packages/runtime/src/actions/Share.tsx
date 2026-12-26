@@ -49,6 +49,8 @@ export interface ShareAccessRequest {
 	email: string;
 	name: string;
 	note?: string;
+	requestedLevel?: string;
+	requestedLevelLabel?: string;
 }
 
 export interface ShareRecordGrant {
@@ -470,8 +472,11 @@ function ManageAccessForm({
 								{requests.map((r) => (
 									<li key={r.id} className="flex items-center justify-between gap-2 text-sm">
 										<div className="min-w-0">
-											<div className="truncate font-medium">
-												{r.name} <span className="font-normal text-muted">({r.email})</span>
+											<div className="flex flex-wrap items-center gap-1.5">
+												<span className="truncate font-medium">
+													{r.name} <span className="font-normal text-muted">({r.email})</span>
+												</span>
+												{r.requestedLevelLabel && <Chip color="blue">Asking for {r.requestedLevelLabel}</Chip>}
 											</div>
 											{r.note && <div className="truncate text-xs text-muted">“{r.note}”</div>}
 										</div>
@@ -481,7 +486,7 @@ function ManageAccessForm({
 												variant="primary"
 												onClick={() => void act(() => manage.decide(r.id, true), `Approved ${r.name}`)}
 											>
-												<IconCheck className="size-3.5" /> Let in
+												<IconCheck className="size-3.5" /> {r.requestedLevelLabel ? 'Approve' : 'Let in'}
 											</Button>
 											<Button
 												size="sm"

@@ -197,6 +197,8 @@ export interface AccessRequestDetail {
 	name: string;
 	path: string;
 	note?: string;
+	requestedLevel?: string;
+	requestedLevelLabel?: string;
 	status: 'open' | 'approved' | 'declined';
 	decidedBy?: string;
 	createdAt: Date;
@@ -209,6 +211,8 @@ export interface AccessRequestView {
 	name: string;
 	path: string;
 	note?: string;
+	requestedLevel?: string;
+	requestedLevelLabel?: string;
 	createdAt: Date;
 }
 
@@ -1822,19 +1826,32 @@ export class SharingService {
 		user: { id: string; email: string },
 		wsRef: string,
 		appRef: string,
-	): Promise<{ app: string; workspace: string; requested: boolean } | null> {
+	): Promise<{
+		app: string;
+		workspace: string;
+		requested: boolean;
+		requestedLevel?: string;
+		levels?: LevelOption[];
+	} | null> {
 		return this.db.systemRead('request-context').run(async (tx) => {
 			const found = await this.findRequestable(tx, user, wsRef, appRef);
 			if (!found) return null;
 			const open = await tx
 				.selectFrom('access_requests')
-				.select('id')
+				.select(['id', 'requested_level'])
 				.where('workspace_id', '=', found.workspaceId)
 				.where('app_id', '=', found.app.id)
 				.where('user_id', '=', user.id)
 				.where('status', '=', 'open')
 				.executeTakeFirst();
-			return { app: found.app.name, workspace: found.workspace, requested: Boolean(open) };
+			return {
+				app: found.app.name,
+				workspace: found.workspace,
+				requested: Boolean(open),
+				...(open?.requested_level ? { requestedLevel: open.requested_level } : {}),
+				// Only workspace members learn the app's role/level labels here; outsiders stay behind §11.6.6's wall.
+				...(found.isMember ? { levels: levelsOf(found.app) } : {}),
+			};
 		});
 	}
 
@@ -1843,7 +1860,7 @@ export class SharingService {
 		user: { id: string; email: string },
 		wsRef: string,
 		appRef: string,
-	): Promise<{ workspaceId: string; workspace: string; slug: string; app: AppDef } | null> {
+	): Promise<{ workspaceId: string; workspace: string; slug: string; app: AppDef; isMember: boolean } | null> {
 		const ws = await tx
 			.selectFrom('workspaces')
 			.select(['id', 'name', 'slug'])
@@ -1869,21 +1886,31 @@ export class SharingService {
 		const outsidersWelcome =
 			app.audience.kind === 'public' || (app.audience.kind === 'authenticated' && app.audience.external);
 		if (!member && !outsidersWelcome) return null;
-		return { workspaceId: ws.id, workspace: ws.name, slug: ws.slug, app };
+		return { workspaceId: ws.id, workspace: ws.name, slug: ws.slug, app, isMember: Boolean(member) };
 	}
 
-	/** Ask for access. The app's owner hears by email; asking again replaces the open request. */
+	/** Ask for access (or a higher level of access). The app's owner hears by email; asking again replaces the open request. */
 	async requestAccess(
 		user: { id: string; email: string; name: string },
 		wsRef: string,
 		appRef: string,
-		input: { path?: string; note?: string; from?: string },
+		input: { path?: string; note?: string; from?: string; level?: string },
 		base: string,
 	): Promise<void> {
 		const note = input.note?.trim().slice(0, 1000) || null;
+		const rawLevel = input.level?.trim() || undefined;
 		const sent = await this.db.systemWrite('request-access').run(async (tx) => {
 			const found = await this.findRequestable(tx, user, wsRef, appRef);
 			if (!found) throw new ProblemError('notFound', "This link doesn't open anything you can see.");
+			let requestedLevel: string | null = null;
+			let requestedLevelLabel: string | undefined;
+			if (rawLevel) {
+				const allLevels = levelsOf(found.app);
+				const matched = allLevels.find((l) => l.value === rawLevel && (found.isMember || l.guests));
+				if (!matched) throw new ProblemError('validation', `This app doesn't offer the access level '${rawLevel}'.`);
+				requestedLevel = matched.value;
+				requestedLevelLabel = matched.label;
+			}
 			const path = `/w/${found.slug}/a/${found.app.slug}${withoutFrom(safePath(input.path))}`;
 			const recent = await tx
 				.selectFrom('access_requests')
@@ -1914,6 +1941,7 @@ export class SharingService {
 					name: user.name || user.email,
 					target_path: path,
 					note,
+					requested_level: requestedLevel,
 				})
 				.execute();
 			const owner = await tx
@@ -1948,16 +1976,18 @@ export class SharingService {
 			const to = sharerBuilds ? sharer.email : owner?.email;
 			const toUser = sharerBuilds ? sharer.user_id : owner?.user_id;
 			const requester = user.name || user.email;
+			const title = requestedLevelLabel
+				? `${requester} asks for ${requestedLevelLabel} access to ${found.app.name}`
+				: sharer && !sharerBuilds
+					? `${requester} asks to open ${found.app.name} (${sharer.display_name} passed the link on)`
+					: `${requester} asks to open ${found.app.name}`;
 			if (toUser)
 				await notify(tx, [
 					{
 						workspaceId: found.workspaceId,
 						userId: toUser,
 						kind: 'access-request',
-						title:
-							sharer && !sharerBuilds
-								? `${requester} asks to open ${found.app.name} (${sharer.display_name} passed the link on)`
-								: `${requester} asks to open ${found.app.name}`,
+						title,
 						...(note ? { body: note } : {}),
 						link: `/w/${found.slug}/requests/${requestId}`,
 						ref: requestId,
@@ -1969,6 +1999,7 @@ export class SharingService {
 						app: found.app,
 						slug: found.slug,
 						requestId,
+						...(requestedLevelLabel ? { requestedLevelLabel } : {}),
 						...(sharer && !sharerBuilds ? { via: sharer.display_name } : {}),
 					}
 				: undefined;
@@ -1981,6 +2012,7 @@ export class SharingService {
 						requester: { name: user.name || user.email, email: user.email },
 						app: sent.app.name,
 						...(note ? { note } : {}),
+						...(sent.requestedLevelLabel ? { requestedLevelLabel: sent.requestedLevelLabel } : {}),
 						...(sent.via ? { via: sent.via } : {}),
 						url: `${base}/w/${sent.slug}/requests/${sent.requestId}`,
 					}),
@@ -1992,6 +2024,7 @@ export class SharingService {
 		return this.db.forWorkspace(p, 'access-requests').run(async (tx) => {
 			const { app } = await this.appFor(tx, p, appRef);
 			this.requireBuilder(p, app);
+			const allLevels = levelsOf(app);
 			const rows = await tx
 				.selectFrom('access_requests')
 				.selectAll()
@@ -1999,14 +2032,19 @@ export class SharingService {
 				.where('status', '=', 'open')
 				.orderBy('created_at', 'desc')
 				.execute();
-			return rows.map((r) => ({
-				id: r.id,
-				email: r.email,
-				name: r.name,
-				path: r.target_path,
-				...(r.note ? { note: r.note } : {}),
-				createdAt: r.created_at,
-			}));
+			return rows.map((r) => {
+				const lvl = r.requested_level ? allLevels.find((l) => l.value === r.requested_level) : undefined;
+				return {
+					id: r.id,
+					email: r.email,
+					name: r.name,
+					path: r.target_path,
+					...(r.note ? { note: r.note } : {}),
+					...(r.requested_level ? { requestedLevel: r.requested_level } : {}),
+					...(lvl ? { requestedLevelLabel: lvl.label } : {}),
+					createdAt: r.created_at,
+				};
+			});
 		});
 	}
 
@@ -2023,6 +2061,8 @@ export class SharingService {
 			const by = row.decided_by
 				? await tx.selectFrom('members').select('display_name').where('id', '=', row.decided_by).executeTakeFirst()
 				: undefined;
+			const allLevels = levelsOf(app);
+			const lvl = row.requested_level ? allLevels.find((l) => l.value === row.requested_level) : undefined;
 			return {
 				id: row.id,
 				app: { slug: app.slug, name: app.name },
@@ -2030,15 +2070,17 @@ export class SharingService {
 				name: row.name,
 				path: row.target_path,
 				...(row.note ? { note: row.note } : {}),
+				...(row.requested_level ? { requestedLevel: row.requested_level } : {}),
+				...(lvl ? { requestedLevelLabel: lvl.label } : {}),
 				status: row.status as AccessRequestDetail['status'],
 				...(by ? { decidedBy: by.display_name } : {}),
 				createdAt: row.created_at,
-				levels: levelsOf(app),
+				levels: allLevels,
 			};
 		});
 	}
 
-	/** Say yes (they go on the list at the level given, and hear by email) or no (builders). */
+	/** Say yes (they go on the list at the level given or requested, and hear by email) or no (builders). */
 	async decide(
 		p: Principal,
 		appRef: string,
@@ -2067,7 +2109,7 @@ export class SharingService {
 				action: decision.approve ? 'access.request.approve' : 'access.request.decline',
 				targetKind: 'app',
 				targetId: app.id,
-				detail: { email: row.email },
+				detail: { email: row.email, ...(row.requested_level ? { requestedLevel: row.requested_level } : {}) },
 			});
 			return { row, app };
 		});
@@ -2081,15 +2123,23 @@ export class SharingService {
 						.executeTakeFirst(),
 				)
 			: undefined;
+		const allLevels = levelsOf(req.app);
+		const chosenLevel =
+			decision.level ??
+			(req.row.requested_level && allLevels.some((l) => l.value === req.row.requested_level)
+				? req.row.requested_level
+				: undefined);
 		const { results } = await this.share(
 			p,
 			appRef,
-			{ people: [req.row.email], ...(decision.level ? { level: decision.level } : {}), silent: true },
+			{ people: [req.row.email], ...(chosenLevel ? { level: chosenLevel } : {}), silent: true },
 			base,
 			{ name: me?.display_name ?? 'Sharable' },
 		);
 		const r = results[0];
 		const granted = r && (r.outcome === 'added' || r.outcome === 'updated' || r.outcome === 'unchanged');
+		const grantedLevelLabel =
+			req.row.requested_level && chosenLevel ? allLevels.find((l) => l.value === chosenLevel)?.label : undefined;
 		if (granted)
 			await this.db.writeAs(p).run((tx) =>
 				notify(tx, [
@@ -2097,7 +2147,9 @@ export class SharingService {
 						workspaceId: p.workspaceId,
 						userId: req.row.user_id,
 						kind: 'request-approved',
-						title: `${me?.display_name ?? 'The app’s owner'} let you into ${req.app.name}`,
+						title: grantedLevelLabel
+							? `${me?.display_name ?? 'The app’s owner'} gave you ${grantedLevelLabel} access to ${req.app.name}`
+							: `${me?.display_name ?? 'The app’s owner'} let you into ${req.app.name}`,
 						link: req.row.target_path,
 					},
 				]),
@@ -2109,6 +2161,7 @@ export class SharingService {
 						to: req.row.email,
 						app: req.app.name,
 						by: me?.display_name ?? 'The app’s owner',
+						...(grantedLevelLabel ? { levelLabel: grantedLevelLabel } : {}),
 						url: `${base}${req.row.target_path}`,
 						brand: await this.brandOf(p.workspaceId),
 					}),

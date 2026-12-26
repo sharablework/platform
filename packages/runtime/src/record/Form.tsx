@@ -16,13 +16,13 @@ import {
 	seriesColors,
 	shake,
 	sparkle,
-	Tooltip,
 	useMotionSettings,
 	useTheme,
 } from '@sharablework/ui';
 import { IconCheck, IconLock } from '@tabler/icons-react';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
+import { AccessGate, useOpenAccessRequest } from '../actions/access-request-ctx.tsx';
 import { DesignHandle, InspectHandle } from '../DesignHandle.tsx';
 import { useRuntimeEnv } from '../env.tsx';
 import { referenceLabels } from '../fields/FieldEditor.tsx';
@@ -76,6 +76,7 @@ export function FormView({ recordType, id }: { recordType: string; id?: string }
 
 function RecordForm({ rt, row }: { rt: ResolvedRecordType; row?: RecordRow }) {
 	const env = useRuntimeEnv();
+	const openAccessRequest = useOpenAccessRequest();
 	const navigate = useNavigate();
 	const mode = row ? 'edit' : 'create';
 	const canSubmit = mode === 'create' ? rt.operations.create : canEditRecord(rt, row?.id);
@@ -255,6 +256,18 @@ function RecordForm({ rt, row }: { rt: ResolvedRecordType; row?: RecordRow }) {
 					icon={<IconLock className="size-4 shrink-0" />}
 					title="View-only access"
 					description={submitDisabledReason}
+					actions={
+						openAccessRequest ? (
+							<Button
+								type="button"
+								variant="secondary"
+								size="sm"
+								onClick={() => openAccessRequest({ reason: submitDisabledReason, actionLabel: submitLabel })}
+							>
+								Request access
+							</Button>
+						) : undefined
+					}
 				/>
 			)}
 			{form.formError && (
@@ -357,7 +370,9 @@ function RecordForm({ rt, row }: { rt: ResolvedRecordType; row?: RecordRow }) {
 						Next
 					</Button>
 				) : submitDisabledReason ? (
-					<Tooltip label={submitDisabledReason}>{submitButton}</Tooltip>
+					<AccessGate reason={submitDisabledReason} actionLabel={submitLabel}>
+						{submitButton}
+					</AccessGate>
 				) : (
 					submitButton
 				)}
@@ -450,6 +465,7 @@ function PageFormBody({
 	onDone: (message?: string) => void;
 }) {
 	const env = useRuntimeEnv();
+	const openAccessRequest = useOpenAccessRequest();
 	const canSubmit = Boolean(allowCreate) || rt.operations.create;
 	const disabledReason = canSubmit
 		? undefined
@@ -503,6 +519,20 @@ function PageFormBody({
 					icon={<IconLock className="size-4 shrink-0" />}
 					title="View-only access"
 					description={disabledReason}
+					actions={
+						openAccessRequest ? (
+							<Button
+								type="button"
+								variant="secondary"
+								size="sm"
+								onClick={() =>
+									openAccessRequest({ reason: disabledReason, actionLabel: title ?? view.label ?? view.submitLabel })
+								}
+							>
+								Request access
+							</Button>
+						) : undefined
+					}
 				/>
 			)}
 			{form.formError && (
@@ -535,7 +565,15 @@ function PageFormBody({
 					);
 				})}
 			</div>
-			<div>{disabledReason ? <Tooltip label={disabledReason}>{submitBtn}</Tooltip> : submitBtn}</div>
+			<div>
+				{disabledReason ? (
+					<AccessGate reason={disabledReason} actionLabel={view.submitLabel ?? 'Send'}>
+						{submitBtn}
+					</AccessGate>
+				) : (
+					submitBtn
+				)}
+			</div>
 		</form>
 	);
 }

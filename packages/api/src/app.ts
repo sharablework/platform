@@ -479,6 +479,7 @@ export function createApp(
 				...(typeof body.path === 'string' ? { path: body.path } : {}),
 				...(typeof body.note === 'string' ? { note: body.note } : {}),
 				...(typeof body.from === 'string' ? { from: body.from } : {}),
+				...(typeof body.level === 'string' ? { level: body.level } : {}),
 			},
 			urls.web,
 		);

@@ -15,6 +15,8 @@ interface RequestDetail {
 	name: string;
 	path: string;
 	note?: string;
+	requestedLevel?: string;
+	requestedLevelLabel?: string;
 	status: 'open' | 'approved' | 'declined';
 	decidedBy?: string;
 	levels: { value: string; label: string; guests: boolean }[];
@@ -29,11 +31,12 @@ export function AccessRequestPage() {
 		retry: false,
 	});
 	const [level, setLevel] = useState<string | null>(null);
+	const effectiveLevel = level ?? req.data?.requestedLevel ?? null;
 	const decide = useMutation({
 		mutationFn: (approve: boolean) =>
 			api.post(
 				`${admin}/apps/${encodeURIComponent(req.data?.app.slug ?? '')}/access-requests/${encodeURIComponent(id)}`,
-				{ approve, ...(approve && level ? { level } : {}) },
+				{ approve, ...(approve && effectiveLevel ? { level: effectiveLevel } : {}) },
 			),
 	});
 	if (req.isPending)
@@ -78,18 +81,32 @@ export function AccessRequestPage() {
 					<Stack>
 						<div>
 							<Text size="sm" c="dimmed">
-								Request for access
+								{r.requestedLevelLabel ? 'Request for higher access' : 'Request for access'}
 							</Text>
 							<Title order={3}>
-								{r.name} asks to open {r.app.name}
+								{r.requestedLevelLabel
+									? `${r.name} asks for ${r.requestedLevelLabel} access to ${r.app.name}`
+									: `${r.name} asks to open ${r.app.name}`}
 							</Title>
 						</div>
 						<Text size="sm">
-							{r.email} followed a link to{' '}
-							<Anchor href={r.path} target="_blank" size="sm">
-								{r.path.replace(/^\/w\/[^/]+\/a\//, '')}
-							</Anchor>{' '}
-							and can't open it yet.
+							{r.requestedLevelLabel ? (
+								<>
+									{r.email} requested <strong>{r.requestedLevelLabel}</strong> access from{' '}
+									<Anchor href={r.path} target="_blank" size="sm">
+										{r.path.replace(/^\/w\/[^/]+\/a\//, '')}
+									</Anchor>
+									.
+								</>
+							) : (
+								<>
+									{r.email} followed a link to{' '}
+									<Anchor href={r.path} target="_blank" size="sm">
+										{r.path.replace(/^\/w\/[^/]+\/a\//, '')}
+									</Anchor>{' '}
+									and can't open it yet.
+								</>
+							)}
 						</Text>
 						{r.note && (
 							<Text size="sm" fs="italic" style={{ whiteSpace: 'pre-wrap' }}>
@@ -101,7 +118,7 @@ export function AccessRequestPage() {
 								label="They can"
 								placeholder="The app's default"
 								data={r.levels.map((l) => ({ value: l.value, label: l.label }))}
-								value={level}
+								value={effectiveLevel}
 								onChange={setLevel}
 								clearable
 							/>

@@ -9,6 +9,8 @@ import type { ActiveScreenInfo, InspectJumpRequest, LiveTrailPulse } from '@shar
 import type { AppDef, GridLayout, PageDef } from '@sharablework/metadata';
 import { ApiError, api, appSource, previewSource, useAppRuntime } from '@sharablework/renderer';
 import {
+	type AccessRequestAdapter,
+	type AccessRequestContext,
 	AppLoading,
 	AppProblem,
 	AppRuntimeView,
@@ -130,6 +132,37 @@ export function AppRuntimePage({ preview = false, visitor = false }: { preview?:
 				: {}),
 		};
 	}, [preview, visitor, runtime, ws, app]);
+	// Request higher access from disabled controls inside the app: real requests for signed-in non-builders on
+	// published apps, and an interactive preview simulation when a builder uses "Preview as" a non-builder role.
+	const requestAccess = useMemo<AccessRequestAdapter | undefined>(() => {
+		if (!runtime || visitor || runtime.visitor) return undefined;
+		if (preview) {
+			if (!previewAs || runtime.previewAsBuilder) return undefined;
+			const levels =
+				runtime.appRoles && runtime.appRoles.length > 0
+					? runtime.appRoles.map((r) => ({ value: `role:${r.name}`, label: r.label, guests: true }))
+					: [
+							{ value: 'view', label: 'Can view', guests: true },
+							{ value: 'edit', label: 'Can edit', guests: false },
+						];
+			return {
+				preview: true,
+				context: async () => ({
+					app: runtime.app.name,
+					workspace: ws,
+					requested: false,
+					levels,
+				}),
+				send: async () => undefined,
+			};
+		}
+		if (runtime.canBuild) return undefined;
+		const url = `/api/access-requests/${encodeURIComponent(ws)}/${encodeURIComponent(runtime.app.slug)}`;
+		return {
+			context: () => api.get<AccessRequestContext>(url),
+			send: (input) => api.post(url, input).then(() => undefined),
+		};
+	}, [preview, previewAs, visitor, runtime, ws]);
 	// The bell (§11.6.7): anyone signed in, members and guests; not in the preview.
 	const notifications = useMemo(
 		() => (!preview && runtime?.signedIn ? notificationsAdapter(ws) : undefined),
@@ -383,6 +416,7 @@ export function AppRuntimePage({ preview = false, visitor = false }: { preview?:
 			root={`/w/${ws}/${preview ? 'p' : 'a'}/${app}`}
 			shareRoot={`/w/${ws}/a/${app}`}
 			share={share}
+			requestAccess={requestAccess}
 			notifications={notifications}
 			homePath={runtime.visitor ? undefined : `/w/${ws}`}
 			design={design}

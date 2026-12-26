@@ -1,6 +1,7 @@
 import type { ResolvedField, ResolvedRecordType } from '@sharablework/metadata';
 import type { AppRuntime } from '@sharablework/renderer';
 import { describe, expect, it } from 'vitest';
+import { chooseDefaultRequestLevel, upgradeLevelOptions } from './actions/RequestAccessDialog.tsx';
 import {
 	actionDisabledReason,
 	canDeleteComment,
@@ -183,6 +184,30 @@ describe('UI widget permission helpers', () => {
 			const previewingViewer = makeRuntime({}, { currentMember: 'mem_1', canBuild: true, previewAs: 'Viewer' });
 			expect(canDeleteComment('mem_2', previewingViewer)).toBe(false);
 			expect(canDeleteComment('mem_1', previewingViewer)).toBe(true);
+		});
+	});
+
+	describe('request higher access level selection', () => {
+		it('suggests Can edit for simple view/edit apps and filters out Can view', () => {
+			const simple = [
+				{ value: 'view', label: 'Can view', guests: true },
+				{ value: 'edit', label: 'Can edit', guests: false },
+			];
+			expect(upgradeLevelOptions(simple, [])).toEqual([{ value: 'edit', label: 'Can edit', guests: false }]);
+			expect(chooseDefaultRequestLevel(simple, [])).toBe('edit');
+		});
+
+		it('filters out already-held roles and suggests the first unheld role for role-based apps', () => {
+			const roles = [
+				{ value: 'role:viewer', label: 'Viewer', guests: true },
+				{ value: 'role:editor', label: 'Editor', guests: true },
+				{ value: 'role:manager', label: 'Manager', guests: true },
+			];
+			expect(upgradeLevelOptions(roles, ['viewer'])).toEqual([
+				{ value: 'role:editor', label: 'Editor', guests: true },
+				{ value: 'role:manager', label: 'Manager', guests: true },
+			]);
+			expect(chooseDefaultRequestLevel(roles, ['viewer'])).toBe('role:editor');
 		});
 	});
 });

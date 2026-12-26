@@ -61,6 +61,7 @@ import {
 	useRef,
 	useState,
 } from 'react';
+import { useOpenAccessRequest } from '../actions/access-request-ctx.tsx';
 import { anyBulk, bulkOptions } from '../actions/bulk-options.ts';
 import { useRuntimeEnv } from '../env.tsx';
 import { type DoneHow, FieldEditor, referenceLabels } from '../fields/FieldEditor.tsx';
@@ -213,6 +214,7 @@ export function Grid({
 	empty?: ReactNode;
 }) {
 	const env = useRuntimeEnv();
+	const openAccessRequest = useOpenAccessRequest();
 	const rt = resolved.recordType;
 	const view = resolved.view as ListViewDef;
 	// Ticked rows, for bulk actions (full-page lists only; embedded dashboard tables stay compact).
@@ -397,7 +399,13 @@ export function Grid({
 		if (!row || !f) return;
 		const reason = readOnlyReason(rt, f, row.id);
 		if (reason) {
-			notify(reason);
+			const blockedByRole = !rt.operations.update && !rt.editableRecords?.ids.includes(row.id);
+			notify(
+				reason,
+				blockedByRole && openAccessRequest
+					? { action: { label: 'Request access', onClick: () => openAccessRequest({ reason }) } }
+					: undefined,
+			);
 			return;
 		}
 		pending.current = { value: row[f.name], changed: false };

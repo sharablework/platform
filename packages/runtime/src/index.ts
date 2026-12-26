@@ -17,6 +17,9 @@ export type {
 export { ComponentFrame } from './ComponentFrame.tsx';
 export { DesignGear, DesignHandle } from './DesignHandle.tsx';
 export {
+	type AccessRequestAdapter,
+	type AccessRequestContext,
+	type AccessRequestLevel,
 	type DesignTarget,
 	makeEnv,
 	type RuntimeEnv,

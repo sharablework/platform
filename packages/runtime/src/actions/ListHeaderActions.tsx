@@ -5,13 +5,14 @@
  */
 import type { ListHeaderAction } from '@sharablework/metadata';
 import { ApiError, type AppRuntime, api } from '@sharablework/renderer';
-import { Button, notify, Tooltip } from '@sharablework/ui';
+import { Button, notify } from '@sharablework/ui';
 import { IconBolt } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useState } from 'react';
 import { useRuntimeEnv } from '../env.tsx';
 import { actionDisabledReason } from '../permissions.ts';
 import { resultWords } from './ActionButtons.tsx';
+import { AccessGate } from './access-request-ctx.tsx';
 
 const ActionFlowDialog = lazy(() => import('./ActionFlowDialog.tsx'));
 
@@ -99,9 +100,9 @@ export default function ListHeaderActions({ items }: { items: ListHeaderAction[]
 					</Button>
 				);
 				return disabledReason ? (
-					<Tooltip key={key} label={disabledReason}>
+					<AccessGate key={key} reason={disabledReason} actionLabel={label}>
 						{btn}
-					</Tooltip>
+					</AccessGate>
 				) : (
 					btn
 				);

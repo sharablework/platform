@@ -5,12 +5,13 @@
  */
 
 import { ApiError, type AppRuntime, api } from '@sharablework/renderer';
-import { Button, notify, Tooltip } from '@sharablework/ui';
+import { Button, notify } from '@sharablework/ui';
 import { IconBolt } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useState } from 'react';
 import { useRuntimeEnv } from '../env.tsx';
 import { actionDisabledReason } from '../permissions.ts';
+import { AccessGate } from './access-request-ctx.tsx';
 
 const ActionFlowDialog = lazy(() => import('./ActionFlowDialog.tsx'));
 
@@ -108,9 +109,9 @@ export function ActionButtons({
 					</Button>
 				);
 				return disabledReason ? (
-					<Tooltip key={a.name} label={disabledReason}>
+					<AccessGate key={a.name} reason={disabledReason} actionLabel={a.label}>
 						{btn}
-					</Tooltip>
+					</AccessGate>
 				) : (
 					btn
 				);

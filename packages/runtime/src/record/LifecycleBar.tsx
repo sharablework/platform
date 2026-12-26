@@ -27,6 +27,7 @@ import {
 import { IconCheck, IconShieldCheck, IconX } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
+import { useOpenAccessRequest } from '../actions/access-request-ctx.tsx';
 import { useRuntimeEnv } from '../env.tsx';
 import { optionColor } from '../fields/FieldValue.tsx';
 import { useRecordEditor } from '../mutations.ts';
@@ -63,6 +64,7 @@ export function LifecycleBar({
 	lifecycle: LifecycleDef;
 }) {
 	const env = useRuntimeEnv();
+	const openAccessRequest = useOpenAccessRequest();
 	const qc = useQueryClient();
 	const editor = useRecordEditor(rt);
 	const [requesting, setRequesting] = useState<LifecycleTransition | null>(null);
@@ -268,19 +270,42 @@ export function LifecycleBar({
 		isEffectiveBuilder || (Boolean(env.runtime.currentMember) && a.requestedBy === env.runtime.currentMember);
 
 	const hasAvailableStep = steps.some((s) => s.status === 'available');
+	const blockedByAccess =
+		!hasAvailableStep &&
+		allowed.some((tr) => {
+			const roleAllowed =
+				!tr.roles?.length || isEffectiveBuilder || tr.roles.some((r) => env.runtime.roles.includes(r));
+			return !roleAllowed || (!tr.approval && !canEditState);
+		});
 
 	return (
 		<div className="flex flex-col gap-3">
 			<div className="rounded-ui border border-line bg-surface px-4 py-3 shadow-ui">
 				<div className="mb-2 flex items-center justify-between gap-2">
 					<span className="text-xs font-medium text-muted">{stateField?.label ?? 'Stage'}</span>
-					{hasAvailableStep && (
+					{hasAvailableStep ? (
 						<span className="text-xs text-muted">
 							{steps.some((s) => s.status === 'available' && s.requiresApproval)
 								? 'Click a dashed stage to move or request approval'
 								: 'Click a dashed stage to advance'}
 						</span>
-					)}
+					) : blockedByAccess && openAccessRequest ? (
+						<Button
+							type="button"
+							variant="link"
+							size="sm"
+							className="text-xs"
+							onClick={() =>
+								openAccessRequest({
+									reason:
+										stateFieldLocked ?? `Your current access doesn't allow advancing ${stateField?.label ?? 'stage'}.`,
+									actionLabel: `Advance ${stateField?.label ?? 'stage'}`,
+								})
+							}
+						>
+							Request access to advance
+						</Button>
+					) : null}
 				</div>
 				<StagePath steps={steps} label={`${stateField?.label ?? 'Stage'} progression`} />
 			</div>

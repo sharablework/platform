@@ -14,13 +14,12 @@ import {
 	type SortSpec,
 } from '@sharablework/metadata';
 import type { RecordRow } from '@sharablework/renderer';
-import { Button, Chip, EmptyState, SearchInput, TabBar, Tooltip } from '@sharablework/ui';
+import { Button, EmptyState, SearchInput, TabBar } from '@sharablework/ui';
 import {
 	IconCalendar,
 	IconFilterOff,
 	IconLayoutCards,
 	IconLayoutKanban,
-	IconLock,
 	IconPlus,
 	IconSitemap,
 	IconTable,
@@ -28,6 +27,7 @@ import {
 } from '@tabler/icons-react';
 import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
+import { ViewOnlyBadge } from '../actions/access-request-ctx.tsx';
 import { formatSort, parseSort, sameSort, useAddress } from '../address.ts';
 import { DesignHandle, InspectHandle } from '../DesignHandle.tsx';
 import { useRuntimeEnv } from '../env.tsx';
@@ -193,14 +193,7 @@ export function ListView({
 			<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
 				<div className="flex min-w-0 items-center gap-2">
 					<h2 className={embedded ? 'text-base font-semibold' : 'ui-title'}>{title ?? view.label}</h2>
-					{!embedded && isViewOnlyRecordType(rt) && (
-						<Tooltip label="You can see these, not change them">
-							<Chip color="slate">
-								<IconLock className="size-3" aria-hidden />
-								View only
-							</Chip>
-						</Tooltip>
-					)}
+					{!embedded && isViewOnlyRecordType(rt) && <ViewOnlyBadge reason="You can see these, not change them" />}
 					{/* On a page, the block's settings cover the list (design mode's grid), so it has no handle of its own. */}
 					{!embedded && <DesignHandle target={{ kind: 'list', view: view.name }} label="Edit list" />}
 					{!embedded && <InspectHandle blockRef={`view:${view.name}`} label={title ?? view.label} />}

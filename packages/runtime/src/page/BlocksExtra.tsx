@@ -19,13 +19,13 @@ import {
 	TabsContent,
 	TabsList,
 	TabsTrigger,
-	Tooltip,
 } from '@sharablework/ui';
 import { IconBolt, IconClick, IconExternalLink, IconPlus } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { lazy, type ReactNode, Suspense, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { resultWords } from '../actions/ActionButtons.tsx';
+import { AccessGate } from '../actions/access-request-ctx.tsx';
 import { useRuntimeEnv } from '../env.tsx';
 import { actionDisabledReason } from '../permissions.ts';
 import { DetailSkeleton, RecordBody } from '../record/Detail.tsx';
@@ -152,7 +152,13 @@ function PageActionButton({ item, size = 'sm' }: { item: PageActionItem; size?: 
 
 	return (
 		<>
-			{disabledReason ? <Tooltip label={disabledReason}>{btn}</Tooltip> : btn}
+			{disabledReason ? (
+				<AccessGate reason={disabledReason} actionLabel={item.label}>
+					{btn}
+				</AccessGate>
+			) : (
+				btn
+			)}
 			{asking && (
 				<Suspense fallback={null}>
 					<ActionFlowDialog
