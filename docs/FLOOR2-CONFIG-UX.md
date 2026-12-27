@@ -32,7 +32,7 @@ Every Floor 2 configuration tool opens with a color-tinted Golden Hour header ba
 
 Pre-configured items open collapsed as scannable visual summaries so makers immediately grasp *what happens* before changing anything:
 
-- **Workflows & Action Buttons:** Single unified vertical flow spine (`WHEN` → optional inline `Ask user` step for Action Buttons → `1..N` collapsed 1-line step cards), with **`IF` steps rendered as a side-by-side 2-column fork** (`✓ Yes — Then do` | `✕ No — Otherwise`). Clicking the `Ask user` row expands `ScreenFlowEditor` inline right in the flow.
+- **Workflows & Action Buttons:** Single unified vertical flow spine (`WHEN` → interleaved collapsed 1-line `Screen` steps and automated `1..N` workflow steps), with **`IF` steps rendered as a side-by-side 2-column fork** (`✓ Yes — Then do` | `✕ No — Otherwise`). Mid-flow automated steps (`Ask AI`, `Find records`, `If`) live directly between the screens where they run; clicking any screen or automated step expands only that step inline with progressive disclosure.
 - **Dependencies Rail (`InspectWorld.tsx`):** The modal's right pane focuses exclusively on clickable `Used by` / `Uses` dependencies tagged with their architectural floor (`↑ Floor 1 · Screens`, `→ Floor 2 · Engine Room`, `↓ Floor 3 · Data Vaults`, `↓ Floor 4 · External`) and block kind, with instant in-modal navigation and a `← Back` breadcrumb.
 - **Save Gates (Validation Rules):** Horizontal `IF [condition] ──⛔ Stop save──▶ [live error banner preview]` cards.
 - **Lifecycle & Approvals:** Interactive horizontal **Stage Track** (`● Start` ──▶ `Stage` ─[🛡 Approval]─▶ `■ Final`) with clickable transition arrows and compact 1-line rails showing only active gate pills.

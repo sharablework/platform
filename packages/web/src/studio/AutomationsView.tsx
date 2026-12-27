@@ -1,10 +1,10 @@
 /**
  * An app's automations, action buttons, and endpoints in the Studio & Floor 2 Engine Room (§2.1, §7.11, §9.3):
  * - Distinct type-identity banner (Action Button vs. Automatic Workflow vs. Web Endpoint).
- * - Single unified vertical workflow spine (`WHEN` → optional inline `ASK USER` step → `1..N` workflow steps).
+ * - Single unified vertical workflow spine (`WHEN` → interleaved Screens & Automated Steps).
  * - Runs & logs and Webhooks live as quiet secondary toggles in the header.
  */
-import { Alert, Badge, Button, Code, Collapse, Group, Loader, Paper, Stack, Text, UnstyledButton } from '@mantine/core';
+import { Alert, Badge, Button, Code, Collapse, Group, Loader, Paper, Stack, Text } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import {
 	describeWorkflowSteps,
@@ -16,23 +16,13 @@ import {
 } from '@sharablework/metadata';
 import { api } from '@sharablework/renderer';
 import { relativeTime } from '@sharablework/runtime';
-import {
-	IconChevronDown,
-	IconChevronRight,
-	IconForms,
-	IconPlayerPlay,
-	IconSparkles,
-	IconTerminal2,
-	IconTrash,
-	IconWebhook,
-} from '@tabler/icons-react';
+import { IconPlayerPlay, IconSparkles, IconTerminal2, IconTrash, IconWebhook } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { type Floor2Archetype, Floor2IdentityBanner } from '../design/Floor2ConfigShell.tsx';
 import { problemText, useDefinition } from '../design/useDefinition.ts';
 import { useOptionalRuntimeEnv } from '../fields/RuntimeContext.tsx';
-import { ScreenFlowEditor } from './ScreenFlowEditor.tsx';
 import { WebhooksView } from './WebhooksView.tsx';
 import { WorkflowStepEditor } from './WorkflowStepEditor.tsx';
 
@@ -145,15 +135,11 @@ export function AutomationEditor({
 	const remove = useRemoveAutomation(ws, app);
 	const [confirmRemove, setConfirmRemove] = useState(false);
 	const [stepsError, setStepsError] = useState<string>();
-	const [screensError, setScreensError] = useState<string>();
-	const [askOpen, setAskOpen] = useState(false);
 	const [activeDrawer, setActiveDrawer] = useState<'none' | 'runs' | 'webhooks'>('none');
 
 	useEffect(() => {
-		setAskOpen(false);
 		setActiveDrawer('none');
 		setStepsError(undefined);
-		setScreensError(undefined);
 	}, [name]);
 
 	const tables = useMemo(() => (tablesQuery.data?.items ?? []).map((x) => x.definition), [tablesQuery.data]);
@@ -292,114 +278,24 @@ export function AutomationEditor({
 				? recordTypes[fn.trigger.recordTypes[0]]
 				: undefined;
 
-	const screenCount = fn.screens?.length ?? 0;
-	const inputCount = fn.screens?.length
-		? fn.screens.reduce((n, s) => n + s.inputs.length, 0)
-		: (fn.inputs?.length ?? 0);
-	const branchCount = fn.screens?.reduce((n, s) => n + (s.branches?.length ?? 0), 0) ?? 0;
-	const stepCount = fn.steps.length;
+	const screenCount = fn.screens?.length ?? (fn.inputs?.length ? 1 : 0);
+	const midFlowStepCount = fn.screens?.reduce((n, s) => n + (s.steps?.length ?? 0), 0) ?? 0;
+	const automatedStepCount = midFlowStepCount + fn.steps.length;
 	const stepSummary = describeWorkflowSteps(fn.steps, (n) => recordTypes[n]?.label ?? n.replace(/_/g, ' '));
-
-	const askSummary =
-		screenCount > 0
-			? `${screenCount} ${screenCount === 1 ? 'screen' : 'screens'}${branchCount ? ` · ${branchCount} ${branchCount === 1 ? 'branch' : 'branches'}` : ''}`
-			: inputCount > 0
-				? `1 dialog · ${inputCount} ${inputCount === 1 ? 'question' : 'questions'}`
-				: 'No questions (runs right away)';
 
 	const bannerSummary = isAction ? (
 		<>
 			<b>Runs when someone clicks “{fn.label}”</b>
 			{primaryRt ? ` on ${primaryRt.pluralLabel}` : ''} —{' '}
-			{screenCount > 0 || inputCount > 0 ? `asks ${askSummary}, then ` : ''}runs {stepCount}{' '}
-			{stepCount === 1 ? 'step' : 'steps'}.
+			{screenCount > 0 ? `${screenCount} ${screenCount === 1 ? 'screen' : 'screens'}, ` : ''}
+			{automatedStepCount} {automatedStepCount === 1 ? 'step' : 'steps'}.
 		</>
 	) : (
 		<>
-			<b>{a.when}</b> — {stepSummary.length > 0 ? stepSummary.slice(0, 2).join(' → ') : `${stepCount} steps`}
+			<b>{a.when}</b> — {stepSummary.length > 0 ? stepSummary.slice(0, 2).join(' → ') : `${automatedStepCount} steps`}
 			{stepSummary.length > 2 ? ` (+${stepSummary.length - 2} more)` : ''}.
 		</>
 	);
-
-	const hasQuestions = screenCount > 0 || inputCount > 0;
-	const askDetail =
-		screenCount > 0
-			? `${askSummary} · ${(fn.screens ?? []).map((s) => s.title).join(' → ')}`
-			: inputCount > 0
-				? `${askSummary} · ${(fn.inputs ?? [])
-						.slice(0, 3)
-						.map((i) => i.label)
-						.join(', ')}${inputCount > 3 ? ` +${inputCount - 3} more` : ''}`
-				: 'No questions — runs right away';
-
-	const askUserStep = isAction ? (
-		<Paper
-			withBorder
-			p="sm"
-			radius="md"
-			style={{
-				borderColor: askOpen
-					? 'color-mix(in srgb, var(--mantine-color-violet-6) 45%, var(--mantine-color-default-border))'
-					: undefined,
-				background: 'var(--mantine-color-body)',
-			}}
-		>
-			<Stack gap="xs">
-				<Group justify="space-between" align="center" wrap="nowrap" gap="xs">
-					<UnstyledButton onClick={() => setAskOpen((o) => !o)} style={{ flex: 1, minWidth: 0 }}>
-						<Group gap="xs" wrap="nowrap" align="center">
-							{askOpen ? (
-								<IconChevronDown size={14} color="var(--mantine-color-dimmed)" style={{ flexShrink: 0 }} />
-							) : (
-								<IconChevronRight size={14} color="var(--mantine-color-dimmed)" style={{ flexShrink: 0 }} />
-							)}
-							<Badge
-								size="xs"
-								variant="light"
-								color="violet"
-								leftSection={<IconForms size={13} />}
-								style={{ flexShrink: 0 }}
-							>
-								Ask user
-							</Badge>
-							{!askOpen && (
-								<Text size="xs" c="dimmed" truncate>
-									{askDetail}
-								</Text>
-							)}
-						</Group>
-					</UnstyledButton>
-					<Button
-						size="compact-xs"
-						variant="subtle"
-						color={askOpen || hasQuestions ? 'violet' : 'gray'}
-						onClick={() => setAskOpen((o) => !o)}
-					>
-						{askOpen ? 'Done' : hasQuestions ? 'Edit screens' : '+ Ask questions'}
-					</Button>
-				</Group>
-
-				<Collapse expanded={askOpen}>
-					<div style={{ borderTop: '1px solid var(--mantine-color-default-border)', paddingTop: 10 }}>
-						<ScreenFlowEditor
-							fn={fn}
-							tables={tables}
-							recordTypes={recordTypes}
-							saving={fnDef.saving}
-							error={screensError}
-							onSave={(patch) => {
-								setScreensError(undefined);
-								fnDef.save(patch as Partial<FunctionDef>, {
-									onSuccess: () => notifications.show({ color: 'teal', message: 'Screens & questions saved.' }),
-									onError: (e) => setScreensError(problemText(e)),
-								});
-							}}
-						/>
-					</div>
-				</Collapse>
-			</Stack>
-		</Paper>
-	) : undefined;
 
 	return (
 		<Stack gap="sm">
@@ -432,14 +328,14 @@ export function AutomationEditor({
 
 			<WorkflowStepEditor
 				fn={fn}
+				tables={tables}
 				recordTypes={recordTypes}
 				saving={fnDef.saving}
 				error={stepsError}
-				afterTrigger={askUserStep}
 				onSave={(patch) => {
 					setStepsError(undefined);
 					fnDef.save(patch as Partial<FunctionDef>, {
-						onSuccess: () => notifications.show({ color: 'teal', message: 'Workflow steps saved.' }),
+						onSuccess: () => notifications.show({ color: 'teal', message: 'Workflow saved.' }),
 						onError: (e) => setStepsError(problemText(e)),
 					});
 				}}

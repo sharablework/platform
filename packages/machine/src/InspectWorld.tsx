@@ -2867,7 +2867,7 @@ export function InspectWorld({
 							</Button>
 						</header>
 
-						<div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(0,1fr)_272px]">
+						<div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(0,1fr)_288px]">
 							<div data-bay-editor className="min-h-0 overflow-auto p-5">
 								{renderEditor(configBlock, {
 									node: configNode,
