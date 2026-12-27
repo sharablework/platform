@@ -7,7 +7,7 @@ import type { ComponentDef, FunctionDef } from './definitions.ts';
 import type { PathError } from './problem.ts';
 import { validateActionInputs, validateFlowScreens } from './screen-flows.ts';
 import type { DefinitionContext } from './validate.ts';
-import { validateWorkflowSteps } from './workflows.ts';
+import { collectWorkflowStepIds, validateWorkflowSteps } from './workflows.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Cron: five fields (minute hour day-of-month month day-of-week), with *, lists, ranges and steps.
@@ -196,6 +196,31 @@ export function validateFunction(fn: FunctionDef, ctx: DefinitionContext): PathE
 					code: 'unknown_record_type',
 					message: `There is no data type '${rt}' to listen to.`,
 				});
+	const primaryRecordType =
+		fn.trigger.kind === 'action'
+			? fn.trigger.recordType
+			: fn.trigger.kind === 'event' && fn.trigger.recordTypes?.length === 1
+				? fn.trigger.recordTypes[0]
+				: undefined;
+	const fileFieldNames = new Set<string>();
+	if (primaryRecordType) {
+		const rt = ctx.recordType(primaryRecordType);
+		const table = rt ? ctx.table(rt.table) : undefined;
+		for (const f of table?.fields ?? []) {
+			if (f.type === 'file') fileFieldNames.add(f.name);
+		}
+	}
+	const fileInputNames = new Set<string>();
+	for (const inp of fn.inputs ?? []) {
+		if (inp.type === 'file') fileInputNames.add(inp.name);
+	}
+	for (const sc of fn.screens ?? []) {
+		for (const inp of sc.inputs) {
+			if (inp.type === 'file') fileInputNames.add(inp.name);
+		}
+	}
+	const topLevelStepIds = collectWorkflowStepIds(fn.steps);
+
 	if (fn.inputs?.length && fn.screens?.length) {
 		errors.push({
 			path: 'screens',
@@ -214,7 +239,7 @@ export function validateFunction(fn: FunctionDef, ctx: DefinitionContext): PathE
 				message: 'Screen flows (screens) can only be attached to an action button.',
 			});
 		} else {
-			errors.push(...validateFlowScreens(fn.screens, ctx));
+			errors.push(...validateFlowScreens(fn.screens, ctx, { topLevelStepIds, primaryRecordType, fileFieldNames }));
 		}
 	}
 	for (const name of Object.keys(fn.capabilities.data ?? {})) {
@@ -250,13 +275,14 @@ export function validateFunction(fn: FunctionDef, ctx: DefinitionContext): PathE
 			message: 'An automation must use either declarative steps or TypeScript code, not both.',
 		});
 	} else if (fn.steps) {
-		const primaryRecordType =
-			fn.trigger.kind === 'action'
-				? fn.trigger.recordType
-				: fn.trigger.kind === 'event' && fn.trigger.recordTypes?.length === 1
-					? fn.trigger.recordTypes[0]
-					: undefined;
-		errors.push(...validateWorkflowSteps(fn.steps, ctx, { when: fn.when, primaryRecordType }));
+		errors.push(
+			...validateWorkflowSteps(fn.steps, ctx, {
+				when: fn.when,
+				primaryRecordType,
+				fileInputNames,
+				fileFieldNames,
+			}),
+		);
 	} else if (fn.source) {
 		if (!/export\s+default/.test(fn.source))
 			errors.push({

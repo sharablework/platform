@@ -336,11 +336,36 @@ function validateStepValue(v: StepValue, path: string): PathError[] {
 
 const MAX_NESTING_DEPTH = 4;
 
+/** Collect all declared step `id`s in a declarative step tree (including nested `forEach`/`if` blocks). */
+export function collectWorkflowStepIds(steps: WorkflowStep[] | undefined): Set<string> {
+	const ids = new Set<string>();
+	const walk = (list: WorkflowStep[] | undefined) => {
+		if (!list) return;
+		for (const s of list) {
+			if ('id' in s && s.id) ids.add(s.id);
+			if (s.step === 'forEach') walk(s.steps);
+			if (s.step === 'if') {
+				walk(s.do);
+				walk(s.otherwise);
+			}
+		}
+	};
+	walk(steps);
+	return ids;
+}
+
 /** Pure validator for declarative workflow steps and optional trigger `when` filter. */
 export function validateWorkflowSteps(
 	steps: WorkflowStep[],
 	ctx: DefinitionContext,
-	opts: { when?: Filter; primaryRecordType?: string; prefix?: string; readOnly?: boolean } = {},
+	opts: {
+		when?: Filter;
+		primaryRecordType?: string;
+		prefix?: string;
+		readOnly?: boolean;
+		fileInputNames?: ReadonlySet<string>;
+		fileFieldNames?: ReadonlySet<string>;
+	} = {},
 ): PathError[] {
 	const errors: PathError[] = [];
 	if (opts.when && opts.primaryRecordType) {
@@ -440,6 +465,30 @@ export function validateWorkflowSteps(
 				}
 				case 'ai': {
 					errors.push(...validateStepValue(s.prompt, `${at}.prompt`));
+					if (typeof s.prompt === 'string' && !s.prompt.trim()) {
+						errors.push({
+							path: `${at}.prompt`,
+							code: 'required',
+							message: `AI step '${s.id}' needs a non-empty text prompt.`,
+						});
+					} else if (
+						s.prompt &&
+						typeof s.prompt === 'object' &&
+						!Array.isArray(s.prompt) &&
+						'ref' in s.prompt &&
+						typeof s.prompt.ref === 'string'
+					) {
+						const ref = s.prompt.ref;
+						const isFileInput = ref.startsWith('input.') && opts.fileInputNames?.has(ref.slice('input.'.length));
+						const isFileField = ref.startsWith('record.') && opts.fileFieldNames?.has(ref.slice('record.'.length));
+						if (isFileInput || isFileField) {
+							errors.push({
+								path: `${at}.prompt`,
+								code: 'invalid',
+								message: `AI 'prompt' must be a text instruction (e.g. "Extract the receipt details."), not a file reference ('${ref}'). Pass file references in 'attachments' instead.`,
+							});
+						}
+					}
 					if (s.system !== undefined) errors.push(...validateStepValue(s.system, `${at}.system`));
 					(s.attachments ?? []).forEach((att, ai) => {
 						errors.push(...validateStepValue(att, `${at}.attachments.${ai}`));

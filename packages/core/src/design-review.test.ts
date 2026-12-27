@@ -319,4 +319,97 @@ describe('the design review (§7.9.9)', () => {
 		});
 		expect(r).toEqual({ ok: true, findings: [], summary: 'Everything on the checklist looks right.' });
 	});
+
+	it('flags unplaced standalone actions and inert legacy list view actions', () => {
+		const r = reviewDesign({
+			app: {
+				id: 'a',
+				slug: 'budget',
+				name: 'Student Budgeting',
+				theme: { personality: 'playful' },
+				navigation: [
+					{ kind: 'page', page: 'dashboard', icon: 'dashboard' },
+					{ kind: 'view', view: 'expense_list', icon: 'receipt' },
+				],
+			},
+			recordTypes: {},
+			views: {
+				expense_list: {
+					view: {
+						id: 'vw_exp',
+						name: 'expense_list',
+						label: 'Expenses',
+						kind: 'list',
+						recordType: 'expense',
+						modes: ['table'],
+						defaultMode: 'table',
+						columns: [{ field: 'title' }],
+						emptyState: { title: 'No expenses yet' },
+						// Legacy inert key left on list views before headerActions existed
+						...({ actions: [{ label: 'Scan', action: 'scan_receipt' }] } as Record<string, unknown>),
+					} as never,
+					recordType: {
+						id: 'rt_exp',
+						name: 'expense',
+						label: 'Expense',
+						pluralLabel: 'Expenses',
+						table: { id: 'tbl_exp', name: 'expense', storage: 'native' },
+						fields: [{ id: 'f1', name: 'title', label: 'Title', type: 'text' }] as never,
+						display: { title: { field: 'title' } },
+						operations: { read: true, create: true, update: true, delete: true },
+						actions: [],
+						validations: [],
+					} as never,
+					columns: [{ id: 'f1', name: 'title', label: 'Title', type: 'text' }] as never,
+				},
+			},
+			pages: {
+				dashboard: {
+					id: 'pg_dash',
+					name: 'dashboard',
+					label: 'Budget Dashboard',
+					path: '/dashboard',
+					kind: 'dashboard',
+					layout: {
+						columns: 12,
+						rows: [
+							{
+								cells: [
+									{
+										span: 12,
+										block: {
+											kind: 'actions',
+											items: [
+												{
+													label: 'Scan Receipt',
+													variant: 'primary',
+													target: { kind: 'action', action: 'scan_receipt' },
+												},
+											],
+										},
+									},
+								],
+							},
+							{
+								cells: [
+									{ span: 12, block: { kind: 'metric', query: 'total_spent', measure: 'sum', title: 'Total Spent' } },
+								],
+							},
+						],
+					},
+				},
+			},
+			actions: [
+				{ name: 'scan_receipt', label: 'Scan Receipt', bulk: false, inputs: [] },
+				{ name: 'test_action', label: 'Test Action', bulk: false, inputs: [] },
+				{ name: 'close_expense', label: 'Approve', recordType: 'expense', bulk: false, inputs: [] },
+				{ name: 'ai_only', label: 'AI Helper', bulk: false, inputs: [], ai: { expose: true } },
+			],
+		});
+		expect(r.ok).toBe(false);
+		expect(r.findings.map((f) => f.check).sort()).toEqual(['inert_view_actions', 'unplaced_action']);
+		const unplaced = r.findings.find((f) => f.check === 'unplaced_action');
+		expect(unplaced?.where).toContain('test_action');
+		expect(unplaced?.fix).toContain('delete_function');
+	});
 });

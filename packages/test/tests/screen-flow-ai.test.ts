@@ -296,5 +296,51 @@ describe('list headerActions and mid-flow AI Screen Flows (Wave 2)', () => {
 			category: 'Food & Dining',
 			receipt_photo: expect.objectContaining({ id: uploadedFile.id }),
 		});
+
+		// 6. Floor 2 Machine Inspect wires the dashboard action button to `scan_receipt` and exposes the mid-flow AI step.
+		const machine = (await maker.request('GET', `/api/admin/v1/w/${wsSlug}/apps/budget-app/machine`)).body;
+		expect(machine.wires).toContainEqual({ from: 'page:budget_home', to: 'function:scan_receipt' });
+		const scanBlock = machine.layers
+			.flatMap((l: { blocks: any[] }) => l.blocks)
+			.find((b: { ref: string }) => b.ref === 'function:scan_receipt');
+		expect(scanBlock.sub).toContain('1 mid-flow, 2 on submit');
+		expect(scanBlock.summary.some((s: { label: string }) => s.label === 'After Screen 1')).toBe(true);
+
+		// 7. Deleting an action still referenced by a page is rejected; deleting an unreferenced orphan succeeds and cleans app.assets.
+		const blockedDelete = await maker.request(
+			'DELETE',
+			`/api/admin/v1/w/${wsSlug}/apps/budget-app/functions/scan_receipt`,
+		);
+		expect(blockedDelete.status).toBe(422);
+		expect(JSON.stringify(blockedDelete.body)).toContain('budget_home');
+
+		const createOrphan = await maker.request('PUT', `/api/admin/v1/w/${wsSlug}/functions/stale_after_save`, {
+			name: 'stale_after_save',
+			label: 'Stale after-save workflow',
+			trigger: { kind: 'event', events: ['record.created'], recordTypes: ['expense'] },
+			capabilities: { data: { expense: ['read'] } },
+			steps: [{ step: 'respond', message: 'stale' }],
+		});
+		expect(createOrphan.status).toBe(201);
+		const attachOrphan = await maker.request('PUT', `/api/admin/v1/w/${wsSlug}/apps/budget-app`, {
+			assets: [...updateApp.body.definition.assets, 'function:stale_after_save'],
+		});
+		expect(attachOrphan.status).toBe(200);
+
+		const delOrphan = await maker.request(
+			'DELETE',
+			`/api/admin/v1/w/${wsSlug}/apps/budget-app/functions/stale_after_save`,
+		);
+		expect(delOrphan.status).toBe(200);
+		expect(delOrphan.body).toEqual({ function: 'stale_after_save', archived: true });
+
+		const afterDeleteApp = (await maker.request('GET', `/api/admin/v1/w/${wsSlug}/apps/budget-app`)).body.definition;
+		expect(afterDeleteApp.assets).not.toContain('function:stale_after_save');
+		const afterDeleteMachine = (await maker.request('GET', `/api/admin/v1/w/${wsSlug}/apps/budget-app/machine`)).body;
+		expect(
+			afterDeleteMachine.layers
+				.flatMap((l: { blocks: any[] }) => l.blocks)
+				.some((b: { ref: string }) => b.ref === 'function:stale_after_save'),
+		).toBe(false);
 	});
 });

@@ -23,7 +23,9 @@ export interface DesignFinding {
 		| 'dashboard_redundant_heading'
 		| 'unlabelled'
 		| 'menu_icons'
-		| 'plain_labels';
+		| 'plain_labels'
+		| 'unplaced_action'
+		| 'inert_view_actions';
 	/** Where, in the person's words ("the Bookings list"). */
 	where: string;
 	problem: string;
@@ -63,7 +65,9 @@ function isStatus(f: ResolvedField): boolean {
 	return f.type === 'select' && (STATUS.test(f.name.replace(/_/g, ' ')) || STATUS.test(f.label));
 }
 
-export function reviewDesign(app: Pick<AppRuntime, 'app' | 'recordTypes' | 'views' | 'pages'>): DesignReview {
+export function reviewDesign(
+	app: Pick<AppRuntime, 'app' | 'recordTypes' | 'views' | 'pages'> & { actions?: AppRuntime['actions'] },
+): DesignReview {
 	const findings: DesignFinding[] = [];
 	const add = (f: DesignFinding) => findings.push(f);
 
@@ -122,6 +126,14 @@ export function reviewDesign(app: Pick<AppRuntime, 'app' | 'recordTypes' | 'view
 				where,
 				problem: `Records happen on ${date.label.toLowerCase()}, but the list has no calendar.`,
 				fix: `upsert_view ${name}: add the calendar mode on ${date.name} (calendar.startField).`,
+			});
+		if (Object.hasOwn(view, 'actions') && (view as Record<string, unknown>).actions !== undefined)
+			add({
+				check: 'inert_view_actions',
+				where,
+				problem:
+					'It has an unused top-level `actions` property that list views ignore, so those buttons do not appear in the UI.',
+				fix: `upsert_view ${name}: move standalone toolbar buttons to headerActions ([{ action: "<name>", label, variant: "primary" }]), or re-save the view to strip the legacy actions key.`,
 			});
 	}
 
@@ -238,6 +250,54 @@ export function reviewDesign(app: Pick<AppRuntime, 'app' | 'recordTypes' | 'view
 			problem: `${missingIcons.length} menu ${missingIcons.length === 1 ? 'item has' : 'items have'} no icon.`,
 			fix: 'set_navigation: give each item an icon that says what it is (calendar, users, inbox, chart, box, ticket, …).',
 		});
+
+	// Flag standalone actions that are not wired to any page button or list toolbar (and not exposed as AI-only tools).
+	if (app.actions?.length) {
+		const placed = new Set<string>();
+		for (const page of Object.values(app.pages) as PageDef[]) {
+			const pageBlocks = page.layout.rows.flatMap((r) =>
+				r.cells.flatMap((c) => {
+					if (!c.block) return [];
+					if (c.block.kind === 'tabs') return c.block.tabs.flatMap((t) => t.blocks.map((x) => x.block));
+					if (c.block.kind === 'accordion') return c.block.items.flatMap((it) => it.blocks.map((x) => x.block));
+					return [c.block];
+				}),
+			);
+			for (const b of pageBlocks) {
+				if (b.kind === 'actions') {
+					for (const it of b.items) {
+						if (it.target.kind === 'action') placed.add(it.target.action);
+					}
+				} else if (b.kind === 'callout' && b.action?.target.kind === 'action') {
+					placed.add(b.action.target.action);
+				}
+			}
+		}
+		for (const resolved of Object.values(app.views)) {
+			const v = resolved.view;
+			if (v.kind === 'list') {
+				for (const h of v.headerActions ?? []) placed.add(h.action);
+				for (const a of [...(v.rowActions ?? []), ...(v.bulkActions ?? [])]) {
+					if ('action' in a && a.action) placed.add(a.action);
+				}
+			} else if (v.kind === 'detail') {
+				for (const a of v.header?.actions ?? []) {
+					if ('action' in a && a.action) placed.add(a.action);
+				}
+			}
+		}
+		for (const a of app.actions) {
+			if (!a.recordType && !a.ai?.expose && !placed.has(a.name)) {
+				add({
+					check: 'unplaced_action',
+					where: `the “${a.label}” action (${a.name})`,
+					problem:
+						'This standalone action is not wired to any button on a page or list toolbar, so users cannot reach it and it clutters Floor 2.',
+					fix: `Either place it in an { kind: "actions" } block with upsert_page or list headerActions with upsert_view, or remove it with delete_function (name: "${a.name}").`,
+				});
+			}
+		}
+	}
 
 	const ok = findings.length === 0;
 	return {

@@ -580,6 +580,14 @@ export class DefinitionsService {
 			}
 			return { definition: merged, renames };
 		}
+		if (kind === 'view') {
+			const merged: Record<string, unknown> = { ...(previous ?? {}), ...input, id, name };
+			if (merged.kind === 'list' && 'actions' in merged) {
+				// Strip legacy inert top-level `actions` on list views (toolbar buttons live in `headerActions`).
+				delete merged.actions;
+			}
+			return { definition: merged, renames };
+		}
 		if (kind === 'query') {
 			const merged: Record<string, unknown> = { ...(previous ?? {}), ...input, id, name };
 			if (

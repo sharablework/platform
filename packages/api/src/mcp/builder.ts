@@ -1348,7 +1348,7 @@ export function builderTools(core: Core): ToolDef[] {
 			input: { workspace: ws, name: z.string(), changes: z.record(z.string(), z.unknown()) },
 			next: 'get_definition',
 			async run(ctx, a) {
-				if ('actions' in a.changes) {
+				if ('actions' in a.changes && a.changes.actions !== null && a.changes.actions !== undefined) {
 					let kind = typeof a.changes.kind === 'string' ? a.changes.kind : undefined;
 					if (!kind) {
 						try {
@@ -1653,7 +1653,7 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'upsert_action',
 			title: 'Add or change a declarative action button or Screen Flow',
 			description:
-				'Create or update a no-code button or multi-step Screen Flow wizard on records, list toolbars (`headerActions`), pages (`actions` block), or AI tools using declarative steps — no TypeScript required. Pass flat top-level arguments (`app`, `name`, `label`, `steps`, optional `inputs`/`screens`/`recordType`/`bulk`/`ai`/`when` — do not wrap in `changes`). Omit `recordType` for standalone/create actions placed on a Page `actions` block or List `headerActions` (set `recordType` only when the button acts on an existing record). Supports ALL 18 Sharable field types on `inputs` (text, longText, richText, email, phone, url, number, currency, percent, date, datetime, time, boolean, select, multiSelect, reference [including @member], file [use `constraints: { accept: ["image/*"], capture: "environment" }` for rear camera receipts/documents, or `"user"` for selfies], json) plus `visibleWhen` / `requiredWhen`. For multi-step wizards, pass `screens: [{id, title, description?, banner?, inputs, nextLabel?, steps?, branches?: [{to, when?, cel?}], next?}]` instead of `inputs` (`to: "submit"` runs the top-level `steps`). Mid-flow `screen.steps` support read-only `ai` (with up to 4 image/PDF `attachments: [{ref: "input.<fileField>"}]` and structured `output`) and `findRecords` before advancing, pre-filling the next screen\'s inputs via `default: {ref: "steps.<id>.<field>"}` (ideal for photo → AI extract → review → submit). Capabilities (data + ai) are derived automatically from all screen steps and final steps.',
+				'Create or update a no-code button or multi-step Screen Flow wizard on records, list toolbars (`headerActions`), pages (`actions` block), or AI tools using declarative steps — no TypeScript required. USE THIS (not `upsert_workflow`) whenever the user wants AI to scan a photo/receipt/PDF and pre-populate a form for review BEFORE saving a record! Pass flat top-level arguments (`app`, `name`, `label`, `steps`, optional `inputs`/`screens`/`recordType`/`bulk`/`ai`/`when` — do not wrap in `changes`). Omit `recordType` for standalone/create actions placed on a Page `actions` block or List `headerActions` (set `recordType` only when the button acts on an existing record). Supports ALL 18 Sharable field types on `inputs` (text, longText, richText, email, phone, url, number, currency, percent, date, datetime, time, boolean, select, multiSelect, reference [including @member], file [use `constraints: { accept: ["image/*"], capture: "environment" }` for rear camera receipts/documents, or `"user"` for selfies], json) plus `visibleWhen` / `requiredWhen`. For multi-step wizards, pass `screens: [{id, title, description?, banner?, inputs, nextLabel?, steps?, branches?: [{to, when?, cel?}], next?}]` instead of `inputs` (`to: "submit"` runs the top-level `steps`). Mid-flow `screen.steps` support read-only `ai` (always pass a plain text instruction string for `prompt`, e.g. `"Extract the receipt details."`, and put up to 4 image/PDF file refs in `attachments: [{ref: "input.<fileField>"}]` — NEVER pass a file ref as `prompt`!) and `findRecords` before advancing, pre-filling the next screen\'s inputs via `default: {ref: "steps.<id>.<field>"}`. Capabilities (data + ai) are derived automatically from all screen steps and final steps.',
 			servers: ['builder'],
 			destructive: true,
 			input: {
@@ -1733,7 +1733,7 @@ export function builderTools(core: Core): ToolDef[] {
 			name: 'upsert_workflow',
 			title: 'Add or change a declarative workflow',
 			description:
-				'Create or update a no-code automation using declarative steps — no TypeScript or build required. Use this before upsert_function for reactive workflows (when a record is created/updated/deleted, optionally gated by changedFields and a `when` filter), AI photo/PDF intake (`step: "ai"` with `attachments: [{ref: "record.<fileField>"}]` and structured `output` fields mapped into `updateRecord`/`createRecord`), scheduled sweeps (findRecords + forEach + updateRecord), manual workflows, or before/after record hooks. Capabilities (data + ai) are derived automatically from steps.',
+				'Create or update a no-code background automation using declarative steps — no TypeScript or build required. Use this before upsert_function for reactive workflows that run AFTER a record is saved (when a record is created/updated/deleted, optionally gated by changedFields and a `when` filter), background AI enrichment (`step: "ai"` with a text instruction `prompt`, `attachments: [{ref: "record.<fileField>"}]`, and structured `output` mapped into `updateRecord`/`createRecord`), scheduled sweeps (findRecords + forEach + updateRecord), manual workflows, or before/after record hooks. Do NOT use `upsert_workflow` when the user wants to upload a photo/PDF and have AI pre-fill a form BEFORE saving — use `upsert_action` with multi-step `screens` and mid-flow `screen.steps` instead (and remove any superseded after-save workflow with `delete_function` so it does not overwrite user-reviewed fields). Capabilities (data + ai) are derived automatically from steps.',
 			servers: ['builder'],
 			destructive: true,
 			input: {
@@ -1825,6 +1825,23 @@ export function builderTools(core: Core): ToolDef[] {
 						? 'Fix these errors in the steps and call upsert_workflow again.'
 						: 'Workflow saved. Test it in the preview or call run_checks to verify.',
 				};
+			},
+		}),
+		defineTool({
+			name: 'delete_function',
+			title: 'Remove an action, workflow, or automation',
+			description:
+				'Permanently archive an unused declarative action (`upsert_action`), declarative workflow (`upsert_workflow`), or TypeScript automation (`upsert_function`) and detach it from the app. Always use this to clean up superseded workflows (e.g. an after-save workflow replaced by a pre-save Screen Flow) or scratch/debug actions so Floor 2 (Engine Room) stays clean and matches Floor 1. Remove any page `actions`/`callout` block or view `headerActions`/`bulkActions` reference first. Shared Library functions must be retired with `deprecate_asset` instead.',
+			servers: ['builder'],
+			destructive: true,
+			input: {
+				workspace: ws,
+				app: appArg,
+				name: z.string().describe('snake_case name of the action, workflow, or automation to remove'),
+			},
+			next: 'validate_app',
+			run(ctx, a) {
+				return core.functions.remove(ctx.principal, a.app, a.name, opts(ctx));
 			},
 		}),
 		defineTool({
@@ -2374,7 +2391,8 @@ export function builderTools(core: Core): ToolDef[] {
 			description:
 				'Check the app against the design checklist (§7.9.9): a look of its own, the title first and at most seven ' +
 				'columns in lists, written empty states, the right mode (board, calendar), choice colours that mean something, ' +
-				'dashboards that lead with their key number, titles on every chart, icons in the menu, plain-word labels. ' +
+				'dashboards that lead with their key number, titles on every chart, icons in the menu, plain-word labels, ' +
+				'unplaced standalone actions cluttering Floor 2, and inert legacy list `actions`. ' +
 				'Run it after building or changing an app and fix every finding before showing the app; each finding names ' +
 				'the tool and setting that fixes it. "Polish this app" means: run this, then fix what it finds.',
 			servers: ['builder'],
