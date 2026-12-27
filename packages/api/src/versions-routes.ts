@@ -69,6 +69,11 @@ export function versionRoutes(admin: Hono<Env>, core: Core): void {
 	admin.get('/apps/:app/functions/:name/runs', async (c) =>
 		c.json({ items: await core.functions.runs(c.get('principal'), c.req.param('app'), c.req.param('name')) }),
 	);
+	admin.delete('/apps/:app/functions/:name', async (c) =>
+		c.json(
+			await core.functions.remove(c.get('principal'), c.req.param('app'), c.req.param('name'), { origin: origin(c) }),
+		),
+	);
 	admin.get('/apps/:app/types', async (c) =>
 		c.text(await core.functions.types(c.get('principal'), c.req.param('app')), 200, {
 			'content-type': 'text/plain; charset=utf-8',

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	Block,
+	type FunctionDef,
 	type ListViewDef,
 	type PageDef,
 	type QueryDef,
@@ -8,6 +9,7 @@ import {
 	type TableDef,
 } from './definitions.ts';
 import { DEFAULT_CLASSIFICATION } from './fields.ts';
+import { validateFunction } from './functions.ts';
 import { mapViewFields } from './names.ts';
 import { blockLabel } from './page-layout.ts';
 import { type DefinitionContext, validatePage, validateView } from './validate.ts';
@@ -333,5 +335,163 @@ describe('Wave 2 metadata schemas & validation', () => {
 		expect(
 			validateView(recordBound, fnCtx).some((e) => e.path === 'headerActions.0.action' && e.code === 'invalid'),
 		).toBe(true);
+	});
+
+	it('rejects Screen Flow defaults referencing top-level steps and AI prompts pointing to file fields/inputs', () => {
+		const expenseTable: TableDef = {
+			...dealTable,
+			id: 'tbl_expense',
+			name: 'expense',
+			label: 'Expense',
+			pluralLabel: 'Expenses',
+			fields: [
+				...dealTable.fields,
+				{
+					id: 'fld_receipt',
+					name: 'receipt_photo',
+					label: 'Receipt Photo',
+					type: 'file',
+					required: false,
+					createable: true,
+					updateable: true,
+					computed: false,
+					constraints: { accept: ['image/*'] },
+					capabilities: { filter: [], sort: false, search: false, aggregate: false },
+					classification: DEFAULT_CLASSIFICATION,
+				},
+			],
+		};
+		const expenseRt: RecordTypeDef = {
+			...dealRt,
+			id: 'rt_expense',
+			name: 'expense',
+			label: 'Expense',
+			pluralLabel: 'Expenses',
+			table: 'expense',
+			fields: [...dealRt.fields, { field: 'receipt_photo', visible: true }],
+		};
+		const expenseCtx: DefinitionContext = {
+			table: (n) => (n === 'expense' ? expenseTable : undefined),
+			tableNames: () => ['expense'],
+			recordType: (n) => (n === 'expense' ? expenseRt : undefined),
+			view: () => undefined,
+			query: () => undefined,
+		};
+
+		// Bug 1: `ai_scan` placed in top-level `steps` while Screen 2 pre-fills from `steps.ai_scan.title`
+		const misplacedAi: FunctionDef = {
+			id: 'fn_scan_bad',
+			name: 'scan_receipt',
+			label: 'Scan Receipt',
+			trigger: { kind: 'action', label: 'Scan Receipt' },
+			capabilities: { data: { expense: ['create'] }, ai: true },
+			screens: [
+				{
+					id: 'take_photo',
+					title: 'Take Photo',
+					inputs: [{ name: 'receipt_photo', label: 'Receipt Photo', type: 'file', required: true }],
+					next: 'review',
+				},
+				{
+					id: 'review',
+					title: 'Review Details',
+					inputs: [
+						{
+							name: 'title',
+							label: 'Description',
+							type: 'text',
+							default: { ref: 'steps.ai_scan.title' },
+						},
+					],
+					next: 'submit',
+				},
+			],
+			steps: [
+				{
+					step: 'ai',
+					id: 'ai_scan',
+					prompt: 'Extract the receipt details.',
+					attachments: [{ ref: 'input.receipt_photo' }],
+					output: { title: { type: 'text' } },
+				},
+				{ step: 'createRecord', recordType: 'expense', values: { title: { ref: 'input.title' } } },
+			],
+		};
+		const misplacedErrors = validateFunction(misplacedAi, expenseCtx);
+		expect(
+			misplacedErrors.some((e) => e.path === 'screens.1.inputs.0.default' && e.message.includes('top-level')),
+		).toBe(true);
+
+		// Bug 2: `prompt` points to a file input ref (`{ ref: 'input.receipt_photo' }`) instead of text
+		const fileAsPrompt: FunctionDef = {
+			...misplacedAi,
+			screens: [
+				{
+					id: 'take_photo',
+					title: 'Take Photo',
+					inputs: [{ name: 'receipt_photo', label: 'Receipt Photo', type: 'file', required: true }],
+					steps: [
+						{
+							step: 'ai',
+							id: 'ai_scan',
+							prompt: { ref: 'input.receipt_photo' },
+							attachments: [{ ref: 'input.receipt_photo' }],
+							output: { title: { type: 'text' } },
+						},
+					],
+					next: 'review',
+				},
+				misplacedAi.screens![1],
+			],
+			steps: [{ step: 'createRecord', recordType: 'expense', values: { title: { ref: 'input.title' } } }],
+		};
+		const promptErrors = validateFunction(fileAsPrompt, expenseCtx);
+		expect(
+			promptErrors.some((e) => e.path === 'screens.0.steps.0.prompt' && e.message.includes('not a file reference')),
+		).toBe(true);
+
+		// Bug 3: Event workflow passing a file record field ref as `prompt`
+		const workflowFilePrompt: FunctionDef = {
+			id: 'fn_wf_bad',
+			name: 'extract_receipt_details',
+			label: 'Extract receipt details',
+			trigger: { kind: 'event', events: ['record.created'], recordTypes: ['expense'] },
+			capabilities: { data: { expense: ['read', 'update'] }, ai: true },
+			steps: [
+				{
+					step: 'ai',
+					id: 'ai_extract',
+					prompt: { ref: 'record.receipt_photo' },
+					attachments: [{ ref: 'record.receipt_photo' }],
+					output: { title: { type: 'text' } },
+				},
+			],
+		};
+		expect(
+			validateFunction(workflowFilePrompt, expenseCtx).some(
+				(e) => e.path === 'steps.0.prompt' && e.message.includes('not a file reference'),
+			),
+		).toBe(true);
+
+		// Valid: mid-flow AI step in Screen 1 with text prompt + file ref in attachments
+		const goodFlow: FunctionDef = {
+			...fileAsPrompt,
+			screens: [
+				{
+					...fileAsPrompt.screens![0],
+					steps: [
+						{
+							step: 'ai',
+							id: 'ai_scan',
+							prompt: 'Extract the receipt details.',
+							attachments: [{ ref: 'input.receipt_photo' }],
+							output: { title: { type: 'text' } },
+						},
+					],
+				},
+				fileAsPrompt.screens![1],
+			],
+		};
+		expect(validateFunction(goodFlow, expenseCtx)).toEqual([]);
 	});
 });

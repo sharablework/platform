@@ -235,6 +235,7 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 	secrets.onChange = (ws) => connections.forget(ws);
 	functions.secrets = secrets;
 	functions.recordFiles = recordFiles;
+	functions.definitions = definitions;
 	connections.secrets = secrets;
 	connections.code = functions;
 	pipelines.functions = functions;

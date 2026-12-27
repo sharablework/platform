@@ -12,9 +12,10 @@ schedule, manual, and hook automations) run directly through the data plane with
 capability derivation. Pass flat top-level arguments (`app`, `name`, `label`, `steps`, … — do not wrap in `changes`):
 
 - **Steps:** `updateRecord`, `createRecord`, `deleteRecord`, `findRecords` (with `id`, `filter`, `sort`, `limit`),
-  `ai` (`id`, `prompt`, `system?`, `attachments?: [{ ref: "record.<file>" | "input.<file>" }]` for up to 4 JPEG/PNG/GIF/WebP
-  images or PDFs, `output?: { <field>: { type, description?, required?, options? } }` for structured extraction accessible
-  as `{ ref: "steps.<id>.<field>" }`, `maxTokens?`), `forEach` (`over`, nested `steps`), `if` (`when` Filter or `cel`,
+  `ai` (`id`, `prompt` — always a text instruction string such as `"Extract the receipt details."`, NEVER a file ref!,
+  `system?`, `attachments?: [{ ref: "record.<file>" | "input.<file>" }]` for up to 4 JPEG/PNG/GIF/WebP images or PDFs,
+  `output?: { <field>: { type, description?, required?, options? } }` for structured extraction accessible as
+  `{ ref: "steps.<id>.<field>" }`, `maxTokens?`), `forEach` (`over`, nested `steps`), `if` (`when` Filter or `cel`,
   `do`, `otherwise`), `sendNotification` (`to`, `title`, `body?`, `path?`), and `respond` (`message`, `data?`).
 - **Dynamic values:** literals, `{context: "currentUser" | "today" | "now"}`,
   `{ref: "record.<field>" | "input.<name>" | "steps.<id>.<field>" | "item.<field>"}`,
@@ -42,11 +43,22 @@ capability derivation. Pass flat top-level arguments (`app`, `name`, `label`, `s
     action's top-level `steps` so they run atomically on final Submit (`to: "submit"`).
   - Back navigation automatically follows the exact conditional branch the user took, and server-side validation checks
     only fields along the taken path.
+- **Choosing `upsert_action` (Screen Flow) vs. `upsert_workflow` (background event):**
+  - Use **`upsert_action` with `screens` + mid-flow `screen.steps`** when the user uploads a photo/receipt/PDF and wants
+    AI to **pre-populate a form for review BEFORE saving**. Put the `ai` step in Screen 1's `steps` (not top-level
+    `steps`!) so it runs when clicking Next before Screen 2 opens, and put `createRecord` in top-level `steps`.
+  - Use **`upsert_workflow` with `on`** only for background work that should run **AFTER** a record is already saved
+    (enriching imported rows, syncing notifications, scheduled sweeps). Never leave an after-save AI `updateRecord`
+    workflow running on a table that already uses a pre-save AI Screen Flow — it will overwrite the user's reviewed
+    values right after submit.
 - **Standalone / create actions on dashboards and list toolbars:** **omit `recordType`** on `upsert_action` when the
   action creates new records or runs without selecting an existing row (e.g. "Scan Receipt"). Place it on a home
   dashboard with an `{ kind: "actions", items: [{ label: "Scan Receipt", variant: "primary", target: { kind: "action", action: "scan_receipt" } }] }`
   block in `upsert_page` (reference `dashboards`), and/or on a list toolbar with
   `headerActions: [{ action: "scan_receipt", label: "Scan Receipt", variant: "primary" }]` in `upsert_view` (reference `views`).
+- **Remove unused or superseded logic (`delete_function`):** whenever you replace a workflow/action with a better
+  design or finish testing, call `delete_function` to archive the old one (remove any page/view button references
+  first). Do not leave orphaned standalone actions or superseded workflows on Floor 2 (Engine Room).
 
 ---
 

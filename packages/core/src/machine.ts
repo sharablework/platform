@@ -9,6 +9,7 @@ import {
 	type Channel,
 	describeLifecycle,
 	describeWorkflowSteps,
+	type FunctionDef,
 	type PolicySet,
 	type ResolvedField,
 	type ShapeRule,
@@ -299,8 +300,11 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 	}
 
 	// Logic: the app's own code.
+	const labelOf = (n: string) => snap.recordType(n)?.pluralLabel ?? n;
+	const ownedFunctions: FunctionDef[] = [];
 	for (const fn of snap.functions.values()) {
 		if (!ownsFunction(snap, app, fn.name)) continue;
+		ownedFunctions.push(fn);
 		const t = fn.trigger;
 		const kind: MachineBlock['kind'] = t.kind === 'action' ? 'action' : t.kind === 'http' ? 'endpoint' : 'automation';
 		const when =
@@ -319,25 +323,46 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 								: t.kind === 'pipelineStep'
 									? 'In a data flow'
 									: 'When run';
-		const stepSummary = fn.steps?.length
-			? describeWorkflowSteps(fn.steps, (n) => snap.recordType(n)?.pluralLabel ?? n)
-			: undefined;
+		const stepSummary = fn.steps?.length ? describeWorkflowSteps(fn.steps, labelOf) : undefined;
+		const screenEntries: { label: string; value: string }[] = [];
+		let midFlowStepCount = 0;
+		for (const [idx, s] of (fn.screens ?? []).entries()) {
+			screenEntries.push({
+				label: `Screen ${idx + 1}`,
+				value: `${s.title}${s.branches?.length ? ` (${s.branches.length} conditional branch${s.branches.length === 1 ? '' : 'es'})` : ''}`,
+			});
+			if (s.steps?.length) {
+				const midSteps = describeWorkflowSteps(s.steps, labelOf);
+				midFlowStepCount += midSteps.length;
+				for (const ms of midSteps) {
+					screenEntries.push({ label: `After Screen ${idx + 1}`, value: ms });
+				}
+			}
+		}
+		const submitStepCount = stepSummary?.length ?? 0;
+		const totalSteps = midFlowStepCount + submitStepCount;
+		const sub =
+			midFlowStepCount > 0
+				? `${when} · ${plural(totalSteps, 'step')} (${midFlowStepCount} mid-flow, ${submitStepCount} on submit)`
+				: stepSummary
+					? `${when} · ${plural(stepSummary.length, 'step')}`
+					: when;
 		add({
 			ref: `function:${fn.name}`,
 			layer: 'logic',
 			kind,
 			label: t.kind === 'action' ? t.label : fn.label,
-			sub: stepSummary ? `${when} · ${stepSummary.length} step${stepSummary.length === 1 ? '' : 's'}` : when,
+			sub,
 			shared: isShared('function', fn.name),
 			summary: [
 				{ label: 'Runs', value: when },
-				...(fn.screens?.length
-					? fn.screens.map((s, idx) => ({
-							label: `Screen ${idx + 1}`,
-							value: `${s.title}${s.branches?.length ? ` (${s.branches.length} conditional branch${s.branches.length === 1 ? '' : 'es'})` : ''}`,
+				...screenEntries,
+				...(stepSummary
+					? stepSummary.map((s, idx) => ({
+							label: fn.screens?.length ? 'On submit' : `Step ${idx + 1}`,
+							value: s,
 						}))
 					: []),
-				...(stepSummary ? stepSummary.map((s, idx) => ({ label: `Step ${idx + 1}`, value: s })) : []),
 				...(fn.capabilities.data
 					? [
 							{
@@ -357,6 +382,12 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 		if (t.kind === 'action' && t.recordType && rtNames.includes(t.recordType))
 			wire(`function:${fn.name}`, `recordType:${t.recordType}`);
 	}
+	const placedActions = new Set<string>();
+	const wireAction = (from: string, actionName: string) => {
+		if (!blocks.some((x) => x.ref === `function:${actionName}`)) return;
+		wire(from, `function:${actionName}`);
+		placedActions.add(actionName);
+	};
 	for (const c of snap.components.values()) {
 		const scope = snap.meta.get(`component:${c.name}`)?.scope;
 		if (!app.assets.includes(`component:${c.name}`) && scope !== app.id) continue;
@@ -368,6 +399,8 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 			sub: 'Custom block',
 			summary: [{ label: 'Shows in', value: (c as { slots?: string[] }).slots?.join(', ') ?? 'pages' }],
 		});
+		const capActions = (c as { capabilities?: { actions?: string[] } }).capabilities?.actions ?? [];
+		for (const act of capActions) wireAction(`component:${c.name}`, act);
 	}
 
 	// Views of these data types, and the app's pages.
@@ -411,6 +444,16 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 					: [{ label: 'Sections', value: String(view.sections.length) }],
 		});
 		wire(`view:${name}`, `recordType:${view.recordType}`);
+		if (view.kind === 'list') {
+			for (const h of view.headerActions ?? []) wireAction(`view:${name}`, h.action);
+			for (const a of [...(view.rowActions ?? []), ...(view.bulkActions ?? [])]) {
+				if ('action' in a && a.action) wireAction(`view:${name}`, a.action);
+			}
+		} else if (view.kind === 'detail') {
+			for (const a of view.header?.actions ?? []) {
+				if ('action' in a && a.action) wireAction(`view:${name}`, a.action);
+			}
+		}
 	}
 	const pageNames = new Set([
 		...app.assets.filter((a) => a.startsWith('page:')).map((a) => a.slice(5)),
@@ -440,6 +483,14 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 			if (b.kind === 'detail') wire(`page:${name}`, `recordType:${b.recordType}`);
 			if (b.kind === 'component' && blocks.some((x) => x.ref === `component:${b.component}`))
 				wire(`page:${name}`, `component:${b.component}`);
+			if (b.kind === 'actions') {
+				for (const item of b.items) {
+					if (item.target.kind === 'action') wireAction(`page:${name}`, item.target.action);
+				}
+			}
+			if (b.kind === 'callout' && b.action?.target.kind === 'action') {
+				wireAction(`page:${name}`, b.action.target.action);
+			}
 			if (b.kind === 'metric' || b.kind === 'chart' || b.kind === 'table' || b.kind === 'pivot') {
 				const q = snap.query(b.query);
 				if (q && rtNames.includes(q.recordType)) {
@@ -461,6 +512,19 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 					wire(`query:${q.name}`, `recordType:${q.recordType}`);
 				}
 			}
+		}
+	}
+
+	// Flag standalone actions that have no button wired on Floor 1 so orphaned Floor 2 buttons are immediately visible.
+	for (const fn of ownedFunctions) {
+		if (fn.trigger.kind !== 'action' || fn.trigger.recordType || fn.trigger.ai?.expose) continue;
+		if (placedActions.has(fn.name)) continue;
+		const blk = blocks.find((b) => b.ref === `function:${fn.name}`);
+		if (blk) {
+			blk.warnings = [
+				...(blk.warnings ?? []),
+				'Not linked to any button on Floor 1 — place it on a page or list toolbar, or remove it.',
+			];
 		}
 	}
 

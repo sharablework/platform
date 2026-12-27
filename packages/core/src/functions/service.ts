@@ -16,6 +16,7 @@ import {
 	type Channel,
 	type CodeConnectorDef,
 	type ComponentDef,
+	canBuild,
 	coerceCell,
 	cronMatches,
 	cronWords,
@@ -40,6 +41,7 @@ import {
 	requirePort,
 } from '@sharablework/platform';
 import { audit, usage } from '../audit.ts';
+import type { DefinitionsService, WriteOptions } from '../definitions.ts';
 import { effectiveAudience } from '../governance.ts';
 import type { RecordFilesService, StoredRecordFile } from '../record-files.ts';
 import { admitted, appRecordTypes, isAppBuilder, listCounts } from '../records/access.ts';
@@ -153,6 +155,8 @@ export class FunctionsService {
 	secrets?: SecretsService;
 	/** Governed record file storage, for `ctx.files.read` and AI vision/PDF attachments (set by core). */
 	recordFiles?: RecordFilesService;
+	/** Definitions service, for archiving/detaching functions (set by core). */
+	definitions?: DefinitionsService;
 	private readonly key: Buffer;
 
 	constructor(
@@ -1340,6 +1344,125 @@ export class FunctionsService {
 				lastRun: last ?? null,
 			};
 		});
+	}
+
+	/**
+	 * Archive an unshared action, workflow, or automation owned by an app and detach it from `app.assets` and
+	 * record-type hooks. Refuses while any page, view, component, or data flow still points to it.
+	 */
+	async remove(
+		p: Principal,
+		appRef: string,
+		name: string,
+		opts: WriteOptions = {},
+	): Promise<{ function: string; archived: true }> {
+		if (!canBuild(p)) throw new ProblemError('forbidden', 'Only builders can remove automations.');
+		if (!this.definitions) throw new ProblemError('unavailable', 'Definitions service is not configured.');
+		const snap = await this.definitions.snapshot(p);
+		const app = snap.requireApp(appRef);
+		if (!isAppBuilder(p, app)) {
+			throw new ProblemError('forbidden', 'Only the owner and editors of this app can remove its automations.');
+		}
+		const fn = snap.functions.get(name);
+		if (!fn || !ownsFunction(snap, app, name)) {
+			throw new ProblemError('notFound', `There is no automation '${name}' in '${app.name}'.`);
+		}
+
+		// Refuse while any screen, view, or component in this app still points to the action.
+		const refs: PathError[] = [];
+		const pageNames = new Set([
+			...app.assets.filter((a) => a.startsWith('page:')).map((a) => a.slice(5)),
+			...app.navigation.flatMap(function collect(item): string[] {
+				if (item.kind === 'page') return [item.page];
+				if (item.kind === 'group') return item.items.flatMap(collect);
+				return [];
+			}),
+		]);
+		for (const pName of pageNames) {
+			const page = snap.page(pName);
+			if (!page) continue;
+			const pageBlocks = page.layout.rows.flatMap((r) =>
+				r.cells.flatMap((c) => {
+					if (!c.block) return [];
+					if (c.block.kind === 'tabs') return c.block.tabs.flatMap((t) => t.blocks.map((x) => x.block));
+					if (c.block.kind === 'accordion') return c.block.items.flatMap((it) => it.blocks.map((x) => x.block));
+					return [c.block];
+				}),
+			);
+			const usesFn = pageBlocks.some(
+				(b) =>
+					(b.kind === 'actions' && b.items.some((it) => it.target.kind === 'action' && it.target.action === name)) ||
+					(b.kind === 'callout' && b.action?.target.kind === 'action' && b.action.target.action === name),
+			);
+			if (usesFn) {
+				refs.push({
+					path: `page:${pName}`,
+					code: 'in_use',
+					message: `Page '${page.label}' (${pName}) has a button pointing to '${name}'.`,
+				});
+			}
+		}
+		const rtSet = appRecordTypes(app);
+		for (const vName of snap.storedViews.keys()) {
+			const view = snap.view(vName);
+			if (!view || !rtSet.has(view.recordType)) continue;
+			const usesFn =
+				(view.kind === 'list' &&
+					(Boolean(view.headerActions?.some((h) => h.action === name)) ||
+						Boolean(view.rowActions?.some((a) => 'action' in a && a.action === name)) ||
+						Boolean(view.bulkActions?.some((a) => 'action' in a && a.action === name)))) ||
+				(view.kind === 'detail' && Boolean(view.header?.actions?.some((a) => 'action' in a && a.action === name)));
+			if (usesFn) {
+				refs.push({
+					path: `view:${vName}`,
+					code: 'in_use',
+					message: `View '${view.label}' (${vName}) references action '${name}'.`,
+				});
+			}
+		}
+		for (const comp of snap.components.values()) {
+			const scope = snap.meta.get(`component:${comp.name}`)?.scope;
+			if (!app.assets.includes(`component:${comp.name}`) && scope !== app.id) continue;
+			const caps = (comp as { capabilities?: { actions?: string[] } }).capabilities;
+			if (caps?.actions?.includes(name)) {
+				refs.push({
+					path: `component:${comp.name}`,
+					code: 'in_use',
+					message: `Component '${comp.label}' (${comp.name}) declares action '${name}' in its capabilities.`,
+				});
+			}
+		}
+		if (refs.length) {
+			throw validationProblem(refs, `Remove '${name}' from those screens or components first, then delete it.`);
+		}
+
+		await this.definitions.archive(p, 'function', name, opts);
+		for (const k of [...this.bundles.keys()]) {
+			if (k.startsWith(`${name}:`)) this.bundles.delete(k);
+		}
+		const fnKey = `function:${name}`;
+		for (const a of snap.apps.values()) {
+			if (!a.assets.includes(fnKey)) continue;
+			await this.definitions.put(
+				p,
+				'app',
+				a.slug,
+				{ assets: a.assets.filter((x) => x !== fnKey) },
+				{ ...opts, summary: `Removed automation ${name} from ${a.name}` },
+			);
+		}
+		for (const rtName of rtSet) {
+			const rt = snap.recordType(rtName);
+			if (!rt?.hooks?.some((h) => h.function === name)) continue;
+			await this.definitions.put(
+				p,
+				'recordType',
+				rtName,
+				{ hooks: rt.hooks.filter((h) => h.function !== name) },
+				{ ...opts, summary: `Detached hook ${name} from ${rt.pluralLabel}` },
+			);
+		}
+		return { function: name, archived: true };
 	}
 
 	/** Recent runs of an app's functions, newest first. Builders only. */

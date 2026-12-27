@@ -70,13 +70,21 @@ marked Lost needs a reason"), the calculated columns, what each list shows, and 
    `view` blocks that duplicate the sidebar, never cram `view` blocks side-by-side (`span < 12`), and don't add a top
    markdown heading duplicating the page title.
 10. **Automations & actions.** Follow "least power first" (reference `automations`):
-   - Prefer **declarative buttons** (`upsert_action`) and **declarative workflows** (`upsert_workflow`) whenever the
-     work updates fields, creates/deletes linked rows, reacts to record events (`changedFields` + `when`), sweeps
-     records on a schedule (`findRecords` + `forEach`), or sends notifications — no TypeScript required.
-   - Use **TypeScript code** (`get_generated_types`, then `upsert_function` with code and a test) only when external
-     HTTP calls, AI generation, or complex logic can't be expressed as declarative steps.
-   - A table that should be made from other tables and kept up to date (cleaned, combined, summarised for other apps,
-     or with sensitive values hidden) is a data flow: `create_pipeline` (reference `data-flows`).
+    - Prefer **declarative buttons & Screen Flows** (`upsert_action`) and **declarative workflows** (`upsert_workflow`)
+      whenever the work updates fields, creates/deletes linked rows, runs AI extraction (`step: "ai"` with optional
+      image/PDF `attachments`), reacts to record events (`changedFields` + `when`), sweeps records on a schedule
+      (`findRecords` + `forEach`), or sends notifications — no TypeScript required.
+    - **Pre-save AI form fill vs. after-save background enrichment:** when the person wants to snap a photo or upload a
+      receipt/document and have AI **pre-populate a form to review before saving**, ALWAYS build a 2-screen
+      `upsert_action` Screen Flow (Screen 1 file upload + mid-flow `screen.steps: [{ step: "ai", ... }]` → Screen 2
+      review inputs with `default: { ref: "steps.<id>.<field>" }` → final `createRecord`), placed in a page `actions`
+      block or list `headerActions` — do **not** use an after-save `upsert_workflow` event trigger.
+    - **Clean up superseded or scratch logic:** whenever you replace an old workflow or action (or finish debugging),
+      remove the unused one with `delete_function` so Floor 2 (Engine Room) stays clean and matches the UI buttons.
+    - Use **TypeScript code** (`get_generated_types`, then `upsert_function` with code and a test) only when external
+      HTTP calls, secrets, web endpoints, or custom algorithms can't be expressed as declarative steps.
+    - A table that should be made from other tables and kept up to date (cleaned, combined, summarised for other apps,
+      or with sensitive values hidden) is a data flow: `create_pipeline` (reference `data-flows`).
 11. **Sample data.** A new table is never left empty (live and imported tables already have real data): `add_sample_rows` with about ten realistic rows per table
    (references by the ids returned for the rows they point to; use `browse_records` to find ids).
 12. **Check.** `validate_app`. Fix every error and check again.

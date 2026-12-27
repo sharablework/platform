@@ -17,7 +17,7 @@ import { ApiName, FieldConstraints, FieldType, MEMBER_TARGET, ReferenceSpec, Val
 import { Filter, matchesFilter } from './filter.ts';
 import type { PathError } from './problem.ts';
 import type { DefinitionContext } from './validate.ts';
-import { validateWorkflowSteps, WorkflowStep } from './workflows.ts';
+import { collectWorkflowStepIds, validateWorkflowSteps, WorkflowStep } from './workflows.ts';
 
 /** An input field asked by an action modal or Screen Flow step — supports all 18 Sharable field types. */
 export const ActionInput = z.object({
@@ -243,19 +243,69 @@ export function validateActionInputs(
 }
 
 /** Validate a multi-step Screen Flow (`FunctionDef.screens`). */
-export function validateFlowScreens(screens: FlowScreen[], ctx: DefinitionContext): PathError[] {
+export function validateFlowScreens(
+	screens: FlowScreen[],
+	ctx: DefinitionContext,
+	opts: {
+		topLevelStepIds?: ReadonlySet<string>;
+		primaryRecordType?: string;
+		fileFieldNames?: ReadonlySet<string>;
+	} = {},
+): PathError[] {
 	const errors: PathError[] = [];
 	const screenIds = new Set<string>();
+	const screenStepOwners = new Map<string, number>();
+	const fileInputNames = new Set<string>();
 	for (const [i, s] of screens.entries()) {
 		if (screenIds.has(s.id)) {
 			errors.push({ path: `screens.${i}.id`, code: 'duplicate', message: `Two screens are named '${s.id}'.` });
 		}
 		screenIds.add(s.id);
+		for (const inp of s.inputs) {
+			if (inp.type === 'file') fileInputNames.add(inp.name);
+		}
+		for (const stepId of collectWorkflowStepIds(s.steps)) {
+			if (!screenStepOwners.has(stepId)) screenStepOwners.set(stepId, i);
+		}
 	}
 	const inputNames = new Set<string>();
 	screens.forEach((s, i) => {
 		const at = `screens.${i}`;
 		errors.push(...validateActionInputs(s.inputs, ctx, `${at}.inputs`, inputNames));
+		s.inputs.forEach((inp, ii) => {
+			if (
+				inp.default &&
+				typeof inp.default === 'object' &&
+				!Array.isArray(inp.default) &&
+				typeof (inp.default as { ref?: unknown }).ref === 'string' &&
+				(inp.default as { ref: string }).ref.startsWith('steps.')
+			) {
+				const ref = (inp.default as { ref: string }).ref;
+				const stepId = ref.slice('steps.'.length).split('.')[0];
+				const owner = screenStepOwners.get(stepId);
+				if (owner === undefined) {
+					if (opts.topLevelStepIds?.has(stepId)) {
+						errors.push({
+							path: `${at}.inputs.${ii}.default`,
+							code: 'invalid',
+							message: `Screen '${s.title}' pre-fills '${inp.label}' from 'steps.${stepId}', but '${stepId}' is in the action's top-level 'steps' (which only run after final Submit). Move '${stepId}' into an earlier screen's 'steps' array so it runs when clicking Next.`,
+						});
+					} else {
+						errors.push({
+							path: `${at}.inputs.${ii}.default`,
+							code: 'invalid',
+							message: `Screen '${s.title}' references 'steps.${stepId}', which is not produced by any screen's mid-flow 'steps'.`,
+						});
+					}
+				} else if (owner === i) {
+					errors.push({
+						path: `${at}.inputs.${ii}.default`,
+						code: 'invalid',
+						message: `Screen '${s.title}' pre-fills '${inp.label}' from 'steps.${stepId}', which runs when clicking Next on this same screen. Move '${stepId}' to the preceding screen's 'steps'.`,
+					});
+				}
+			}
+		});
 		if (s.banner) {
 			const tpl = checkTemplate(s.banner);
 			if (!tpl.valid) {
@@ -267,7 +317,15 @@ export function validateFlowScreens(screens: FlowScreen[], ctx: DefinitionContex
 			}
 		}
 		if (s.steps?.length) {
-			errors.push(...validateWorkflowSteps(s.steps, ctx, { prefix: `${at}.steps`, readOnly: true }));
+			errors.push(
+				...validateWorkflowSteps(s.steps, ctx, {
+					prefix: `${at}.steps`,
+					readOnly: true,
+					primaryRecordType: opts.primaryRecordType,
+					fileInputNames,
+					fileFieldNames: opts.fileFieldNames,
+				}),
+			);
 		}
 		const checkTarget = (target: string, path: string) => {
 			if (target === 'submit') return;

@@ -29,7 +29,14 @@ import {
 } from '@sharablework/metadata';
 import { api } from '@sharablework/renderer';
 import { relativeTime } from '@sharablework/runtime';
-import { IconArrowRight, IconPlayerPlay, IconSparkles, IconTerminal2, IconWebhook } from '@tabler/icons-react';
+import {
+	IconArrowRight,
+	IconPlayerPlay,
+	IconSparkles,
+	IconTerminal2,
+	IconTrash,
+	IconWebhook,
+} from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
@@ -79,6 +86,20 @@ function useRun(ws: string, app: string) {
 			qc.invalidateQueries({ queryKey: [`draft:${ws}`, 'automations', app] });
 		},
 		onError: (e) => notifications.show({ color: 'red', message: (e as Error).message }),
+	});
+}
+
+function useRemoveAutomation(ws: string, app: string, onRemoved?: () => void) {
+	const qc = useQueryClient();
+	const base = `/api/admin/v1/w/${ws}/apps/${app}`;
+	return useMutation({
+		mutationFn: (name: string) => api.delete(`${base}/functions/${encodeURIComponent(name)}`),
+		onSuccess: (_res, name) => {
+			notifications.show({ color: 'teal', message: `Removed "${name}".` });
+			qc.invalidateQueries({ queryKey: [`draft:${ws}`] });
+			onRemoved?.();
+		},
+		onError: (e) => notifications.show({ color: 'red', title: "Couldn't remove it", message: problemText(e) }),
 	});
 }
 
@@ -132,6 +153,8 @@ export function AutomationEditor({
 	});
 	const runtimeEnv = useOptionalRuntimeEnv();
 	const run = useRun(ws, app);
+	const remove = useRemoveAutomation(ws, app);
+	const [confirmRemove, setConfirmRemove] = useState(false);
 	const [stepsError, setStepsError] = useState<string>();
 	const [screensError, setScreensError] = useState<string>();
 	const [activeAct, setActiveAct] = useState<'screens' | 'steps'>('steps');
@@ -210,6 +233,31 @@ export function AutomationEditor({
 				Run now
 			</Button>
 			{askAiButton}
+			{confirmRemove ? (
+				<Group gap={4}>
+					<Button
+						size="xs"
+						color="red"
+						loading={remove.isPending}
+						onClick={() => remove.mutate(a.name, { onSettled: () => setConfirmRemove(false) })}
+					>
+						Confirm remove
+					</Button>
+					<Button size="xs" variant="subtle" onClick={() => setConfirmRemove(false)}>
+						Cancel
+					</Button>
+				</Group>
+			) : (
+				<Button
+					size="xs"
+					variant="subtle"
+					color="red"
+					leftSection={<IconTrash size={14} />}
+					onClick={() => setConfirmRemove(true)}
+				>
+					Remove
+				</Button>
+			)}
 		</>
 	);
 
@@ -437,6 +485,7 @@ export function AutomationEditor({
 export function AutomationsView({ ws, app, hasLive }: { ws: string; app: string; hasLive: boolean }) {
 	const list = useAutomations(ws, app);
 	const run = useRun(ws, app);
+	const remove = useRemoveAutomation(ws, app);
 	const ask = (
 		<Button
 			size="xs"
@@ -474,15 +523,30 @@ export function AutomationsView({ ws, app, hasLive }: { ws: string; app: string;
 					key={a.name}
 					a={a}
 					running={run.isPending && run.variables === a.name}
+					removing={remove.isPending && remove.variables === a.name}
 					onRun={() => run.mutate(a.name)}
+					onRemove={() => remove.mutate(a.name)}
 				/>
 			))}
 		</Stack>
 	);
 }
 
-function AutomationCard({ a, running, onRun }: { a: Automation; running: boolean; onRun: () => void }) {
+function AutomationCard({
+	a,
+	running,
+	removing,
+	onRun,
+	onRemove,
+}: {
+	a: Automation;
+	running: boolean;
+	removing?: boolean;
+	onRun: () => void;
+	onRemove?: () => void;
+}) {
 	const [open, setOpen] = useState(false);
+	const [confirmRemove, setConfirmRemove] = useState(false);
 	const last = a.lastRun;
 	return (
 		<Paper withBorder p="md" radius="md">
@@ -504,9 +568,40 @@ function AutomationCard({ a, running, onRun }: { a: Automation; running: boolean
 							.join(' · ') || 'Uses no data'}
 					</Text>
 				</div>
-				<Button size="xs" leftSection={<IconPlayerPlay size={14} />} loading={running} onClick={onRun}>
-					Run now
-				</Button>
+				<Group gap="xs">
+					<Button size="xs" leftSection={<IconPlayerPlay size={14} />} loading={running} onClick={onRun}>
+						Run now
+					</Button>
+					{onRemove &&
+						(confirmRemove ? (
+							<>
+								<Button
+									size="xs"
+									color="red"
+									loading={removing}
+									onClick={() => {
+										setConfirmRemove(false);
+										onRemove();
+									}}
+								>
+									Confirm remove
+								</Button>
+								<Button size="xs" variant="subtle" onClick={() => setConfirmRemove(false)}>
+									Cancel
+								</Button>
+							</>
+						) : (
+							<Button
+								size="xs"
+								variant="subtle"
+								color="red"
+								leftSection={<IconTrash size={14} />}
+								onClick={() => setConfirmRemove(true)}
+							>
+								Remove
+							</Button>
+						))}
+				</Group>
 			</Group>
 			{last && (
 				<Stack gap={4} mt="sm">
