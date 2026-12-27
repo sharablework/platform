@@ -1116,6 +1116,12 @@ export function BuildPage() {
 									window.location.origin,
 								)
 							}
+							onScrollScreen={(dx, dy) =>
+								frame.current?.contentWindow?.postMessage(
+									{ type: PREVIEW_COMMAND, command: { kind: 'scroll', dx, dy } },
+									window.location.origin,
+								)
+							}
 						>
 							<iframe
 								ref={frame}

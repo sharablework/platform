@@ -73,7 +73,7 @@ and functions (`sharable_app`, `sharable_ws()`), OAuth scope (`sharable`), API k
     → `slate`/`inter`, `playful` → `plum`/`rounded`, `bold` → `zinc`/`geist`), and 20 curated web fonts (5 self-hosted
     core presets + 15 on-demand Google Fonts), while staying under the 250 KB first-view runtime budget.
   - **3D Spatial Inspect (3–4 floors):** Inspect inside Build with AI projects the machine into 3–4 floors
-    (`Screens & Summaries → Engine Room → Data Vaults → External Systems` when connected), displays validation rules as
+    (`Screens & Summaries → Engine Room → Data Storage → External Systems` when connected), displays validation rules as
     physical gates and formulas as calculators on Floor 2, traces only real captured write transactions across port-to-port
     flow lines, and flies smoothly between 3D architecture and the 1:1 live screen.
   - **Security & architecture hardening:** live-table and record-history masking, `url`-field protocol validation,
@@ -106,7 +106,7 @@ and functions (`sharable_app`, `sharable_ws()`), OAuth scope (`sharable`), API k
   `sharable-trail` header, which is how the preview links a refused save to its trail.
 - **The machine / 3D Inspect** (`packages/machine`, its own bundle) opens directly inside **Build with AI** (and
   standalone Preview) via the **Inspect** button in the View / Edit / Inspect switcher, projecting the 6 canonical
-  machine layers into 3–4 interactive 3D floors (`Screens & Summaries → Engine Room → Data Vaults → External Systems`
+  machine layers into 3–4 interactive 3D floors (`Screens & Summaries → Engine Room → Data Storage → External Systems`
   when connected). Validation rules render as physical gates and formulas as calculators on Floor 2; clicking any block
   opens its full settings in place. Legacy `/w/:ws/studio/apps/:app/*` routes redirect into Build with AI (`?inspect=1`
   or `?panel=…`).

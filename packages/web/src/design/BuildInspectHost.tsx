@@ -350,6 +350,7 @@ export function BuildInspectHost({
 	latestTrail,
 	jumpRequest,
 	onNavigateScreen,
+	onScrollScreen,
 	children,
 }: {
 	ws: string;
@@ -359,6 +360,7 @@ export function BuildInspectHost({
 	latestTrail?: LiveTrailPulse;
 	jumpRequest?: InspectJumpRequest;
 	onNavigateScreen?: (ref: string) => void;
+	onScrollScreen?: (dx: number, dy: number) => void;
 	children: ReactNode;
 }) {
 	const admin = `/api/admin/v1/w/${ws}`;
@@ -411,6 +413,7 @@ export function BuildInspectHost({
 				jumpRequest={jumpRequest}
 				renderEditor={renderEditor}
 				onNavigateScreen={onNavigateScreen}
+				onScrollScreen={onScrollScreen}
 			>
 				{children}
 			</InspectWorld>

@@ -135,6 +135,45 @@ function PageActionButton({ item, size = 'sm' }: { item: PageActionItem; size?: 
 		}
 	};
 
+	const inspectProps = (() => {
+		if (target.kind === 'action') {
+			return {
+				'data-inspect-action': `function:${target.action}`,
+				'data-inspect-label': item.label,
+				'data-inspect-role': 'Action button',
+				'data-inspect-focus': 'action',
+			};
+		}
+		if (target.kind === 'create') {
+			const formView = Object.values(env.runtime.views).find(
+				(v) => v.view.kind === 'form' && v.recordType.name === target.recordType,
+			);
+			return {
+				'data-inspect-action': formView ? `view:${formView.view.name}` : `recordType:${target.recordType}`,
+				'data-inspect-label': item.label,
+				'data-inspect-role': 'Create button',
+				'data-inspect-focus': 'submit-button',
+			};
+		}
+		if (target.kind === 'view') {
+			return {
+				'data-inspect-action': `view:${target.view}`,
+				'data-inspect-label': item.label,
+				'data-inspect-role': 'View button',
+				'data-inspect-focus': 'view',
+			};
+		}
+		if (target.kind === 'page') {
+			return {
+				'data-inspect-action': `page:${target.page}`,
+				'data-inspect-label': item.label,
+				'data-inspect-role': 'Page button',
+				'data-inspect-focus': 'view',
+			};
+		}
+		return {};
+	})();
+
 	const btn = (
 		<Button
 			type="button"
@@ -143,6 +182,7 @@ function PageActionButton({ item, size = 'sm' }: { item: PageActionItem; size?: 
 			disabled={Boolean(disabledReason)}
 			loading={busy}
 			onClick={onClick}
+			{...inspectProps}
 		>
 			{target.kind === 'create' && <IconPlus className="size-3.5" />}
 			{target.kind === 'action' && <IconBolt className="size-3.5" />}

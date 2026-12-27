@@ -56,7 +56,7 @@ test('Build with AI: simplified 3D Inspect opens straight into the building, has
 	await modeGroup.locator('label', { hasText: 'Inspect' }).click();
 	await expect(inspectRadio).toBeChecked();
 	await expect(page.getByText('Floor 2 · Engine Room')).toBeVisible();
-	await expect(page.getByText('Floor 3 · Data Vaults')).toBeVisible();
+	await expect(page.getByText('Floor 3 · Data Storage')).toBeVisible();
 
 	// Clutter controls are gone, and the right pane is dedicated to Data & Flow only (no Configure tab) with a resize handle.
 	await expect(page.getByRole('navigation', { name: 'Where you are in the app building' })).toHaveCount(0);
@@ -129,7 +129,7 @@ test('Build with AI: simplified 3D Inspect opens straight into the building, has
 	await expect(stepList).toBeVisible();
 
 	// Clicking Floor 3's label directly in 3D space while following a transaction moves to Floor 3 and highlights its step in the log.
-	await page.getByRole('button', { name: /Floor 3 · Data Vaults/ }).click();
+	await page.getByRole('button', { name: /Floor 3 · Data Storage/ }).click();
 	await expect(stepList.locator('button[aria-current="step"]')).toContainText(/Deals|Row added|Stored/);
 
 	// Clicking an Engine Room block directly in 3D space moves to Floor 2 and selects its step in the log.
@@ -502,7 +502,7 @@ test('Build with AI: connected external systems render on Floor 4 with port-to-p
 	await expect(bar).toBeVisible({ timeout: 15_000 });
 	await bar.getByRole('radiogroup', { name: 'Preview mode' }).locator('label', { hasText: 'Inspect' }).click();
 
-	await expect(page.getByText('Floor 3 · Data Vaults')).toBeVisible();
+	await expect(page.getByText('Floor 3 · Data Storage')).toBeVisible();
 	await expect(page.getByText(/Floor 4 · External Systems/)).toBeVisible();
 	const sfNode = page.locator('[data-floor="external"] [data-arch-node="connection:salesforce"]');
 	await expect(sfNode).toBeVisible();

@@ -2,7 +2,7 @@
 // biome-ignore-all lint/a11y/useKeyWithClickEvents: as above
 /**
  * Unified 3D Spatial Inspect World: one continuous 3D camera space linking the live end-user app and its multi-floor
- * architecture (`Screens & Summaries → Engine Room → Data Vaults → External Systems`).
+ * architecture (`Screens & Summaries → Engine Room → Data Storage → External Systems`).
  *
  * - Turning Inspect ON (or clicking "Back to 3D" / "Play in 3D") smoothly leans the live screen back in 3D space
  *   and lands it onto Floor 1 while neighbouring screens and Floors 2–4 emerge beneath it.
@@ -41,6 +41,7 @@ import {
 	buildArchitecture,
 	isWriteTrail,
 	resolveArchNode,
+	resolveHotspotTarget,
 	type TransactionHop,
 	transactionPath,
 } from './architecture.ts';
@@ -278,7 +279,7 @@ const HUD_MAX_W = 640;
 const FLOOR_LABEL: Record<ArchFloorId, string> = {
 	screens: 'Floor 1 · Screens & Summaries',
 	engine: 'Floor 2 · Engine Room',
-	vaults: 'Floor 3 · Data Vaults',
+	vaults: 'Floor 3 · Data Storage',
 	external: 'Floor 4 · External Systems',
 };
 
@@ -438,6 +439,7 @@ export function InspectWorld({
 	jumpRequest,
 	renderEditor,
 	onNavigateScreen,
+	onScrollScreen,
 	children,
 }: {
 	api: MachineApi;
@@ -449,6 +451,8 @@ export function InspectWorld({
 	renderEditor?: (block: MachineBlock, opts?: InspectEditorOptions) => ReactNode;
 	/** Called when the user clicks a Screen tile on Floor 1 to switch the live app to that screen. */
 	onNavigateScreen?: (ref: string) => void;
+	/** Called when the user scrolls inside Floor 1's active live screen so off-screen actions/controls can be reached. */
+	onScrollScreen?: (dx: number, dy: number) => void;
 	/** The live preview iframe — kept at a fixed DOM position so it never remounts. */
 	children: ReactNode;
 }) {
@@ -1069,19 +1073,70 @@ export function InspectWorld({
 	const inScene3D = phase !== 'flat';
 	const show3DWorld = phase === 'in-3d';
 
+	const activeId = selectedId && model?.nodesById[selectedId] ? selectedId : model?.originId;
+	const activeNode = activeId && model ? model.nodesById[activeId] : undefined;
+	const configBlock = configView && machineQuery.data ? findBlock(machineQuery.data, configView.blockRef) : undefined;
+	const configOpen = Boolean(configView && configBlock && renderEditor);
+	const configNode =
+		configView && model
+			? ((configView.nodeId ? model.nodesById[configView.nodeId] : undefined) ??
+				(() => {
+					const resolved = resolveArchNode(model, configView.blockRef);
+					return resolved ? model.nodesById[resolved] : undefined;
+				})())
+			: undefined;
+	const configWired =
+		configBlock && machineQuery.data ? neighboursOf(machineQuery.data, configBlock.ref) : { uses: [], usedBy: [] };
+
+	const hoveredHotspotTargetId = useMemo(
+		() => (model && hoveredHotspot ? resolveHotspotTarget(model, hoveredHotspot.blockRef) : undefined),
+		[model, hoveredHotspot],
+	);
+
+	// Keep hovered hotspot synchronized as the live screen scrolls or re-measures.
+	useEffect(() => {
+		setHoveredHotspot((cur) => {
+			if (!cur) return undefined;
+			return activeScreen?.hotspots?.find((h) => h.id === cur.id);
+		});
+	}, [activeScreen?.hotspots]);
+
+	const onScrollScreenRef = useRef(onScrollScreen);
+	onScrollScreenRef.current = onScrollScreen;
+	const viewModeRef = useRef(viewMode);
+	viewModeRef.current = viewMode;
+	const iframeScaleRef = useRef(1);
+
 	// Native NON-PASSIVE wheel + Safari gesture listeners:
+	// - Scrolling inside Floor 1's active live screen scrolls the screen itself so off-screen actions can be inspected.
 	// - Pinch (ctrlKey / metaKey) zooms smoothly like Google Maps without zooming the browser page.
-	// - Two-finger scroll pans freely around the 3D building.
+	// - Two-finger scroll elsewhere pans freely around the 3D building.
 	useEffect(() => {
 		const el = viewportRef.current;
-		if (!el || !show3DWorld || configView || liveModalOpen) return;
+		if (!el || !show3DWorld || configOpen || liveModalOpen) return;
 		const onWheel = (e: WheelEvent) => {
+			const target = e.target as HTMLElement | null;
+			if (!e.ctrlKey && !e.metaKey && target?.closest('[data-scroll-list], [data-hud], [data-config-view]')) return;
+
 			if (
 				!e.ctrlKey &&
 				!e.metaKey &&
-				(e.target as HTMLElement | null)?.closest('[data-scroll-list], [data-hud], [data-config-view]')
-			)
+				onScrollScreenRef.current &&
+				(viewModeRef.current === 'building' || viewModeRef.current === 'screens') &&
+				target?.closest('[data-live-room]')
+			) {
+				e.preventDefault();
+				const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 300 : 1;
+				const scaleBoost = Math.min(2.2, Math.max(1, 0.7 / Math.max(0.25, iframeScaleRef.current)));
+				const dx = e.deltaX * unit * scaleBoost;
+				const dy = e.deltaY * unit * scaleBoost;
+				if (dx !== 0 || dy !== 0) {
+					setHoveredHotspot(undefined);
+					onScrollScreenRef.current(dx, dy);
+				}
 				return;
+			}
+
 			e.preventDefault();
 			setSmooth(false);
 			setCameraFollow(false);
@@ -1107,21 +1162,7 @@ export function InspectWorld({
 			el.removeEventListener('gesturestart', onGesture);
 			el.removeEventListener('gesturechange', onGesture);
 		};
-	}, [show3DWorld, configView, liveModalOpen]);
-
-	const activeId = selectedId && model?.nodesById[selectedId] ? selectedId : model?.originId;
-	const activeNode = activeId && model ? model.nodesById[activeId] : undefined;
-	const configBlock = configView && machineQuery.data ? findBlock(machineQuery.data, configView.blockRef) : undefined;
-	const configNode =
-		configView && model
-			? ((configView.nodeId ? model.nodesById[configView.nodeId] : undefined) ??
-				(() => {
-					const resolved = resolveArchNode(model, configView.blockRef);
-					return resolved ? model.nodesById[resolved] : undefined;
-				})())
-			: undefined;
-	const configWired =
-		configBlock && machineQuery.data ? neighboursOf(machineQuery.data, configBlock.ref) : { uses: [], usedBy: [] };
+	}, [show3DWorld, configOpen, liveModalOpen]);
 
 	// Keep ALL navigable screens on Floor 1 in a fixed, stable order so clicking a view never reorders the list!
 	const f1Screens = useMemo(
@@ -1154,6 +1195,8 @@ export function InspectWorld({
 		stepDurationMs,
 		capturedSegments,
 		capturedChains,
+		hoveredHotspot,
+		hoveredHotspotTargetId,
 	});
 	stateRef.current = {
 		model,
@@ -1164,6 +1207,8 @@ export function InspectWorld({
 		stepDurationMs,
 		capturedSegments,
 		capturedChains,
+		hoveredHotspot,
+		hoveredHotspotTargetId,
 	};
 
 	// Project SVG data flow lines only when settled/flying in `in-3d` (hidden while Live View modal is open).
@@ -1456,6 +1501,59 @@ export function InspectWorld({
 						});
 					}
 				}
+
+				// Interactive hover connection line from a hovered Floor 1 button/control to its target block on Floor 2 (or another floor).
+				if (st.hoveredHotspot && st.hoveredHotspotTargetId) {
+					let hEl: HTMLElement | undefined;
+					for (const candidate of vp.querySelectorAll<HTMLElement>('[data-live-hotspot-id]')) {
+						if (candidate.dataset.liveHotspotId === st.hoveredHotspot.id) {
+							hEl = candidate;
+							break;
+						}
+					}
+					const targetAnchor = anchors[st.hoveredHotspotTargetId];
+					const targetNode = m.nodesById[st.hoveredHotspotTargetId];
+					if (hEl && targetAnchor && targetNode) {
+						const hr = hEl.getBoundingClientRect();
+						if (hr.width > 0 && hr.height > 0) {
+							const hCenter = { x: hr.left + hr.width / 2 - vr.left, y: hr.top + hr.height / 2 - vr.top };
+							const hAnchors: NodeAnchors = {
+								top: readPort(hEl, 'top', vr, { x: hCenter.x, y: hr.top - vr.top }),
+								bottom: readPort(hEl, 'bottom', vr, { x: hCenter.x, y: hr.bottom - vr.top }),
+								left: readPort(hEl, 'left', vr, { x: hr.left - vr.left, y: hCenter.y }),
+								right: readPort(hEl, 'right', vr, { x: hr.right - vr.left, y: hCenter.y }),
+								center: hCenter,
+								inList: false,
+							};
+							const { start, end, startDir, endDir } = pickSegmentPorts(
+								hAnchors,
+								targetAnchor,
+								'screens',
+								targetNode.floor,
+							);
+							if (inBounds(start, vr) && inBounds(end, vr)) {
+								const curve = buildSegmentCurve(start, end, startDir, endDir);
+								const stroke = 'var(--ui-accent-text)';
+								curvePieces.push(
+									`<g data-hotspot-wire="${escapeXml(st.hoveredHotspot.blockRef)}" data-hotspot-target="${escapeXml(st.hoveredHotspotTargetId)}" style="pointer-events:none">` +
+										`<path d="${curve.d}" fill="none" stroke="var(--ui-surface)" stroke-width="6" opacity="0.88" stroke-linecap="round" style="pointer-events:none" />` +
+										`<path d="${curve.d}" fill="none" stroke="${stroke}" stroke-width="2.8" opacity="0.98" stroke-linecap="round" style="pointer-events:none" />` +
+										`<path d="${entryChevronPath(end, endDir)}" fill="none" stroke="${stroke}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.98" style="pointer-events:none" />` +
+										`</g>`,
+								);
+								pushPort(start, stroke, 'exit', 1, true);
+								pushPort(end, stroke, 'sink', 1, false);
+								if (!reduced) {
+									const pt = cubicAt(curve, (now * 0.0007) % 1);
+									pulsePieces.push(
+										`<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="8.5" fill="${stroke}" opacity="0.22" style="pointer-events:none" />` +
+											`<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="4.2" fill="#ffffff" stroke="${stroke}" stroke-width="2.2" style="pointer-events:none" />`,
+									);
+								}
+							}
+						}
+					}
+				}
 				svg.innerHTML = [...conduitPieces, ...curvePieces, ...portPieces, ...pulsePieces].join('');
 			}
 			raf = requestAnimationFrame(draw);
@@ -1515,6 +1613,7 @@ export function InspectWorld({
 	const boardIframeH = useModalFrameIn3D ? modalBodyH : vpSize.h;
 	const boardIframeSx = useModalFrameIn3D ? modalDockSx : iframeScale;
 	const boardIframeSy = useModalFrameIn3D ? modalDockSy : iframeScale;
+	iframeScaleRef.current = boardIframeSy;
 
 	const zoomedLive = liveModalOpen;
 	const showLiveBg3D = liveModalOpen && Boolean(model);
@@ -1772,7 +1871,7 @@ export function InspectWorld({
 	}, [latestTrail, writeTrails]);
 
 	const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-		if (!show3DWorld || configView || liveModalOpen) return;
+		if (!show3DWorld || configOpen || liveModalOpen) return;
 		if (
 			(e.target as HTMLElement).closest(
 				'button, input, [data-arch-node], [data-live-room], [data-ui-chrome], [data-trail-flow], [data-hud], [data-config-view]',
@@ -1818,14 +1917,16 @@ export function InspectWorld({
 
 	const renderNode = (node: ArchNode, stripe: string, line: string) => {
 		const isSelected = activeId === node.id;
+		const isHotspotTarget = hoveredHotspotTargetId === node.id;
 		const isStuck = node.stopped > 0;
 		const hasFlow = !isolatedTrailId && flowingNodeIds.has(node.id);
-		const dimmed = Boolean(isolatedTrailId && hops.length > 0 && !isolatedNodeIds.has(node.id));
+		const dimmed = Boolean(isolatedTrailId && hops.length > 0 && !isolatedNodeIds.has(node.id) && !isHotspotTarget);
 		return (
 			<button
 				key={node.id}
 				type="button"
 				data-arch-node={node.id}
+				data-hotspot-target={isHotspotTarget ? 'true' : undefined}
 				onClick={(e) => {
 					e.stopPropagation();
 					jumpToNode(node.id, true, true);
@@ -1833,13 +1934,15 @@ export function InspectWorld({
 				className="relative flex min-w-[118px] flex-col gap-0.5 rounded-[6px] bg-surface px-2.5 py-1.5 text-left text-fg transition-[opacity,box-shadow]"
 				style={{
 					opacity: dimmed ? 0.22 : 1,
-					boxShadow: isStuck
-						? `inset 3.5px 0 0 var(--ui-danger), 0 0 0 1.8px var(--ui-danger)`
-						: isSelected
-							? `inset 3.5px 0 0 var(--ui-ring), 0 0 0 2px var(--ui-ring)`
-							: hasFlow
-								? `inset 3px 0 0 ${stripe}, inset 0 0 0 1px color-mix(in oklch, var(--ui-ring) 55%, ${line}), 0 0 0 2px color-mix(in oklch, var(--ui-ring) 14%, transparent), 0 4px 12px -6px ${scheme === 'dark' ? 'rgb(0 0 0 / 0.45)' : 'rgb(107 38 153 / 0.16)'}`
-								: `inset 3px 0 0 ${stripe}, inset 0 0 0 1px ${line}, 0 3px 10px -5px ${scheme === 'dark' ? 'rgb(0 0 0 / 0.35)' : 'rgb(107 38 153 / 0.12)'}`,
+					boxShadow: isHotspotTarget
+						? `inset 3.5px 0 0 var(--ui-accent-text), 0 0 0 2.2px var(--ui-accent-text), 0 0 0 6px color-mix(in oklch, var(--ui-accent-text) 18%, transparent)`
+						: isStuck
+							? `inset 3.5px 0 0 var(--ui-danger), 0 0 0 1.8px var(--ui-danger)`
+							: isSelected
+								? `inset 3.5px 0 0 var(--ui-ring), 0 0 0 2px var(--ui-ring)`
+								: hasFlow
+									? `inset 3px 0 0 ${stripe}, inset 0 0 0 1px color-mix(in oklch, var(--ui-ring) 55%, ${line}), 0 0 0 2px color-mix(in oklch, var(--ui-ring) 14%, transparent), 0 4px 12px -6px ${scheme === 'dark' ? 'rgb(0 0 0 / 0.45)' : 'rgb(107 38 153 / 0.16)'}`
+									: `inset 3px 0 0 ${stripe}, inset 0 0 0 1px ${line}, 0 3px 10px -5px ${scheme === 'dark' ? 'rgb(0 0 0 / 0.35)' : 'rgb(107 38 153 / 0.12)'}`,
 				}}
 			>
 				<NodePorts />
@@ -1880,7 +1983,7 @@ export function InspectWorld({
 
 	const hudVisible =
 		show3DWorld &&
-		!configView &&
+		!configOpen &&
 		(!liveModalOpen || liveModalPhase === 'closing') &&
 		hudOpen &&
 		Boolean(model && activeNode);
@@ -2026,7 +2129,7 @@ export function InspectWorld({
 							className="absolute -top-5 left-1 rounded px-1 font-mono text-[9.5px] font-bold tracking-[0.09em] uppercase"
 							style={{ color: f3Colors.ink }}
 						>
-							Floor 3 · Data Vaults
+							Floor 3 · Data Storage
 						</div>
 						<div className="flex flex-wrap gap-2" style={{ minHeight: 68 }}>
 							{f3Nodes.map((n) => renderNode(n, f3Colors.stripe, f3Colors.edge))}
@@ -2268,19 +2371,25 @@ export function InspectWorld({
 								(viewMode === 'building' || viewMode === 'screens') &&
 								(activeScreen?.hotspots ?? []).map((h) => {
 									const isHovered = hoveredHotspot?.id === h.id;
+									const targetId = model ? resolveHotspotTarget(model, h.blockRef) : undefined;
+									const targetNode = targetId && model ? model.nodesById[targetId] : undefined;
 									return (
 										<button
 											key={h.id}
 											type="button"
 											data-live-hotspot={h.blockRef}
+											data-live-hotspot-id={h.id}
 											aria-label={`Configure ${h.label} ${h.role.toLowerCase()}`}
 											onPointerEnter={() => setHoveredHotspot(h)}
+											onPointerMove={() => setHoveredHotspot((cur) => (cur?.id === h.id ? cur : h))}
 											onPointerLeave={() => setHoveredHotspot((cur) => (cur?.id === h.id ? undefined : cur))}
 											onClick={(e) => {
 												e.stopPropagation();
-												if (renderEditor) {
+												if (targetId) setSelectedId(targetId);
+												if (renderEditor && machineQuery.data && findBlock(machineQuery.data, h.blockRef)) {
 													openConfig({
 														blockRef: h.blockRef,
+														nodeId: targetId,
 														focus: h.focus,
 														focusLabel: h.label,
 													});
@@ -2299,10 +2408,11 @@ export function InspectWorld({
 												height: h.rect.h * scaledIframeH,
 											}}
 										>
+											<NodePorts />
 											{isHovered && (
 												<span className="pointer-events-none absolute -top-6 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[9px] font-semibold whitespace-nowrap text-white shadow-md">
 													<IconSettings size={10} />
-													Configure “{h.label}”
+													{targetNode?.floor === 'engine' ? `Open “${targetNode.label}”` : `Configure “${h.label}”`}
 												</span>
 											)}
 										</button>
@@ -2325,13 +2435,17 @@ export function InspectWorld({
 							>
 								{f1Screens.map((n) => {
 									const isCurrent = n.id === model?.originId;
+									const isHotspotTarget = hoveredHotspotTargetId === n.id;
 									const readyToConfig = isCurrent && selectedId === n.id && Boolean(renderEditor);
-									const dimmed = Boolean(isolatedTrailId && hops.length > 0 && !isolatedNodeIds.has(n.id));
+									const dimmed = Boolean(
+										isolatedTrailId && hops.length > 0 && !isolatedNodeIds.has(n.id) && !isHotspotTarget,
+									);
 									return (
 										<button
 											key={n.id}
 											type="button"
 											data-arch-node={isCurrent ? undefined : n.id}
+											data-hotspot-target={isHotspotTarget ? 'true' : undefined}
 											aria-current={isCurrent ? 'page' : undefined}
 											onClick={(e) => {
 												e.stopPropagation();
@@ -2358,18 +2472,24 @@ export function InspectWorld({
 											}}
 											className={cn(
 												'relative flex shrink-0 flex-col rounded-[6px] border px-2 py-1.5 text-left transition-colors hover:border-ring',
-												isCurrent
-													? 'border-primary bg-primary/10 ring-1 ring-primary/40'
-													: activeId === n.id
-														? 'border-ring bg-surface ring-2 ring-ring/40'
-														: !isolatedTrailId && flowingNodeIds.has(n.id)
-															? 'border-ring/60 bg-surface'
-															: 'border-line bg-surface/95 hover:bg-surface',
+												isHotspotTarget
+													? 'border-accent bg-accent/10 ring-2 ring-accent'
+													: isCurrent
+														? 'border-primary bg-primary/10 ring-1 ring-primary/40'
+														: activeId === n.id
+															? 'border-ring bg-surface ring-2 ring-ring/40'
+															: !isolatedTrailId && flowingNodeIds.has(n.id)
+																? 'border-ring/60 bg-surface'
+																: 'border-line bg-surface/95 hover:bg-surface',
 											)}
 											style={{
 												opacity: dimmed ? 0.22 : 1,
 												borderLeftWidth: 3,
-												borderLeftColor: isCurrent ? 'var(--ui-primary)' : f1Colors.stripe,
+												borderLeftColor: isHotspotTarget
+													? 'var(--ui-accent-text)'
+													: isCurrent
+														? 'var(--ui-primary)'
+														: f1Colors.stripe,
 											}}
 										>
 											<NodePorts />
@@ -2428,7 +2548,7 @@ export function InspectWorld({
 					</div>
 				)}
 
-				{/* FLOOR 3: DATA VAULTS */}
+				{/* FLOOR 3: DATA STORAGE */}
 				{inBoard3D && model && (
 					<div
 						ref={fl2Ref}
@@ -2448,7 +2568,7 @@ export function InspectWorld({
 							className="pointer-events-auto absolute -top-5 left-1 cursor-pointer rounded px-1 font-mono text-[9.5px] font-bold tracking-[0.09em] uppercase hover:underline"
 							style={{ color: f3Colors.ink }}
 						>
-							Floor 3 · Data Vaults
+							Floor 3 · Data Storage
 						</button>
 						<div className="flex flex-wrap gap-2" style={{ minHeight: 68 }}>
 							{f3Nodes.map((n) => renderNode(n, f3Colors.stripe, f3Colors.edge))}
@@ -2525,7 +2645,7 @@ export function InspectWorld({
 			)}
 
 			{/* Minimal Zoom controls in bottom-right of 3D canvas */}
-			{show3DWorld && !configView && (
+			{show3DWorld && !configOpen && (
 				<div
 					data-ui-chrome
 					className="absolute bottom-3 z-30 flex items-center gap-1.5"

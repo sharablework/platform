@@ -1,6 +1,6 @@
 /**
  * Data flows (pipelines, §13.3, ADR 0003): app-owned tables made from other tables in steps, kept up to date.
- * Makers manage them inside each app's 3D Inspect view (Floor 3 — Data Vaults) and can share them to the Library
+ * Makers manage them inside each app's 3D Inspect view (Floor 3 — Data Storage) and can share them to the Library
  * in one of three explicit, mutually-exclusive modes: output only, flow & output, or sources + flow & output.
  */
 import {

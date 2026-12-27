@@ -480,9 +480,20 @@ function PageFormBody({
 	const cells = view.sections.flatMap((s) =>
 		s.kind === 'fields' ? s.layout.rows.flatMap((r) => r.cells.flatMap((c) => (c.field ? [c] : []))) : [],
 	);
+	const submitLabel = view.submitLabel ?? 'Send';
 	const submitBtn = (
-		<Button type="submit" variant="primary" disabled={!canSubmit} loading={busy} size="lg">
-			{view.submitLabel ?? 'Send'}
+		<Button
+			type="submit"
+			variant="primary"
+			disabled={!canSubmit}
+			loading={busy}
+			size="lg"
+			data-inspect-action={`view:${view.name}`}
+			data-inspect-label={submitLabel}
+			data-inspect-role="Submit button"
+			data-inspect-focus="submit-button"
+		>
+			{submitLabel}
 		</Button>
 	);
 	return (
