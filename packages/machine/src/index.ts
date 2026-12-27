@@ -12,6 +12,7 @@ export {
 	isWriteTrail,
 	neighboursOfArch,
 	resolveArchNode,
+	resolveHotspotTarget,
 	type TransactionHop,
 	transactionPath,
 } from './architecture.ts';

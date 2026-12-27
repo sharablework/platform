@@ -91,7 +91,7 @@ Inside **Build with AI** (or standalone Preview), switch the top-bar mode toggle
 | Try | Expect |
 | --- | --- |
 | Turn **Inspect** on from a live screen | The live screen smoothly leans back into Floor 1 of the 3D building while neighbouring screens and Floors 2–3 (plus Floor 4 **External Systems** when connected) emerge beneath it |
-| Click a floor (`Screens & Summaries`, `Engine Room`, `Data Vaults`, `External Systems`) | The camera zooms face-forward onto that floor while keeping the other floors visible and clickable; clicking empty space or pressing Esc returns to the overview |
+| Click a floor (`Screens & Summaries`, `Engine Room`, `Data Storage`, `External Systems`) | The camera zooms face-forward onto that floor while keeping the other floors visible and clickable; clicking empty space or pressing Esc returns to the overview |
 | Click the live screen on Floor 1, or turn **Inspect** off | The screen smoothly flies back forward to 1:1 native sharp rendering |
 | Click a block (or a rule gate / formula calculator on Floor 2), then open Configure | Opens the block's full settings editor in place; clicking a button/action hotspot on the live screen focuses its setting directly |
 | Open legacy `…/studio/apps/<app>/automations`, `/api-keys`, `/webhooks`, `/files`, `/explain`, or `/versions` | Redirects cleanly into Build with AI (`?inspect=1` or the matching **Advanced** panel) |

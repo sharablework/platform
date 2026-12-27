@@ -5,7 +5,7 @@
  *   surfaced as transaction channel badges rather than sideways wires across the building.)
  * - Floor 2 (Engine Room): validation rules as physical gates, formulas as calculators, workspace data rules as
  *   privacy shields, and automations/buttons right beside the data they govern.
- * - Floor 3 (Data Vaults): native tables in Sharable storage and connected live/synced table vaults.
+ * - Floor 3 (Data Storage): native tables in Sharable storage and connected live/synced table storage.
  * - Floor 4 (External Systems): connected external systems (Salesforce, Snowflake, Google Sheets, Airtable), shown
  *   as a dedicated floor beneath Floor 3 whenever the app connects to external systems.
  *
@@ -102,7 +102,7 @@ export interface TransactionHop {
 const FLOOR_META: Record<ArchFloorId, { number: 1 | 2 | 3 | 4; name: string; caption: string }> = {
 	screens: { number: 1, name: 'Screens & Summaries', caption: 'what people see' },
 	engine: { number: 2, name: 'Engine Room', caption: 'rules, formulas & automations' },
-	vaults: { number: 3, name: 'Data Vaults', caption: 'where records live' },
+	vaults: { number: 3, name: 'Data Storage', caption: 'where records live' },
 	external: { number: 4, name: 'External Systems', caption: 'connected apps & databases' },
 };
 
@@ -347,7 +347,7 @@ export function buildArchitecture(
 		}
 	}
 
-	// 3. Floor 3 (Data Vaults) & Floor 4 (External Systems)
+	// 3. Floor 3 (Data Storage) & Floor 4 (External Systems)
 	for (const b of blocks) {
 		if (b.layer === 'tables') {
 			const st = stats(b.ref);
@@ -452,6 +452,28 @@ export function resolveArchNode(model: ArchModel, ref: string | undefined): stri
 	);
 }
 
+/**
+ * Resolve the target node in the 3D building for a Floor 1 button/control hotspot (`data-inspect-action`).
+ * Returns the directly matching Floor 2 action/component/data type (or other screen), or when a form's submit button
+ * targets the currently open screen itself, falls through to its downstream Floor 2 Engine Room node.
+ */
+export function resolveHotspotTarget(model: ArchModel, blockRef: string | undefined): string | undefined {
+	if (!blockRef) return undefined;
+	const direct = model.nodesById[blockRef]
+		? blockRef
+		: (() => {
+				const matching = Object.values(model.nodesById).filter((n) => n.blockRef === blockRef);
+				return (
+					matching.find((n) => n.kind === 'rule' && n.stopped > 0)?.id ??
+					matching.find((n) => n.kind === 'rule')?.id ??
+					matching[0]?.id
+				);
+			})();
+	if (!direct) return undefined;
+	if (direct !== model.originId) return direct;
+	return model.pipes.find((p) => p.from === direct && model.nodesById[p.to]?.floor === 'engine')?.to;
+}
+
 /** Map one `TrailStepView` to its exact node in the 3-floor building. */
 function stepNodeId(model: ArchModel, step: TrailStepView, prevNodeId?: string): string | undefined {
 	const rt = step.block.startsWith('recordType:') ? step.block.slice(11) : undefined;
@@ -500,7 +522,7 @@ export function transactionPath(model: ArchModel, trail: TrailDetail): Transacti
 
 	// Connected write-through trails log the external connector call (`floor: 'external'`) inside `writeThrough()`
 	// right before `traceWrite()` logs `data_rule` / `table:*` (`floor: 'vaults'`). Reorder so the architectural flow
-	// travels cleanly down the stack: Floor 1 (Screen) → Floor 2 (Engine) → Floor 3 (Data Vault) → Floor 4 (External).
+	// travels cleanly down the stack: Floor 1 (Screen) → Floor 2 (Engine) → Floor 3 (Data Storage) → Floor 4 (External).
 	for (let i = 0; i < hops.length; i++) {
 		if (hops[i].floor !== 'external') continue;
 		let lastVault = -1;

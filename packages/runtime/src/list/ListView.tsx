@@ -161,12 +161,28 @@ export function ListView({
 			title={view.emptyState?.title ?? `No ${rt.pluralLabel.toLowerCase()} yet`}
 			description={view.emptyState?.description}
 			action={
-				rt.operations.create ? (
-					<Button variant="primary" size="sm" onClick={() => navigate(env.newPath(rt.name))}>
-						<IconPlus className="size-4" />
-						{view.emptyState?.action ?? `Add the first ${rt.label.toLowerCase()}`}
-					</Button>
-				) : undefined
+				rt.operations.create
+					? (() => {
+							const createForm = Object.values(env.runtime.views).find(
+								(v) => v.view.kind === 'form' && v.recordType.name === rt.name,
+							);
+							const label = view.emptyState?.action ?? `Add the first ${rt.label.toLowerCase()}`;
+							return (
+								<Button
+									variant="primary"
+									size="sm"
+									onClick={() => navigate(env.newPath(rt.name))}
+									data-inspect-action={createForm ? `view:${createForm.view.name}` : `view:${view.name}`}
+									data-inspect-label={label}
+									data-inspect-role="Create button"
+									data-inspect-focus="submit-button"
+								>
+									<IconPlus className="size-4" />
+									{label}
+								</Button>
+							);
+						})()
+					: undefined
 			}
 			className="rounded-ui border border-dashed border-line"
 		/>

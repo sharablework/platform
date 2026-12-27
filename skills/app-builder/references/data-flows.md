@@ -1,7 +1,7 @@
 # Data flows (pipelines)
 
 A data flow belongs to an app, makes a table from other tables, and keeps it up to date. People call them **data
-flows**; the tools call them pipelines. Makers see and manage them on Floor 3 (Data Vaults) inside **Inspect**, and can
+flows**; the tools call them pipelines. Makers see and manage them on Floor 3 (Data Storage) inside **Inspect**, and can
 share them to the Library just like tables. Use one when the person wants:
 - one clean list built from messy or duplicated data (tidy emails and phone numbers, then remove duplicates);
 - one list from two systems, matched on a key (`combine`): for example customers from Salesforce and the shop;

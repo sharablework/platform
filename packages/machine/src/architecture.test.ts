@@ -1,6 +1,13 @@
 import type { Machine, MachineActivity, TrailDetail, TrailSummary } from '@sharablework/metadata';
 import { describe, expect, it } from 'vitest';
-import { buildArchitecture, isWriteTrail, neighboursOfArch, resolveArchNode, transactionPath } from './architecture.ts';
+import {
+	buildArchitecture,
+	isWriteTrail,
+	neighboursOfArch,
+	resolveArchNode,
+	resolveHotspotTarget,
+	transactionPath,
+} from './architecture.ts';
 
 const SAMPLE: Machine = {
 	app: { slug: 'crm', name: 'CRM' },
@@ -528,7 +535,7 @@ describe('3-floor architectural projection', () => {
 		expect(stoppedHops[3].fromNodeId).toBe('table:opportunity');
 	});
 
-	it('places data flows on Floor 3 (Data Vaults) with shared, usedBy, warnings, and source/output pipes', () => {
+	it('places data flows on Floor 3 (Data Storage) with shared, usedBy, warnings, and source/output pipes', () => {
 		const withFlow: Machine = {
 			...SAMPLE,
 			layers: SAMPLE.layers.map((l) =>
@@ -572,6 +579,7 @@ describe('3-floor architectural projection', () => {
 
 		const arch = buildArchitecture(withFlow, undefined, undefined, 'page:dashboard');
 		const vaults = arch.floors.find((f) => f.id === 'vaults')!;
+		expect(vaults.name).toBe('Data Storage');
 		const flow = vaults.nodes.find((n) => n.id === 'pipeline:deal_summary_flow');
 		expect(flow).toMatchObject({
 			kind: 'dataFlow',
@@ -587,5 +595,37 @@ describe('3-floor architectural projection', () => {
 		expect(arch.pipes).toContainEqual(
 			expect.objectContaining({ from: 'pipeline:deal_summary_flow', to: 'table:deal' }),
 		);
+	});
+
+	it('resolves Floor 1 button hotspots to their Floor 2 actions and falls through self-referencing form buttons', () => {
+		const withAction: Machine = {
+			...SAMPLE,
+			layers: SAMPLE.layers.map((l) =>
+				l.id === 'logic'
+					? {
+							...l,
+							blocks: [
+								{
+									ref: 'function:scan_receipt',
+									layer: 'logic',
+									kind: 'action',
+									label: 'Scan Receipt',
+									sub: 'A screen flow (2 screens) · 1 step',
+									summary: [],
+								},
+							],
+						}
+					: l,
+			),
+		};
+
+		const arch = buildArchitecture(withAction, undefined, undefined, 'page:dashboard');
+		expect(resolveHotspotTarget(arch, 'function:scan_receipt')).toBe('function:scan_receipt');
+		expect(resolveHotspotTarget(arch, 'view:deal_list')).toBe('view:deal_list');
+		expect(resolveHotspotTarget(arch, 'function:nonexistent')).toBeUndefined();
+
+		// When the active screen itself is targeted (e.g. a submit button on that screen), resolve to its Floor 2 engine node.
+		const formArch = buildArchitecture(withAction, undefined, undefined, 'view:deal_list');
+		expect(resolveHotspotTarget(formArch, 'view:deal_list')).toBe('rule:deal:0');
 	});
 });

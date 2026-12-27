@@ -255,3 +255,61 @@ describe('Tier 2 UI Smoke: all 6 LIST_MODES in ListView', () => {
 		expect(container.innerHTML.length).toBeGreaterThan(0);
 	});
 });
+
+describe('Inspect hotspot annotations on Floor 1 page action buttons', () => {
+	it('annotates ActionsBlock and CalloutBlock action buttons with data-inspect-action for Floor 2 linking', () => {
+		const page: PageDef = {
+			id: 'pg_actions',
+			name: 'actions_inspect',
+			label: 'Actions Inspect',
+			path: '/actions-inspect',
+			kind: 'dashboard',
+			layout: {
+				columns: 12,
+				rows: [
+					{
+						cells: [
+							{
+								span: 12,
+								block: {
+									kind: 'actions',
+									items: [
+										{
+											label: 'Scan Receipt Now',
+											variant: 'primary',
+											target: { kind: 'action', action: 'quick_create' },
+										},
+									],
+								},
+							},
+							{
+								span: 12,
+								block: {
+									kind: 'callout',
+									tone: 'info',
+									title: 'Quick Entry',
+									content: 'Use AI to scan a receipt.',
+									action: {
+										label: 'Launch Flow',
+										target: { kind: 'action', action: 'quick_create' },
+									},
+								},
+							},
+						],
+					},
+				],
+			},
+		};
+
+		const { container } = render(
+			<Harness>
+				<PageView page={page} />
+			</Harness>,
+		);
+
+		const buttons = [...container.querySelectorAll<HTMLElement>('[data-inspect-action="function:quick_create"]')];
+		expect(buttons).toHaveLength(2);
+		expect(buttons.map((b) => b.dataset.inspectLabel)).toEqual(['Scan Receipt Now', 'Launch Flow']);
+		expect(buttons.every((b) => b.dataset.inspectFocus === 'action')).toBe(true);
+	});
+});

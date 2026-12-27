@@ -53,7 +53,8 @@ export type PreviewCommand =
 	| { kind: 'panel'; open: boolean }
 	| { kind: 'previewAs'; as?: string }
 	| { kind: 'refresh' }
-	| { kind: 'rename'; name: string };
+	| { kind: 'rename'; name: string }
+	| { kind: 'scroll'; dx: number; dy: number };
 
 /** Messages between the build page and the preview in its frame (same origin only). */
 export const PREVIEW_STATE = 'sharable:preview-state';

@@ -1212,7 +1212,7 @@ interface AppTheme {
 
 1. **Floor 1 — Screens & Summaries** ("what people see"): pages, lists, forms, record pages and summaries, with the active live screen leaning smoothly back from 1:1 into Floor 1 (and flying back forward when closing Inspect).
 2. **Floor 2 — Engine Room** ("rules, formulas & automations"): validation rules as physical gates, formulas as calculators, data types, workspace data rules as privacy shields, and automations/actions/endpoints/custom blocks.
-3. **Floor 3 — Data Vaults** ("where records live"): native tables, live/synced table vaults (with stored row counts), and data flows.
+3. **Floor 3 — Data Storage** ("where records live"): native tables, live/synced table storage (with stored row counts), and data flows.
 4. **Floor 4 — External Systems** ("connected apps & databases"): shown automatically beneath Floor 3 whenever the app connects to external systems (Salesforce, Snowflake, Google Sheets, Airtable, custom connectors).
 
 Only real captured write transactions appear as curved port-to-port flow lines passing through each block, and clicking any flow line or dot plays that transaction step-by-step across Floors 1 → 2 → 3 (→ 4). Clicking any block zooms into its configuration editor in place. At the workspace level, **Admin Overview** (`/w/:ws/workspace`) provides a matching flat architectural map linking Connections, Shared Tables, Tables, Library, Team, and Governance (data flows live inside each app's 3D Inspect view and enter the Library when shared; see ADR 0003).

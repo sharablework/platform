@@ -238,9 +238,13 @@ export function AppRuntimePage({ preview = false, visitor = false }: { preview?:
 				label = firstView.view.label;
 			}
 		}
+		let lastJson = '';
+		let raf = 0;
 		const send = () => {
 			const w = document.documentElement.clientWidth || window.innerWidth || 1;
 			const h = document.documentElement.clientHeight || window.innerHeight || 1;
+			const mainEl = document.getElementById('main');
+			const mainRect = mainEl?.getBoundingClientRect();
 			const anchors: Record<string, { x: number; y: number }> = {};
 			for (const el of document.querySelectorAll<HTMLElement>('[data-inspect-ref]')) {
 				const k = el.dataset.inspectRef;
@@ -255,21 +259,32 @@ export function AppRuntimePage({ preview = false, visitor = false }: { preview?:
 			const hotspots: NonNullable<ActiveScreenInfo['hotspots']> = [];
 			let hi = 0;
 			for (const el of document.querySelectorAll<HTMLElement>('[data-inspect-action]')) {
+				const idx = hi++;
 				const blockRef = el.dataset.inspectAction;
 				if (!blockRef) continue;
 				const r = el.getBoundingClientRect();
-				if (r.width < 8 || r.height < 8 || r.bottom < 0 || r.top > h || r.right < 0 || r.left > w) continue;
-				const x = Math.max(0, Math.min(1, r.left / w));
-				const y = Math.max(0, Math.min(1, r.top / h));
-				const rw = Math.max(0.02, Math.min(1 - x, r.width / w));
-				const rh = Math.max(0.02, Math.min(1 - y, r.height / h));
+				if (r.width < 8 || r.height < 8) continue;
+				const inMain = Boolean(mainEl && mainRect && mainEl.contains(el));
+				const clipTop = inMain && mainRect ? Math.max(0, mainRect.top) : 0;
+				const clipBottom = inMain && mainRect ? Math.min(h, mainRect.bottom) : h;
+				const clipLeft = inMain && mainRect ? Math.max(0, mainRect.left) : 0;
+				const clipRight = inMain && mainRect ? Math.min(w, mainRect.right) : w;
+				const top = Math.max(clipTop, r.top);
+				const bottom = Math.min(clipBottom, r.bottom);
+				const left = Math.max(clipLeft, r.left);
+				const right = Math.min(clipRight, r.right);
+				if (right - left < 8 || bottom - top < 8) continue;
+				const x = Math.max(0, Math.min(1, left / w));
+				const y = Math.max(0, Math.min(1, top / h));
+				const rw = Math.max(0.02, Math.min(1 - x, (right - left) / w));
+				const rh = Math.max(0.02, Math.min(1 - y, (bottom - top) / h));
 				const focusRaw = el.dataset.inspectFocus;
 				const focus =
 					focusRaw === 'submit-button' || focusRaw === 'action' || focusRaw === 'component' || focusRaw === 'view'
 						? focusRaw
 						: undefined;
 				hotspots.push({
-					id: `${blockRef}:${hi++}`,
+					id: `${blockRef}:${idx}`,
 					blockRef,
 					label: el.dataset.inspectLabel || el.textContent?.trim() || blockRef,
 					role: el.dataset.inspectRole || 'Button',
@@ -278,17 +293,42 @@ export function AppRuntimePage({ preview = false, visitor = false }: { preview?:
 				});
 			}
 			const screen: ActiveScreenInfo = { ref, label, anchors, hotspots };
+			const json = JSON.stringify(screen);
+			if (json === lastJson) return;
+			lastJson = json;
 			if (inBuildFrame) window.parent.postMessage({ type: PREVIEW_SCREEN, screen }, window.location.origin);
 			else setStandaloneScreen(screen);
 		};
+		const scheduleSend = () => {
+			if (raf) return;
+			raf = requestAnimationFrame(() => {
+				raf = 0;
+				send();
+			});
+		};
+		scheduleSend();
 		const timer1 = setTimeout(send, 120);
 		const timer2 = setTimeout(send, 600);
-		const onResize = () => send();
-		window.addEventListener('resize', onResize);
+		const timer3 = setTimeout(send, 1500);
+		const onScroll = (e: Event) => {
+			if (!inBuildFrame && e.target instanceof Element && e.target.id !== 'main' && !e.target.closest('#main')) return;
+			scheduleSend();
+		};
+		window.addEventListener('resize', scheduleSend);
+		window.addEventListener('scroll', onScroll, { capture: true, passive: true });
+		let mo: MutationObserver | undefined;
+		if (inspecting) {
+			mo = new MutationObserver(scheduleSend);
+			mo.observe(document.getElementById('main') ?? document.body, { childList: true, subtree: true });
+		}
 		return () => {
+			if (raf) cancelAnimationFrame(raf);
 			clearTimeout(timer1);
 			clearTimeout(timer2);
-			window.removeEventListener('resize', onResize);
+			clearTimeout(timer3);
+			window.removeEventListener('resize', scheduleSend);
+			window.removeEventListener('scroll', onScroll, { capture: true });
+			mo?.disconnect();
 		};
 	}, [preview, runtime, ws, app, location.pathname, inspecting]);
 
@@ -394,10 +434,53 @@ export function AppRuntimePage({ preview = false, visitor = false }: { preview?:
 		}
 	};
 
+	const scrollActiveScreen = (dx: number, dy: number) => {
+		const main = document.getElementById('main');
+		if (main) {
+			let scrolledY = false;
+			let scrolledX = false;
+			if (dy !== 0 && main.scrollHeight > main.clientHeight + 1) {
+				main.scrollTop += dy;
+				scrolledY = true;
+			}
+			if (dx !== 0 && main.scrollWidth > main.clientWidth + 1) {
+				main.scrollLeft += dx;
+				scrolledX = true;
+			}
+			if ((dy !== 0 && !scrolledY) || (dx !== 0 && !scrolledX)) {
+				for (const child of main.querySelectorAll<HTMLElement>('*')) {
+					const style = window.getComputedStyle(child);
+					if (
+						dy !== 0 &&
+						!scrolledY &&
+						(style.overflowY === 'auto' || style.overflowY === 'scroll') &&
+						child.scrollHeight > child.clientHeight + 1
+					) {
+						child.scrollTop += dy;
+						scrolledY = true;
+					}
+					if (
+						dx !== 0 &&
+						!scrolledX &&
+						(style.overflowX === 'auto' || style.overflowX === 'scroll') &&
+						child.scrollWidth > child.clientWidth + 1
+					) {
+						child.scrollLeft += dx;
+						scrolledX = true;
+					}
+					if ((dy === 0 || scrolledY) && (dx === 0 || scrolledX)) break;
+				}
+			}
+			if (scrolledY || scrolledX) return;
+		}
+		window.scrollBy(dx, dy);
+	};
+
 	const command = (c: PreviewCommand) => {
 		if (c.kind === 'designing') setDesigning(c.on);
 		else if (c.kind === 'inspecting') setInspecting(c.on);
 		else if (c.kind === 'navigate') navigateToBlock(c.ref);
+		else if (c.kind === 'scroll') scrollActiveScreen(c.dx, c.dy);
 		else if (c.kind === 'previewAs') setPreviewAs(c.as);
 		else if (c.kind === 'rename') saveAppDefinition<AppDef>(slug, { name: c.name });
 		else if (c.kind === 'refresh') refreshPreview();
@@ -467,6 +550,7 @@ export function AppRuntimePage({ preview = false, visitor = false }: { preview?:
 							latestTrail={standaloneTrail}
 							jumpRequest={standaloneJump}
 							onNavigateScreen={navigateToBlock}
+							onScrollScreen={scrollActiveScreen}
 						>
 							{view}
 						</BuildInspectHost>
