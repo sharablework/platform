@@ -1,23 +1,10 @@
 /**
  * An app's automations, action buttons, and endpoints in the Studio & Floor 2 Engine Room (§2.1, §7.11, §9.3):
  * - Distinct type-identity banner (Action Button vs. Automatic Workflow vs. Web Endpoint).
- * - Action buttons use a unified 3-Act Storyboard (1. Button → 2. Ask User → 3. Run Steps) with zero nested tabs.
+ * - Single unified vertical workflow spine (`WHEN` → optional inline `ASK USER` step → `1..N` workflow steps).
  * - Runs & logs and Webhooks live as quiet secondary toggles in the header.
  */
-import {
-	Alert,
-	Badge,
-	Button,
-	Code,
-	Collapse,
-	Group,
-	Loader,
-	Paper,
-	SimpleGrid,
-	Stack,
-	Text,
-	UnstyledButton,
-} from '@mantine/core';
+import { Alert, Badge, Button, Code, Collapse, Group, Loader, Paper, Stack, Text, UnstyledButton } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import {
 	describeWorkflowSteps,
@@ -30,7 +17,9 @@ import {
 import { api } from '@sharablework/renderer';
 import { relativeTime } from '@sharablework/runtime';
 import {
-	IconArrowRight,
+	IconChevronDown,
+	IconChevronRight,
+	IconForms,
 	IconPlayerPlay,
 	IconSparkles,
 	IconTerminal2,
@@ -38,7 +27,7 @@ import {
 	IconWebhook,
 } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { type Floor2Archetype, Floor2IdentityBanner } from '../design/Floor2ConfigShell.tsx';
 import { problemText, useDefinition } from '../design/useDefinition.ts';
@@ -157,8 +146,15 @@ export function AutomationEditor({
 	const [confirmRemove, setConfirmRemove] = useState(false);
 	const [stepsError, setStepsError] = useState<string>();
 	const [screensError, setScreensError] = useState<string>();
-	const [activeAct, setActiveAct] = useState<'screens' | 'steps'>('steps');
+	const [askOpen, setAskOpen] = useState(false);
 	const [activeDrawer, setActiveDrawer] = useState<'none' | 'runs' | 'webhooks'>('none');
+
+	useEffect(() => {
+		setAskOpen(false);
+		setActiveDrawer('none');
+		setStepsError(undefined);
+		setScreensError(undefined);
+	}, [name]);
 
 	const tables = useMemo(() => (tablesQuery.data?.items ?? []).map((x) => x.definition), [tablesQuery.data]);
 	const recordTypes = useMemo(() => {
@@ -325,6 +321,86 @@ export function AutomationEditor({
 		</>
 	);
 
+	const hasQuestions = screenCount > 0 || inputCount > 0;
+	const askDetail =
+		screenCount > 0
+			? `${askSummary} · ${(fn.screens ?? []).map((s) => s.title).join(' → ')}`
+			: inputCount > 0
+				? `${askSummary} · ${(fn.inputs ?? [])
+						.slice(0, 3)
+						.map((i) => i.label)
+						.join(', ')}${inputCount > 3 ? ` +${inputCount - 3} more` : ''}`
+				: 'No questions — runs right away';
+
+	const askUserStep = isAction ? (
+		<Paper
+			withBorder
+			p="sm"
+			radius="md"
+			style={{
+				borderColor: askOpen
+					? 'color-mix(in srgb, var(--mantine-color-violet-6) 45%, var(--mantine-color-default-border))'
+					: undefined,
+				background: 'var(--mantine-color-body)',
+			}}
+		>
+			<Stack gap="xs">
+				<Group justify="space-between" align="center" wrap="nowrap" gap="xs">
+					<UnstyledButton onClick={() => setAskOpen((o) => !o)} style={{ flex: 1, minWidth: 0 }}>
+						<Group gap="xs" wrap="nowrap" align="center">
+							{askOpen ? (
+								<IconChevronDown size={14} color="var(--mantine-color-dimmed)" style={{ flexShrink: 0 }} />
+							) : (
+								<IconChevronRight size={14} color="var(--mantine-color-dimmed)" style={{ flexShrink: 0 }} />
+							)}
+							<Badge
+								size="xs"
+								variant="light"
+								color="violet"
+								leftSection={<IconForms size={13} />}
+								style={{ flexShrink: 0 }}
+							>
+								Ask user
+							</Badge>
+							{!askOpen && (
+								<Text size="xs" c="dimmed" truncate>
+									{askDetail}
+								</Text>
+							)}
+						</Group>
+					</UnstyledButton>
+					<Button
+						size="compact-xs"
+						variant="subtle"
+						color={askOpen || hasQuestions ? 'violet' : 'gray'}
+						onClick={() => setAskOpen((o) => !o)}
+					>
+						{askOpen ? 'Done' : hasQuestions ? 'Edit screens' : '+ Ask questions'}
+					</Button>
+				</Group>
+
+				<Collapse expanded={askOpen}>
+					<div style={{ borderTop: '1px solid var(--mantine-color-default-border)', paddingTop: 10 }}>
+						<ScreenFlowEditor
+							fn={fn}
+							tables={tables}
+							recordTypes={recordTypes}
+							saving={fnDef.saving}
+							error={screensError}
+							onSave={(patch) => {
+								setScreensError(undefined);
+								fnDef.save(patch as Partial<FunctionDef>, {
+									onSuccess: () => notifications.show({ color: 'teal', message: 'Screens & questions saved.' }),
+									onError: (e) => setScreensError(problemText(e)),
+								});
+							}}
+						/>
+					</div>
+				</Collapse>
+			</Stack>
+		</Paper>
+	) : undefined;
+
 	return (
 		<Stack gap="sm">
 			<Floor2IdentityBanner
@@ -354,130 +430,20 @@ export function AutomationEditor({
 				</Collapse>
 			)}
 
-			{/* For Action Buttons: Unified 3-Act Storyboard Strip (Button → Ask User → Run Steps) */}
-			{isAction ? (
-				<>
-					<SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
-						<Paper withBorder radius="md" p="xs" bg="var(--mantine-color-default-hover)" style={{ opacity: 0.92 }}>
-							<Group justify="space-between" align="center" mb={2}>
-								<Text size="xs" fw={700} tt="uppercase" c="dimmed">
-									1 · Button
-								</Text>
-								<IconArrowRight size={13} color="var(--mantine-color-dimmed)" />
-							</Group>
-							<Text size="sm" fw={700} truncate>
-								“{fn.label}”
-							</Text>
-							<Text size="xs" c="dimmed" truncate>
-								{primaryRt ? `Shown on ${primaryRt.pluralLabel}` : 'App action button'}
-							</Text>
-						</Paper>
-
-						<UnstyledButton onClick={() => setActiveAct('screens')}>
-							<Paper
-								withBorder
-								radius="md"
-								p="xs"
-								h="100%"
-								style={{
-									borderColor: activeAct === 'screens' ? 'var(--mantine-color-sharable-6)' : undefined,
-									background:
-										activeAct === 'screens'
-											? 'color-mix(in srgb, var(--mantine-color-sharable-6) 8%, var(--mantine-color-body))'
-											: 'var(--mantine-color-body)',
-								}}
-							>
-								<Group justify="space-between" align="center" mb={2}>
-									<Text size="xs" fw={700} tt="uppercase" c={activeAct === 'screens' ? 'sharable' : 'dimmed'}>
-										2 · Ask User
-									</Text>
-									<IconArrowRight size={13} color="var(--mantine-color-dimmed)" />
-								</Group>
-								<Text size="sm" fw={700} truncate>
-									{askSummary}
-								</Text>
-								<Text size="xs" c="dimmed">
-									{activeAct === 'screens' ? 'Editing questions & screens' : 'Click to edit screens'}
-								</Text>
-							</Paper>
-						</UnstyledButton>
-
-						<UnstyledButton onClick={() => setActiveAct('steps')}>
-							<Paper
-								withBorder
-								radius="md"
-								p="xs"
-								h="100%"
-								style={{
-									borderColor: activeAct === 'steps' ? 'var(--mantine-color-sharable-6)' : undefined,
-									background:
-										activeAct === 'steps'
-											? 'color-mix(in srgb, var(--mantine-color-sharable-6) 8%, var(--mantine-color-body))'
-											: 'var(--mantine-color-body)',
-								}}
-							>
-								<Group justify="space-between" align="center" mb={2}>
-									<Text size="xs" fw={700} tt="uppercase" c={activeAct === 'steps' ? 'sharable' : 'dimmed'}>
-										3 · Run Steps
-									</Text>
-								</Group>
-								<Text size="sm" fw={700} truncate>
-									{stepCount} {stepCount === 1 ? 'step' : 'steps'}
-								</Text>
-								<Text size="xs" c="dimmed" truncate>
-									{activeAct === 'steps' ? 'Editing workflow steps' : stepSummary[0] || 'Click to edit steps'}
-								</Text>
-							</Paper>
-						</UnstyledButton>
-					</SimpleGrid>
-
-					{activeAct === 'screens' ? (
-						<ScreenFlowEditor
-							fn={fn}
-							tables={tables}
-							recordTypes={recordTypes}
-							saving={fnDef.saving}
-							error={screensError}
-							onSave={(patch) => {
-								setScreensError(undefined);
-								fnDef.save(patch as Partial<FunctionDef>, {
-									onSuccess: () => notifications.show({ color: 'teal', message: 'Screens & questions saved.' }),
-									onError: (e) => setScreensError(problemText(e)),
-								});
-							}}
-						/>
-					) : (
-						<WorkflowStepEditor
-							fn={fn}
-							recordTypes={recordTypes}
-							saving={fnDef.saving}
-							error={stepsError}
-							onSave={(patch) => {
-								setStepsError(undefined);
-								fnDef.save(patch as Partial<FunctionDef>, {
-									onSuccess: () => notifications.show({ color: 'teal', message: 'Workflow steps saved.' }),
-									onError: (e) => setStepsError(problemText(e)),
-								});
-							}}
-						/>
-					)}
-				</>
-			) : (
-				/* For Automatic / Scheduled Workflows & Web Endpoints: straight into the visual Flow Spine */
-				<WorkflowStepEditor
-					fn={fn}
-					recordTypes={recordTypes}
-					saving={fnDef.saving}
-					error={stepsError}
-					onSave={(patch) => {
-						setStepsError(undefined);
-						fnDef.save(patch as Partial<FunctionDef>, {
-							onSuccess: () => notifications.show({ color: 'teal', message: 'Workflow steps saved.' }),
-							onError: (e) => setStepsError(problemText(e)),
-						});
-					}}
-				/>
-			)}
+			<WorkflowStepEditor
+				fn={fn}
+				recordTypes={recordTypes}
+				saving={fnDef.saving}
+				error={stepsError}
+				afterTrigger={askUserStep}
+				onSave={(patch) => {
+					setStepsError(undefined);
+					fnDef.save(patch as Partial<FunctionDef>, {
+						onSuccess: () => notifications.show({ color: 'teal', message: 'Workflow steps saved.' }),
+						onError: (e) => setStepsError(problemText(e)),
+					});
+				}}
+			/>
 		</Stack>
 	);
 }

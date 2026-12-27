@@ -26,6 +26,7 @@ import { Button, Chip, cn, Text, useReducedMotion, useTheme } from '@sharablewor
 import {
 	IconAlertTriangle,
 	IconArrowDownRight,
+	IconArrowLeft,
 	IconArrowUpRight,
 	IconBooks,
 	IconMinus,
@@ -38,6 +39,7 @@ import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, us
 import {
 	type ArchFloorId,
 	type ArchNode,
+	blockFloor,
 	buildArchitecture,
 	isWriteTrail,
 	resolveArchNode,
@@ -283,27 +285,22 @@ const FLOOR_LABEL: Record<ArchFloorId, string> = {
 	external: 'Floor 4 · External Systems',
 };
 
-/** Distinct badge color + plain-English archetype label for Floor 2 configuration overlays. */
-function configArchetypeMeta(block: MachineBlock, node?: ArchNode): { label: string; color: string } | undefined {
-	if (node?.id.startsWith('lifecycle:')) return { label: 'Lifecycle & Approvals', color: 'teal' };
-	if (node?.kind === 'rule') return { label: 'Save Gate · Validation Rule', color: 'red' };
-	if (node?.kind === 'formula') return { label: 'Live Calculator', color: 'amber' };
-	switch (block.kind) {
-		case 'action':
-			return { label: 'Action Button & Screen Flow', color: 'pink' };
-		case 'automation':
-			return { label: 'Automatic Workflow', color: 'sky' };
-		case 'endpoint':
-			return { label: 'Web Endpoint', color: 'indigo' };
-		case 'component':
-			return { label: 'Custom Block', color: 'violet' };
-		case 'dataRule':
-			return { label: 'Privacy Shield · Data Rule', color: 'purple' };
-		case 'dataType':
-			return { label: 'Data Type Rules & Logic', color: 'amber' };
-		default:
-			return undefined;
-	}
+const FLOOR_SHORT_LABEL: Record<ArchFloorId, string> = {
+	screens: 'Floor 1 · Screens',
+	engine: 'Floor 2 · Engine Room',
+	vaults: 'Floor 3 · Data Storage',
+	external: 'Floor 4 · External',
+};
+
+/** Blocks whose Studio editor opens with its own tinted Floor 2 identity card at the top of the modal body. */
+function hasHeroIdentityCard(block: MachineBlock): boolean {
+	return (
+		block.kind === 'action' ||
+		block.kind === 'automation' ||
+		block.kind === 'endpoint' ||
+		block.kind === 'component' ||
+		block.kind === 'dataRule'
+	);
 }
 
 /** Physical geometry of the multi-floor building (fixed so the structure stays rigid during camera flights). */
@@ -470,6 +467,7 @@ export function InspectWorld({
 	const [hoveredHotspot, setHoveredHotspot] = useState<ScreenHotspot | undefined>();
 	// Full-screen Studio configuration state (2nd click on a 3D block, or clicking a live-view button/action hotspot)
 	const [configView, setConfigView] = useState<ConfigViewState | undefined>();
+	const [configHistory, setConfigHistory] = useState<ConfigViewState[]>([]);
 	const [configShown, setConfigShown] = useState(false);
 	const configTimerRef = useRef<{ raf1?: number; raf2?: number; close?: ReturnType<typeof setTimeout> }>({});
 	// Zoomed Live View modal state: lifts directly out of Floor 1's exact 3D slot in the shared perspective space
@@ -588,6 +586,7 @@ export function InspectWorld({
 			clearConfigTimers();
 			setPlaying(false);
 			setHoveredHotspot(undefined);
+			setConfigHistory([]);
 			setConfigView(next);
 			if (reduced) {
 				setConfigShown(true);
@@ -603,8 +602,33 @@ export function InspectWorld({
 		[clearConfigTimers, reduced],
 	);
 
+	/** Jump to another block from inside an already-open configuration modal without flashing/re-tilting. */
+	const navigateConfig = useCallback(
+		(next: ConfigViewState) => {
+			clearConfigTimers();
+			setConfigView((prev) => {
+				if (prev && prev.blockRef !== next.blockRef) {
+					setConfigHistory((hist) => [...hist, prev]);
+				}
+				return next;
+			});
+			setConfigShown(true);
+		},
+		[clearConfigTimers],
+	);
+
+	const stepBackConfig = useCallback(() => {
+		setConfigHistory((hist) => {
+			const prev = hist.at(-1);
+			if (!prev) return hist;
+			setConfigView(prev);
+			return hist.slice(0, -1);
+		});
+	}, []);
+
 	const closeConfig = useCallback(() => {
 		clearConfigTimers();
+		setConfigHistory([]);
 		if (reduced) {
 			setConfigShown(false);
 			setConfigView(undefined);
@@ -761,6 +785,7 @@ export function InspectWorld({
 			setIsolatedTrailId(undefined);
 			setPlaying(false);
 			setConfigShown(false);
+			setConfigHistory([]);
 			setConfigView(undefined);
 			clearLiveModalTimers();
 			setLiveModalPhase('closed');
@@ -1085,8 +1110,19 @@ export function InspectWorld({
 					return resolved ? model.nodesById[resolved] : undefined;
 				})())
 			: undefined;
-	const configWired =
-		configBlock && machineQuery.data ? neighboursOf(machineQuery.data, configBlock.ref) : { uses: [], usedBy: [] };
+	const configFloor: ArchFloorId = configNode?.floor ?? (configBlock ? blockFloor(configBlock) : 'engine');
+	const prevConfigRef = configHistory.at(-1)?.blockRef;
+	const prevConfigBlock = prevConfigRef && machineQuery.data ? findBlock(machineQuery.data, prevConfigRef) : undefined;
+	const configWired = useMemo(() => {
+		if (!configBlock || !machineQuery.data) return { uses: [], usedBy: [] };
+		const raw = neighboursOf(machineQuery.data, configBlock.ref);
+		const byFloor = (a: MachineBlock, b: MachineBlock) =>
+			FLOOR_RANK[blockFloor(a)] - FLOOR_RANK[blockFloor(b)] || a.label.localeCompare(b.label);
+		return {
+			uses: [...raw.uses].sort(byFloor),
+			usedBy: [...raw.usedBy].sort(byFloor),
+		};
+	}, [configBlock, machineQuery.data]);
 
 	const hoveredHotspotTargetId = useMemo(
 		() => (model && hoveredHotspot ? resolveHotspotTarget(model, hoveredHotspot.blockRef) : undefined),
@@ -2781,63 +2817,78 @@ export function InspectWorld({
 							transition: reduced ? 'none' : `transform 360ms ${EASE}`,
 						}}
 					>
-						<header className="flex items-center gap-3 border-b border-line bg-surface px-4 py-2.5">
-							<div className="grid size-8 shrink-0 place-items-center rounded-control bg-subtle text-fg">
-								<BlockIcon kind={configBlock.kind} size={17} />
-							</div>
-							<div className="min-w-0 flex-1">
-								<div className="flex flex-wrap items-center gap-2">
-									<span className="font-mono text-[10px] font-semibold tracking-[0.08em] text-muted uppercase">
-										{configNode ? FLOOR_LABEL[configNode.floor] : KIND_WORDS[configBlock.kind].one}
-									</span>
-									{(() => {
-										const arch = configArchetypeMeta(configBlock, configNode);
-										return arch ? (
-											<Chip color={arch.color} dot>
-												{arch.label}
-											</Chip>
-										) : null;
-									})()}
-									{configView.focusLabel && (
-										<Chip color="indigo">
-											{configView.focus === 'submit-button'
-												? `Button: “${configView.focusLabel}”`
-												: configView.focusLabel}
-										</Chip>
-									)}
-								</div>
-								<h2 className="truncate text-sm leading-tight font-semibold">{configBlock.label}</h2>
-								{configBlock.sub && (
-									<Text size="xs" muted className="truncate">
-										{configBlock.sub}
-									</Text>
+						<header
+							className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-4 text-fg"
+							style={{ height: LIVE_HEADER_H }}
+						>
+							<div className="flex min-w-0 flex-1 items-center gap-2">
+								{prevConfigBlock && (
+									<button
+										type="button"
+										onClick={stepBackConfig}
+										className="inline-flex shrink-0 items-center gap-1 rounded-control px-1.5 py-0.5 text-xs font-medium text-muted transition-colors hover:bg-hover hover:text-fg"
+										aria-label={`Back to ${prevConfigBlock.label}`}
+									>
+										<IconArrowLeft size={13} />
+										<span className="max-w-[140px] truncate">{prevConfigBlock.label}</span>
+									</button>
 								)}
+								{prevConfigBlock && <span className="text-muted/50">/</span>}
+								<span
+									className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[10px] font-semibold tracking-[0.08em] uppercase"
+									style={{ color: FLOOR_COLORS[configFloor][scheme].ink }}
+								>
+									<span
+										className="size-2 rounded-full"
+										style={{ background: FLOOR_COLORS[configFloor][scheme].stripe }}
+									/>
+									{FLOOR_LABEL[configFloor]}
+								</span>
+								{!hasHeroIdentityCard(configBlock) && (
+									<>
+										<span className="text-muted/50">/</span>
+										<span className="inline-flex min-w-0 items-center gap-1.5">
+											<BlockIcon kind={configBlock.kind} size={14} className="shrink-0 opacity-75" />
+											<h2 className="truncate text-sm leading-tight font-semibold">{configBlock.label}</h2>
+										</span>
+									</>
+								)}
+								{configView.focusLabel && (
+									<Chip color="indigo">
+										{configView.focus === 'submit-button'
+											? `Button: “${configView.focusLabel}”`
+											: configView.focusLabel}
+									</Chip>
+								)}
+								{configBlock.shared && <Chip color="indigo">Shared building block</Chip>}
 							</div>
-							{configBlock.shared && <Chip color="indigo">Shared building block</Chip>}
 							<Button size="icon-sm" variant="ghost" aria-label="Close and return to 3D view" onClick={closeConfig}>
 								<IconX size={16} />
 							</Button>
 						</header>
 
-						<div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(0,1fr)_260px]">
+						<div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(0,1fr)_272px]">
 							<div data-bay-editor className="min-h-0 overflow-auto p-5">
 								{renderEditor(configBlock, {
 									node: configNode,
 									focus: configView.focus,
 									focusLabel: configView.focusLabel,
-									onOpenBlock: (ref) => openConfig({ blockRef: ref }),
+									onOpenBlock: (ref) => navigateConfig({ blockRef: ref }),
 								})}
 							</div>
 							<aside
-								aria-label="About this block"
-								className="flex min-h-0 flex-col gap-4 overflow-auto border-line p-4 text-xs max-md:border-t md:border-l md:bg-subtle/40"
+								aria-label="Dependencies"
+								className="flex min-h-0 flex-col gap-3.5 overflow-auto border-line p-4 text-xs max-md:border-t md:border-l md:bg-subtle/40"
 							>
-								<Text size="xs" muted>
-									{KIND_WORDS[configBlock.kind].what}
-								</Text>
+								<div className="flex items-center justify-between gap-2">
+									<span className="font-mono text-[10px] font-semibold tracking-[0.08em] text-muted uppercase">
+										Dependencies
+									</span>
+									<span className="text-[11px] text-muted">Click to jump</span>
+								</div>
 								{configBlock.shared && configBlock.usedBy?.length ? (
 									<Text size="xs" muted>
-										Also in {configBlock.usedBy.join(', ')}. A change here changes it there too.
+										Also in {configBlock.usedBy.join(', ')}. Changes apply there too.
 									</Text>
 								) : null}
 								{configBlock.warnings?.map((w) => (
@@ -2849,57 +2900,90 @@ export function InspectWorld({
 										<span>{w}</span>
 									</div>
 								))}
-								{configBlock.summary.length > 0 && (
-									<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
-										{configBlock.summary.map((s) => (
-											<div key={s.label} className="contents">
-												<dt className="text-muted">{s.label}</dt>
-												<dd className="min-w-0 break-words font-medium">{s.value}</dd>
-											</div>
-										))}
-									</dl>
-								)}
-								{configWired.uses.length > 0 && (
-									<div>
-										<div className="mb-1 flex items-center gap-1 text-[10px] font-semibold tracking-wider text-muted uppercase">
-											<IconArrowDownRight size={12} />
-											Uses
-										</div>
-										<div className="flex flex-col gap-1">
-											{configWired.uses.map((b) => (
-												<button
-													key={b.ref}
-													type="button"
-													onClick={() => openConfig({ blockRef: b.ref })}
-													className="flex items-center gap-2 rounded-[6px] border border-line bg-surface px-2 py-1.5 text-left transition-colors hover:border-ring hover:bg-hover"
-												>
-													<BlockIcon kind={b.kind} size={14} className="shrink-0 opacity-75" />
-													<span className="min-w-0 flex-1 truncate font-semibold">{b.label}</span>
-												</button>
-											))}
-										</div>
-									</div>
-								)}
 								{configWired.usedBy.length > 0 && (
 									<div>
-										<div className="mb-1 flex items-center gap-1 text-[10px] font-semibold tracking-wider text-muted uppercase">
+										<div className="mb-1.5 flex items-center gap-1 text-[10px] font-semibold tracking-wider text-muted uppercase">
 											<IconArrowUpRight size={12} />
 											Used by
 										</div>
-										<div className="flex flex-col gap-1">
-											{configWired.usedBy.map((b) => (
-												<button
-													key={b.ref}
-													type="button"
-													onClick={() => openConfig({ blockRef: b.ref })}
-													className="flex items-center gap-2 rounded-[6px] border border-line bg-surface px-2 py-1.5 text-left transition-colors hover:border-ring hover:bg-hover"
-												>
-													<BlockIcon kind={b.kind} size={14} className="shrink-0 opacity-75" />
-													<span className="min-w-0 flex-1 truncate font-semibold">{b.label}</span>
-												</button>
-											))}
+										<div className="flex flex-col gap-1.5">
+											{configWired.usedBy.map((b) => {
+												const targetFloor = blockFloor(b);
+												const fc = FLOOR_COLORS[targetFloor][scheme];
+												const delta = FLOOR_RANK[targetFloor] - FLOOR_RANK[configFloor];
+												const dir = delta < 0 ? '↑' : delta > 0 ? '↓' : '→';
+												return (
+													<button
+														key={b.ref}
+														type="button"
+														onClick={() => navigateConfig({ blockRef: b.ref })}
+														className="flex flex-col gap-1 rounded-[7px] border border-line bg-surface px-2.5 py-2 text-left transition-colors hover:border-ring hover:bg-hover"
+														style={{ borderLeftWidth: 3, borderLeftColor: fc.stripe }}
+													>
+														<div className="flex items-center gap-2">
+															<BlockIcon kind={b.kind} size={14} className="shrink-0 opacity-75" />
+															<span className="min-w-0 flex-1 truncate font-semibold">{b.label}</span>
+														</div>
+														<div className="flex flex-wrap items-center gap-1.5 pl-[22px] text-[10px]">
+															<span
+																className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono font-semibold"
+																style={{ background: fc.face, color: fc.ink, border: `1px solid ${fc.edge}` }}
+															>
+																<span>{dir}</span>
+																<span>{FLOOR_SHORT_LABEL[targetFloor]}</span>
+															</span>
+															<span className="text-muted">{KIND_WORDS[b.kind].one}</span>
+														</div>
+													</button>
+												);
+											})}
 										</div>
 									</div>
+								)}
+								{configWired.uses.length > 0 && (
+									<div>
+										<div className="mb-1.5 flex items-center gap-1 text-[10px] font-semibold tracking-wider text-muted uppercase">
+											<IconArrowDownRight size={12} />
+											Uses
+										</div>
+										<div className="flex flex-col gap-1.5">
+											{configWired.uses.map((b) => {
+												const targetFloor = blockFloor(b);
+												const fc = FLOOR_COLORS[targetFloor][scheme];
+												const delta = FLOOR_RANK[targetFloor] - FLOOR_RANK[configFloor];
+												const dir = delta < 0 ? '↑' : delta > 0 ? '↓' : '→';
+												return (
+													<button
+														key={b.ref}
+														type="button"
+														onClick={() => navigateConfig({ blockRef: b.ref })}
+														className="flex flex-col gap-1 rounded-[7px] border border-line bg-surface px-2.5 py-2 text-left transition-colors hover:border-ring hover:bg-hover"
+														style={{ borderLeftWidth: 3, borderLeftColor: fc.stripe }}
+													>
+														<div className="flex items-center gap-2">
+															<BlockIcon kind={b.kind} size={14} className="shrink-0 opacity-75" />
+															<span className="min-w-0 flex-1 truncate font-semibold">{b.label}</span>
+														</div>
+														<div className="flex flex-wrap items-center gap-1.5 pl-[22px] text-[10px]">
+															<span
+																className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono font-semibold"
+																style={{ background: fc.face, color: fc.ink, border: `1px solid ${fc.edge}` }}
+															>
+																<span>{dir}</span>
+																<span>{FLOOR_SHORT_LABEL[targetFloor]}</span>
+															</span>
+															<span className="text-muted">{KIND_WORDS[b.kind].one}</span>
+														</div>
+													</button>
+												);
+											})}
+										</div>
+									</div>
+								)}
+								{configWired.usedBy.length === 0 && configWired.uses.length === 0 && (
+									<Text size="xs" muted>
+										Not linked to other blocks yet.
+									</Text>
 								)}
 							</aside>
 						</div>

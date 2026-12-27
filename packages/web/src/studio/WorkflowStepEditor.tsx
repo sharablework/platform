@@ -33,7 +33,6 @@ import {
 	type AiOutputField,
 	deriveWorkflowCapabilities,
 	describeCondition,
-	describeWorkflowSteps,
 	type Filter,
 	type FunctionDef,
 	MEMBER_TARGET,
@@ -76,8 +75,8 @@ export interface WorkflowStepEditorProps {
 	recordTypes: Record<string, ResolvedRecordType>;
 	saving: boolean;
 	error?: string;
-	/** Hide the trigger card when shown inside Act 3 of the Action Button storyboard. */
-	hideTrigger?: boolean;
+	/** Optional inline node rendered between the trigger card and step 1 (e.g. Action Button "Ask User" step). */
+	afterTrigger?: ReactNode;
 	onSave: (patch: {
 		steps: WorkflowStep[];
 		capabilities: FunctionDef['capabilities'];
@@ -107,13 +106,6 @@ interface StepContext {
 }
 
 const MAX_NESTING_DEPTH = 4;
-
-const OPS_WORDS: Record<string, string> = {
-	read: 'reads',
-	create: 'adds',
-	update: 'changes',
-	delete: 'deletes',
-};
 
 const STEP_META: Record<StepKind, { label: string; color: string; icon: ReactNode }> = {
 	updateRecord: { label: 'Update a record', color: 'blue', icon: <IconEdit size={14} /> },
@@ -489,14 +481,7 @@ function triggerHeadline(
 	};
 }
 
-export function WorkflowStepEditor({
-	fn,
-	recordTypes,
-	saving,
-	error,
-	hideTrigger = false,
-	onSave,
-}: WorkflowStepEditorProps) {
+export function WorkflowStepEditor({ fn, recordTypes, saving, error, afterTrigger, onSave }: WorkflowStepEditorProps) {
 	const [steps, setSteps] = useState<WorkflowStep[]>(() => fn.steps ?? []);
 	const [when, setWhen] = useState<Filter | undefined>(() => fn.when);
 	const [changedFields, setChangedFields] = useState<string[]>(() =>
@@ -526,16 +511,14 @@ export function WorkflowStepEditor({
 	const isBulk = fn.trigger.kind === 'action' && Boolean(fn.trigger.bulk);
 
 	const cleanedSteps = useMemo(() => steps.map(cleanStep), [steps]);
+	const savedCleanedSteps = useMemo(() => (fn.steps ?? []).map(cleanStep), [fn.steps]);
 	const derivedCaps = useMemo(() => deriveWorkflowCapabilities(cleanedSteps, triggerRts), [cleanedSteps, triggerRts]);
 	const needsAi = useMemo(() => workflowNeedsAi(cleanedSteps), [cleanedSteps]);
-
-	const labelOf = (name: string) => recordTypes[name]?.label ?? name.replace(/_/g, ' ');
-	const summaryLines = useMemo(() => describeWorkflowSteps(cleanedSteps, labelOf), [cleanedSteps, recordTypes]);
 
 	const savedChangedFields = fn.trigger.kind === 'event' ? (fn.trigger.changedFields ?? []) : [];
 	const dirty =
 		JSON.stringify({ steps: cleanedSteps, when: when ?? null, changedFields }) !==
-		JSON.stringify({ steps: fn.steps ?? [], when: fn.when ?? null, changedFields: savedChangedFields });
+		JSON.stringify({ steps: savedCleanedSteps, when: fn.when ?? null, changedFields: savedChangedFields });
 
 	const handleSave = () => {
 		const nextTrigger: FunctionDef['trigger'] | undefined =
@@ -576,90 +559,93 @@ export function WorkflowStepEditor({
 
 	return (
 		<Stack gap="sm">
-			{/* Visual Flow Spine: Trigger → Steps */}
+			{/* Visual Flow Spine: Trigger → (optional Ask User) → Steps */}
 			<div>
-				{!hideTrigger && (
-					<>
-						<Paper
-							withBorder
-							radius="md"
-							p="sm"
-							style={{
-								borderLeft: `4px solid var(--mantine-color-${trig.color}-6)`,
-								background: 'var(--mantine-color-body)',
-							}}
-						>
-							<Stack gap="xs">
-								<Group justify="space-between" align="center" wrap="wrap" gap="xs">
-									<Group gap="xs" wrap="wrap" align="center">
-										<Badge size="sm" variant="light" color={trig.color} leftSection={trig.icon}>
-											{trig.badge}
-										</Badge>
-										<Text size="sm" fw={600}>
-											{trig.text}
-										</Text>
-									</Group>
-									{canEditTriggerFilters && (
-										<Button
-											size="compact-xs"
-											variant="subtle"
-											color={when || changedFields.length ? trig.color : 'gray'}
-											rightSection={triggerEditOpen ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
-											onClick={() => setTriggerEditOpen((o) => !o)}
-										>
-											{triggerEditOpen ? 'Done' : when || changedFields.length ? 'Edit filter' : '+ Only run when…'}
-										</Button>
+				<Paper
+					withBorder
+					radius="md"
+					p="sm"
+					style={{
+						borderLeft: `4px solid var(--mantine-color-${trig.color}-6)`,
+						background: 'var(--mantine-color-body)',
+					}}
+				>
+					<Stack gap="xs">
+						<Group justify="space-between" align="center" wrap="wrap" gap="xs">
+							<Group gap="xs" wrap="wrap" align="center">
+								<Badge size="sm" variant="light" color={trig.color} leftSection={trig.icon}>
+									{trig.badge}
+								</Badge>
+								<Text size="sm" fw={600}>
+									{trig.text}
+								</Text>
+							</Group>
+							{canEditTriggerFilters && (
+								<Button
+									size="compact-xs"
+									variant="subtle"
+									color={when || changedFields.length ? trig.color : 'gray'}
+									rightSection={triggerEditOpen ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
+									onClick={() => setTriggerEditOpen((o) => !o)}
+								>
+									{triggerEditOpen ? 'Done' : when || changedFields.length ? 'Edit filter' : '+ Only run when…'}
+								</Button>
+							)}
+						</Group>
+
+						{/* Active trigger filter pills shown cleanly when collapsed */}
+						{!triggerEditOpen && (changedFieldLabels.length > 0 || (when && primaryRt)) && (
+							<Group gap={6} wrap="wrap">
+								{changedFieldLabels.length > 0 && (
+									<Badge size="xs" variant="light" color="gray">
+										Only if {changedFieldLabels.join(' or ')} changes
+									</Badge>
+								)}
+								{when && primaryRt && (
+									<Badge size="xs" variant="light" color="grape">
+										Matches: {describeCondition(when, primaryRt.fields)}
+									</Badge>
+								)}
+							</Group>
+						)}
+
+						{canEditTriggerFilters && primaryRt && (
+							<Collapse expanded={triggerEditOpen}>
+								<Stack gap="xs" pt="xs" style={{ borderTop: '1px dashed var(--mantine-color-default-border)' }}>
+									{hasRecordUpdatedEvent && (
+										<MultiSelect
+											size="xs"
+											label="Only when one of these fields changes"
+											placeholder="Any field changes"
+											searchable
+											data={primaryRt.fields.map((f) => ({ value: f.name, label: f.label }))}
+											value={changedFields}
+											onChange={setChangedFields}
+										/>
 									)}
-								</Group>
+									<div>
+										<Text size="xs" fw={500} mb={4}>
+											Only when the {primaryRt.label.toLowerCase()} matches
+										</Text>
+										<ConditionBuilder
+											fields={primaryRt.fields}
+											value={when}
+											onChange={setWhen}
+											allowCurrentUser
+											emptyText={`Runs on every matching ${primaryRt.label.toLowerCase()}.`}
+											addLabel="Add condition"
+										/>
+									</div>
+								</Stack>
+							</Collapse>
+						)}
+					</Stack>
+				</Paper>
+				<FlowConnector />
 
-								{/* Active trigger filter pills shown cleanly when collapsed */}
-								{!triggerEditOpen && (changedFieldLabels.length > 0 || (when && primaryRt)) && (
-									<Group gap={6} wrap="wrap">
-										{changedFieldLabels.length > 0 && (
-											<Badge size="xs" variant="light" color="gray">
-												Only if {changedFieldLabels.join(' or ')} changes
-											</Badge>
-										)}
-										{when && primaryRt && (
-											<Badge size="xs" variant="light" color="grape">
-												Matches: {describeCondition(when, primaryRt.fields)}
-											</Badge>
-										)}
-									</Group>
-								)}
-
-								{canEditTriggerFilters && primaryRt && (
-									<Collapse expanded={triggerEditOpen}>
-										<Stack gap="xs" pt="xs" style={{ borderTop: '1px dashed var(--mantine-color-default-border)' }}>
-											{hasRecordUpdatedEvent && (
-												<MultiSelect
-													size="xs"
-													label="Only when one of these fields changes"
-													placeholder="Any field changes"
-													searchable
-													data={primaryRt.fields.map((f) => ({ value: f.name, label: f.label }))}
-													value={changedFields}
-													onChange={setChangedFields}
-												/>
-											)}
-											<div>
-												<Text size="xs" fw={500} mb={4}>
-													Only when the {primaryRt.label.toLowerCase()} matches
-												</Text>
-												<ConditionBuilder
-													fields={primaryRt.fields}
-													value={when}
-													onChange={setWhen}
-													allowCurrentUser
-													emptyText={`Runs on every matching ${primaryRt.label.toLowerCase()}.`}
-													addLabel="Add condition"
-												/>
-											</div>
-										</Stack>
-									</Collapse>
-								)}
-							</Stack>
-						</Paper>
+				{afterTrigger && (
+					<>
+						{afterTrigger}
 						<FlowConnector />
 					</>
 				)}
@@ -673,37 +659,23 @@ export function WorkflowStepEditor({
 				</Alert>
 			)}
 
-			{/* Quiet footer: derived access + Save bar */}
-			<Paper withBorder radius="md" p="xs" bg="var(--mantine-color-default-hover)">
-				<Group justify="space-between" align="center" wrap="wrap" gap="xs">
-					<Group gap={6} wrap="wrap">
+			{(dirty || saving) && (
+				<Paper withBorder radius="md" p="xs" bg="var(--mantine-color-default-hover)">
+					<Group justify="space-between" align="center" wrap="wrap" gap="xs">
 						<Text size="xs" c="dimmed">
-							{summaryLines.length} {summaryLines.length === 1 ? 'step' : 'steps'}
-							{Object.keys(derivedCaps).length > 0 ? ' · Touches:' : ''}
+							You have unsaved changes.
 						</Text>
-						{Object.entries(derivedCaps).map(([rt, ops]) => (
-							<Badge key={rt} size="xs" variant="light" color="teal">
-								{ops.map((o) => OPS_WORDS[o] ?? o).join(', ')} {labelOf(rt)}
-							</Badge>
-						))}
-						{needsAi && (
-							<Badge size="xs" variant="light" color="pink" leftSection={<IconSparkles size={11} />}>
-								AI
-							</Badge>
-						)}
-					</Group>
-					<Group gap="xs">
-						{dirty && (
+						<Group gap="xs">
 							<Button size="xs" variant="subtle" color="gray" onClick={resetDraft} disabled={saving}>
 								Discard
 							</Button>
-						)}
-						<Button size="xs" loading={saving} disabled={!dirty || steps.length === 0} onClick={handleSave}>
-							{dirty ? 'Save steps' : 'Saved'}
-						</Button>
+							<Button size="xs" loading={saving} disabled={!dirty || steps.length === 0} onClick={handleSave}>
+								Save steps
+							</Button>
+						</Group>
 					</Group>
-				</Group>
-			</Paper>
+				</Paper>
+			)}
 		</Stack>
 	);
 }

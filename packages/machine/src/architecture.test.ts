@@ -1,6 +1,7 @@
 import type { Machine, MachineActivity, TrailDetail, TrailSummary } from '@sharablework/metadata';
 import { describe, expect, it } from 'vitest';
 import {
+	blockFloor,
 	buildArchitecture,
 	isWriteTrail,
 	neighboursOfArch,
@@ -627,5 +628,22 @@ describe('3-floor architectural projection', () => {
 		// When the active screen itself is targeted (e.g. a submit button on that screen), resolve to its Floor 2 engine node.
 		const formArch = buildArchitecture(withAction, undefined, undefined, 'view:deal_list');
 		expect(resolveHotspotTarget(formArch, 'view:deal_list')).toBe('rule:deal:0');
+	});
+
+	it('maps every machine block layer and kind to its architectural floor', () => {
+		expect(blockFloor({ layer: 'surfaces', kind: 'surface' })).toBe('screens');
+		expect(blockFloor({ layer: 'surfaces', kind: 'form' })).toBe('screens');
+		expect(blockFloor({ layer: 'views', kind: 'page' })).toBe('screens');
+		expect(blockFloor({ layer: 'views', kind: 'list' })).toBe('screens');
+		expect(blockFloor({ layer: 'logic', kind: 'action' })).toBe('engine');
+		expect(blockFloor({ layer: 'logic', kind: 'automation' })).toBe('engine');
+		expect(blockFloor({ layer: 'logic', kind: 'endpoint' })).toBe('engine');
+		expect(blockFloor({ layer: 'logic', kind: 'component' })).toBe('engine');
+		expect(blockFloor({ layer: 'types', kind: 'dataType' })).toBe('engine');
+		expect(blockFloor({ layer: 'types', kind: 'dataRule' })).toBe('engine');
+		expect(blockFloor({ layer: 'tables', kind: 'table' })).toBe('vaults');
+		expect(blockFloor({ layer: 'tables', kind: 'dataFlow' })).toBe('vaults');
+		expect(blockFloor({ layer: 'storage', kind: 'storage' })).toBe('vaults');
+		expect(blockFloor({ layer: 'storage', kind: 'connection' })).toBe('external');
 	});
 });

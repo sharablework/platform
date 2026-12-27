@@ -99,12 +99,20 @@ export interface TransactionHop {
 	step: TrailStepView;
 }
 
-const FLOOR_META: Record<ArchFloorId, { number: 1 | 2 | 3 | 4; name: string; caption: string }> = {
+export const FLOOR_META: Record<ArchFloorId, { number: 1 | 2 | 3 | 4; name: string; caption: string }> = {
 	screens: { number: 1, name: 'Screens & Summaries', caption: 'what people see' },
 	engine: { number: 2, name: 'Engine Room', caption: 'rules, formulas & automations' },
 	vaults: { number: 3, name: 'Data Storage', caption: 'where records live' },
 	external: { number: 4, name: 'External Systems', caption: 'connected apps & databases' },
 };
+
+/** Architectural floor a `MachineBlock` belongs to (Floors 1 → 4 top to bottom). */
+export function blockFloor(block: Pick<MachineBlock, 'layer' | 'kind'>): ArchFloorId {
+	if (block.layer === 'views' || block.layer === 'surfaces') return 'screens';
+	if (block.layer === 'logic' || block.layer === 'types') return 'engine';
+	if (block.layer === 'storage' && block.kind === 'connection') return 'external';
+	return 'vaults';
+}
 
 /** Only changes (writes & actions) appear in the transaction player for now; reads (`list`, `get`) are left out. */
 export function isWriteTrail(t: Pick<TrailSummary, 'operation'>): boolean {
