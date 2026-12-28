@@ -16,7 +16,6 @@ import {
 	IconPlugConnected,
 	IconShieldLock,
 	IconTable,
-	IconTableShare,
 	IconUserShield,
 	IconUsers,
 } from '@tabler/icons-react';
@@ -53,12 +52,6 @@ const SECTION_GROUPS: { title: string; items: SectionSummary[] }[] = [
 				description: 'Reusable tables, data types, and data flows shared across multiple apps.',
 				icon: IconBooks,
 			},
-			{
-				slug: 'shared-tables',
-				label: 'Shared tables',
-				description: 'Tables shared between this workspace and others.',
-				icon: IconTableShare,
-			},
 		],
 	},
 	{
@@ -77,12 +70,6 @@ const SECTION_GROUPS: { title: string; items: SectionSummary[] }[] = [
 				icon: IconUsers,
 			},
 			{
-				slug: 'sign-in',
-				label: 'Sign-in',
-				description: 'Single sign-on (SSO) and directory provisioning.',
-				icon: IconKey,
-			},
-			{
 				slug: 'billing',
 				label: 'Billing',
 				description: 'Plan tier, 14-day trial, usage limits, invoices, and add-ons.',
@@ -93,6 +80,12 @@ const SECTION_GROUPS: { title: string; items: SectionSummary[] }[] = [
 	{
 		title: 'Security & governance',
 		items: [
+			{
+				slug: 'sign-in',
+				label: 'Sign-in',
+				description: 'Single sign-on (SSO) and directory provisioning.',
+				icon: IconKey,
+			},
 			{
 				slug: 'secrets',
 				label: 'Secrets',
@@ -258,38 +251,29 @@ export function AdminOverviewPage({
 							WORKSPACE &amp; TEAM
 						</text>
 						<a href={`${root}/members`} onClick={go(`${root}/members`)} className="sharable-arch-node">
-							<rect x="576" y="44" width="83" height="52" rx="8" className="sharable-arch-card" />
-							<text x="586" y="66" className="sharable-arch-title-sm">
+							<rect x="576" y="44" width="112" height="52" rx="8" className="sharable-arch-card" />
+							<text x="588" y="66" className="sharable-arch-title-sm">
 								Members
 							</text>
-							<text x="586" y="82" className="sharable-arch-sub-sm">
+							<text x="588" y="82" className="sharable-arch-sub-sm">
 								Roles
 							</text>
 						</a>
-						<a href={`${root}/sign-in`} onClick={go(`${root}/sign-in`)} className="sharable-arch-node">
-							<rect x="667" y="44" width="83" height="52" rx="8" className="sharable-arch-card" />
-							<text x="677" y="66" className="sharable-arch-title-sm">
-								Sign-in
-							</text>
-							<text x="677" y="82" className="sharable-arch-sub-sm">
-								SSO &amp; SCIM
-							</text>
-						</a>
 						<a href={`${root}/appearance`} onClick={go(`${root}/appearance`)} className="sharable-arch-node">
-							<rect x="758" y="44" width="83" height="52" rx="8" className="sharable-arch-card" />
-							<text x="768" y="66" className="sharable-arch-title-sm">
+							<rect x="698" y="44" width="112" height="52" rx="8" className="sharable-arch-card" />
+							<text x="710" y="66" className="sharable-arch-title-sm">
 								Appearance
 							</text>
-							<text x="768" y="82" className="sharable-arch-sub-sm">
+							<text x="710" y="82" className="sharable-arch-sub-sm">
 								Theme
 							</text>
 						</a>
 						<a href={`${root}/billing`} onClick={go(`${root}/billing`)} className="sharable-arch-node">
-							<rect x="849" y="44" width="83" height="52" rx="8" className="sharable-arch-card" />
-							<text x="859" y="66" className="sharable-arch-title-sm">
+							<rect x="820" y="44" width="112" height="52" rx="8" className="sharable-arch-card" />
+							<text x="832" y="66" className="sharable-arch-title-sm">
 								Billing
 							</text>
-							<text x="859" y="82" className="sharable-arch-sub-sm">
+							<text x="832" y="82" className="sharable-arch-sub-sm">
 								Plan &amp; trial
 							</text>
 						</a>
@@ -314,38 +298,31 @@ export function AdminOverviewPage({
 
 						{/* Column 1: External Sources */}
 						<a href={`${root}/connections`} onClick={go(`${root}/connections`)} className="sharable-arch-node">
-							<rect x="30" y="174" width="206" height="62" rx="8" className="sharable-arch-card" />
-							<text x="44" y="197" className="sharable-arch-title">
+							<rect x="30" y="174" width="206" height="136" rx="8" className="sharable-arch-card" />
+							<text x="46" y="200" className="sharable-arch-title">
 								Connections
 							</text>
-							<text x="44" y="214" className="sharable-arch-sub">
+							<text x="46" y="218" className="sharable-arch-sub">
 								Salesforce, Sheets, SQL &amp; more
+							</text>
+							<text x="46" y="234" className="sharable-arch-sub">
+								Live &amp; synced external data
 							</text>
 							{connectionCount !== undefined && (
 								<g>
 									<rect
-										x="164"
-										y="182"
-										width="62"
-										height="20"
-										rx="10"
+										x="46"
+										y="272"
+										width="76"
+										height="22"
+										rx="11"
 										className="sharable-arch-pill sharable-arch-pill-mint"
 									/>
-									<text x="195" y="195.5" textAnchor="middle" className="sharable-arch-pill-text">
+									<text x="84" y="287" textAnchor="middle" className="sharable-arch-pill-text">
 										{connectionCount} active
 									</text>
 								</g>
 							)}
-						</a>
-
-						<a href={`${root}/shared-tables`} onClick={go(`${root}/shared-tables`)} className="sharable-arch-node">
-							<rect x="30" y="250" width="206" height="60" rx="8" className="sharable-arch-card" />
-							<text x="44" y="273" className="sharable-arch-title">
-								Shared tables
-							</text>
-							<text x="44" y="290" className="sharable-arch-sub">
-								Cross-workspace table shares
-							</text>
 						</a>
 
 						{/* Column 2: Core Tables (One Data Plane hub) */}
@@ -415,21 +392,9 @@ export function AdminOverviewPage({
 
 						{/* Orthogonal flow wires inside Data Plane */}
 						{/* Connections → Tables (live or synced via streams) */}
-						<line x1="236" y1="205" x2="314" y2="205" className="sharable-arch-wire" markerEnd="url(#arch-arrow)" />
-						<text x="275" y="197" textAnchor="middle" className="sharable-arch-wire-label">
+						<line x1="236" y1="242" x2="314" y2="242" className="sharable-arch-wire" markerEnd="url(#arch-arrow)" />
+						<text x="275" y="234" textAnchor="middle" className="sharable-arch-wire-label">
 							live or synced
-						</text>
-						{/* Shared tables → Tables */}
-						<line
-							x1="236"
-							y1="280"
-							x2="314"
-							y2="280"
-							className="sharable-arch-wire sharable-arch-wire-dashed"
-							markerEnd="url(#arch-arrow)"
-						/>
-						<text x="275" y="272" textAnchor="middle" className="sharable-arch-wire-label">
-							live read
 						</text>
 						{/* Tables → Library (share to Library) */}
 						<line
@@ -471,42 +436,52 @@ export function AdminOverviewPage({
 							SECURITY &amp; GOVERNANCE — PROTECTS EVERY LAYER
 						</text>
 
+						<a href={`${root}/sign-in`} onClick={go(`${root}/sign-in`)} className="sharable-arch-node">
+							<rect x="30" y="392" width="170" height="54" rx="8" className="sharable-arch-card" />
+							<text x="42" y="414" className="sharable-arch-title-sm">
+								Sign-in
+							</text>
+							<text x="42" y="431" className="sharable-arch-sub-sm">
+								SSO &amp; SCIM
+							</text>
+						</a>
+
 						<a href={`${root}/secrets`} onClick={go(`${root}/secrets`)} className="sharable-arch-node">
-							<rect x="30" y="392" width="214" height="54" rx="8" className="sharable-arch-card" />
-							<text x="44" y="414" className="sharable-arch-title-sm">
+							<rect x="212" y="392" width="170" height="54" rx="8" className="sharable-arch-card" />
+							<text x="224" y="414" className="sharable-arch-title-sm">
 								Secrets
 							</text>
-							<text x="44" y="431" className="sharable-arch-sub-sm">
+							<text x="224" y="431" className="sharable-arch-sub-sm">
 								Encrypted keys &amp; tokens
 							</text>
 						</a>
 
 						<a href={`${root}/data-rules`} onClick={go(`${root}/data-rules`)} className="sharable-arch-node">
-							<rect x="258" y="392" width="214" height="54" rx="8" className="sharable-arch-card" />
-							<text x="272" y="414" className="sharable-arch-title-sm">
+							<rect x="394" y="392" width="170" height="54" rx="8" className="sharable-arch-card" />
+							<text x="406" y="414" className="sharable-arch-title-sm">
 								Data rules
 							</text>
-							<text x="272" y="431" className="sharable-arch-sub-sm">
+							<text x="406" y="431" className="sharable-arch-sub-sm">
 								Classification &amp; guardrails
 							</text>
 						</a>
 
 						<a href={`${root}/data-map`} onClick={go(`${root}/data-map`)} className="sharable-arch-node">
-							<rect x="486" y="392" width="214" height="54" rx="8" className="sharable-arch-card" />
-							<text x="500" y="414" className="sharable-arch-title-sm">
+							<rect x="576" y="392" width="170" height="54" rx="8" className="sharable-arch-card" />
+							<text x="588" y="414" className="sharable-arch-title-sm">
 								Data map
 							</text>
-							<text x="500" y="431" className="sharable-arch-sub-sm">
+							<text x="588" y="431" className="sharable-arch-sub-sm">
 								Where sensitive data lives
 							</text>
 						</a>
 
 						<a href={`${root}/privacy`} onClick={go(`${root}/privacy`)} className="sharable-arch-node">
-							<rect x="714" y="392" width="216" height="54" rx="8" className="sharable-arch-card" />
-							<text x="728" y="414" className="sharable-arch-title-sm">
+							<rect x="758" y="392" width="172" height="54" rx="8" className="sharable-arch-card" />
+							<text x="770" y="414" className="sharable-arch-title-sm">
 								Privacy requests
 							</text>
-							<text x="728" y="431" className="sharable-arch-sub-sm">
+							<text x="770" y="431" className="sharable-arch-sub-sm">
 								Export &amp; erasure
 							</text>
 						</a>

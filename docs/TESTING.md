@@ -41,7 +41,7 @@ set `ANTHROPIC_API_KEY` (or `SHARABLE_MODEL=deepseek.v3.2` with AWS credentials)
 child processes locally; they need the Postgres job queue (the default). Invitation, access-request and passwordless
 sign-in emails go to the local outbox at `http://localhost:5173/dev/outbox`.
 
-**Two people.** Several areas need a second account (sharing, roles, table shares, privacy). Use a second browser
+**Two people.** Several areas need a second account (sharing, roles, privacy). Use a second browser
 profile or a private window.
 
 ## 1. Building an app
@@ -98,7 +98,7 @@ Inside **Build with AI** (or standalone Preview), switch the top-bar mode toggle
 | Save a record in the preview, then inspect or turn on **Live** | Real write transactions appear as curved port-to-port flow lines passing through each floor; clicking a line or dot plays the transaction step-by-step across Floors 1 → 2 → 3 (→ 4) |
 | Save a record that a rule refuses in the preview's form | The message shows with **See why**, which opens the trail: it ends in red on the rule gate on Floor 2, with the rule in words |
 | Open a record's page in the preview and look at its history | Each change has **See how this was saved** |
-| Click **Admin** in the top right | Opens the flat interactive **Admin Overview** architecture diagram (`Connections`, `Shared tables`, `Tables`, `Data flows`, `Library`, `Workspace & team`, `Security & governance`); every block navigates directly to its section, and the breadcrumb keeps `<Workspace> › <App> › Admin` to return to the app |
+| Click **Admin** in the top right | Opens the flat interactive **Admin Overview** architecture diagram (`Connections`, `Tables`, `Library`, `Workspace & team`, `Security & governance`); every block navigates directly to its section, and the breadcrumb keeps `<Workspace> › <App> › Admin` to return to the app |
 
 ## 2. Claude (Builder MCP and App MCP)
 
@@ -165,7 +165,6 @@ The automated real-API browser suite covers these flows against a throwaway Post
 
 | Area | Try | Expect |
 | --- | --- | --- |
-| Table shares | Studio → Shared tables: share a data type with a second workspace; add it there | It reads live; masked fields stay masked; restricted data needs named people; "Stop sharing" stops reads at once |
 | API keys | App → Data API block (Surfaces layer; `/api-keys` redirects there): make a read-only key; `curl -H "Authorization: Bearer <key>" <cell>/api/w/<ws>/apps/<app>/v1/<type>` | Reads work, writes are refused, the admin API refuses the key |
 | Webhooks | App → Webhooks block (Logic layer; `/webhooks` redirects there): add a webhook.site address; add a record; "Send a test" | Signed messages arrive; the log shows each attempt; a failing address is retried |
 | Exports | Export on a list (CSV and Parquet) | The file matches the list's filter and sort; masked data stays masked |

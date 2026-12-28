@@ -40,7 +40,6 @@ import { RecordFilesService } from './record-files.ts';
 import { RecordsService } from './records/service.ts';
 import { SecretsService } from './secrets.ts';
 import { SessionFeedbackService } from './session-feedback.ts';
-import { SharesService } from './shares.ts';
 import { attachPeople, SharingService } from './sharing.ts';
 import { SitesService } from './sites.ts';
 import { StreamsService } from './streams.ts';
@@ -90,7 +89,6 @@ export { accessFor, admitted, appRecordTypes, isAppBuilder, rolesOf } from './re
 export * from './records/service.ts';
 export * from './secrets.ts';
 export * from './session-feedback.ts';
-export * from './shares.ts';
 export * from './sharing.ts';
 export * from './sharing-mail.ts';
 export * from './sites.ts';
@@ -108,7 +106,6 @@ export interface Core {
 	/** Record trails (§12.9): where they are written, and reading them. */
 	trails: TrailStore;
 	trailReader: TrailsService;
-	shares: SharesService;
 	apiKeys: ApiKeysService;
 	events: EventsService;
 	exports: ExportsService;
@@ -242,8 +239,6 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 	// Hooks (§9.3): before a write, inside it; after it, for every change, including a sync's.
 	const hooks = new HooksService(db, host, functions);
 	records.hooks = hooks;
-	const shares = new SharesService(db, records, connections);
-	connections.shares = shares;
 	const workspaces = new WorkspacesService(db);
 	// Outbound events (§13.4): record changes of every origin, publishes and finished runs.
 	const events = new EventsService(db, host, records, workspaces, functions);
@@ -324,7 +319,6 @@ export function createCore(db: Db, host: Host, opts: CoreOptions = {}): Core {
 		adminRequests: new AdminRequestsService(db, connections),
 		secrets,
 		functions,
-		shares,
 		dataMap: new DataMapService(db, versions),
 		messageTemplates: new MessageTemplatesService(db, host, records),
 		pageFiles: new PageFilesService(db, host.blobs),

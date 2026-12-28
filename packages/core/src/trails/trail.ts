@@ -211,8 +211,6 @@ export function trailSurfaceOf(p: Principal, channel: Channel, opts: { app?: str
 			return 'surface:pipeline';
 		case 'export':
 			return 'surface:export';
-		case 'share':
-			return 'surface:share';
 		default:
 			return p.apiKey ? 'surface:api' : channel === 'api' ? 'surface:api' : 'surface:web';
 	}

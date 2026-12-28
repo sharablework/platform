@@ -23,7 +23,6 @@ import {
 	CHART_KINDS,
 	type ComponentDef,
 	type ConnectorDef,
-	canBuild,
 	cronWords,
 	DEFINITION_KINDS,
 	type DefinitionKind,
@@ -2557,74 +2556,6 @@ export function builderTools(core: Core): ToolDef[] {
 			input: { workspace: ws, asset: z.string(), organisation: z.string().optional() },
 			async run(ctx, a) {
 				return core.organisations.publish(ctx.principal, a.asset, a.organisation);
-			},
-		}),
-		defineTool({
-			name: 'share_table',
-			title: 'Share a table with another workspace',
-			description:
-				'Share one data type’s records with another workspace (by its address), which can then add it as a live table. They see what the data type shows, with this workspace’s data rules for people outside it and “in other workspaces”. A data type that shows restricted data can only be shared with named `people` there (emails of members). Read-only unless `canChange`. Nobody approves; say who will see what.',
-			servers: ['builder'],
-			destructive: true,
-			input: {
-				workspace: ws,
-				recordType: z.string(),
-				with: z.string().describe('The other workspace’s address (slug)'),
-				people: z.array(z.string()).optional(),
-				canChange: z.boolean().optional(),
-			},
-			async run(ctx, a) {
-				return core.shares.create(ctx.principal, {
-					recordType: a.recordType,
-					workspace: a.with,
-					...(a.people ? { people: a.people } : {}),
-					...(a.canChange !== undefined ? { canChange: a.canChange } : {}),
-				});
-			},
-		}),
-		defineTool({
-			name: 'list_table_shares',
-			title: 'List shared tables',
-			description:
-				'Tables this workspace shares with others (`outgoing`), and tables other workspaces share with it (`incoming`; `forYou` says whether the person may see one shared with named people only, `connection` whether it was added here).',
-			servers: ['builder'],
-			input: { workspace: ws },
-			readOnly: true,
-			async run(ctx) {
-				return {
-					outgoing: canBuild(ctx.principal) ? await core.shares.list(ctx.principal) : [],
-					incoming: await core.shares.incoming(ctx.principal),
-				};
-			},
-		}),
-		defineTool({
-			name: 'use_shared_table',
-			title: 'Add a shared table',
-			description:
-				'Add a table another workspace shares with this one, as a live table with its data type and views (see `list_table_shares` → incoming). Reads always come from the other workspace, as it allows now.',
-			servers: ['builder'],
-			input: { workspace: ws, share: z.string() },
-			async run(ctx, a) {
-				const used = await core.shares.use(ctx.principal, a.share);
-				const installed = await core.catalog.install(
-					ctx.principal,
-					{ connection: used.connection, object: used.object, storage: 'live' },
-					{ origin: 'builder-mcp' },
-				);
-				return { ...used, ...installed };
-			},
-		}),
-		defineTool({
-			name: 'stop_sharing_table',
-			title: 'Stop sharing a table',
-			description:
-				'Stop sharing a table with another workspace (`list_table_shares` → outgoing). Their live table stops reading at once.',
-			servers: ['builder'],
-			destructive: true,
-			input: { workspace: ws, share: z.string() },
-			async run(ctx, a) {
-				await core.shares.revoke(ctx.principal, a.share);
-				return { stopped: a.share };
 			},
 		}),
 		defineTool({

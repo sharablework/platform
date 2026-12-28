@@ -96,21 +96,6 @@ Limits for now:
 - On live tables, filters can use only what the system can filter on (`browse_catalog` shows the fields), and "Me"
   can't be used, because the system's users aren't this workspace's members.
 
-## Tables from another workspace
-
-A workspace can share a data type with another workspace, so both use the same records without copying them.
-
-- **To share:** `share_table` with the data type and the other workspace's address (`with`). By default they can
-  only read; `canChange: true` lets them add and change records too. Say plainly who will see what: the other
-  workspace sees what the data type shows (its scope and fields). This workspace's data rules for people outside it
-  and "in other workspaces" still apply. A data type that shows restricted data can only be shared with named
-  `people` there (their emails). Nobody approves a share.
-- **To use one:** `list_table_shares` → `incoming`, then `use_shared_table` with its id. It becomes a live table here
-  with its data type and views; build on it as usual. Links to other records arrive as their titles.
-- **To stop:** `stop_sharing_table`. The other workspace's table stops reading at once.
-
-A table that came from another workspace can't be shared onward: only its own workspace can share it.
-
 ## Snowflake (a data warehouse)
 
 Snowflake connects with a programmatic access token of a Snowflake user and the account's address (the part before
