@@ -39,10 +39,10 @@ import {
 	IconCalculator,
 	IconExternalLink,
 	IconLink,
-	IconLock,
 	IconPencil,
 	IconPlus,
 	IconShare,
+	IconShareOff,
 	IconTrash,
 } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -637,7 +637,7 @@ function ShareButton({ ws, recordType, label }: { ws: string; recordType: string
 						In the Library
 					</Badge>
 					<Tooltip label="Remove from the Library (blocked if other apps depend on it)">
-						<Button size="xs" variant="default" leftSection={<IconLock size={14} />} onClick={unshareModal.open}>
+						<Button size="xs" variant="default" leftSection={<IconShareOff size={14} />} onClick={unshareModal.open}>
 							Unshare
 						</Button>
 					</Tooltip>

@@ -56,6 +56,8 @@ import { RuntimeProvider } from '../fields/RuntimeContext.tsx';
 import { readAdminAppOrigin } from '../nav-trail.ts';
 import { useMe } from '../session.tsx';
 import { OwnershipSelector, ScopeBadge } from '../studio/AssetScopeControls.tsx';
+import { CommunicationsPage, WorkspaceCommunicationsFlowPage } from '../studio/CommunicationsPage.tsx';
+import { PipelinesPage, WorkspaceDataFlowPage } from '../studio/PipelinesPage.tsx';
 import { type Envelope, errorMessage, TablePage } from '../studio/TableEditor.tsx';
 import {
 	type BreadcrumbItem,
@@ -74,16 +76,6 @@ const AdminRequestPage = lazy(() =>
 );
 const ConnectionsPage = lazy(() =>
 	import('../studio/ConnectionsPage.tsx').then((m) => ({ default: m.ConnectionsPage })),
-);
-const CommunicationsPage = lazy(() =>
-	import('../studio/CommunicationsPage.tsx').then((m) => ({ default: m.CommunicationsPage })),
-);
-const WorkspaceCommunicationsFlowPage = lazy(() =>
-	import('../studio/CommunicationsPage.tsx').then((m) => ({ default: m.WorkspaceCommunicationsFlowPage })),
-);
-const PipelinesPage = lazy(() => import('../studio/PipelinesPage.tsx').then((m) => ({ default: m.PipelinesPage })));
-const WorkspaceDataFlowPage = lazy(() =>
-	import('../studio/PipelinesPage.tsx').then((m) => ({ default: m.WorkspaceDataFlowPage })),
 );
 const DataMapPage = lazy(() => import('../studio/DataMapPage.tsx').then((m) => ({ default: m.DataMapPage })));
 const DataRulesPage = lazy(() => import('../studio/DataRulesPage.tsx').then((m) => ({ default: m.DataRulesPage })));

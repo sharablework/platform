@@ -19,7 +19,7 @@ import {
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { api } from '@sharablework/renderer';
-import { IconAlertTriangle, IconAppWindow, IconBooks, IconLock } from '@tabler/icons-react';
+import { IconAlertTriangle, IconAppWindow, IconBooks, IconShareOff } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { problemLines } from './problem.ts';
@@ -359,7 +359,7 @@ export function UnshareAssetModal({
 						size="xs"
 						color="red"
 						variant="light"
-						leftSection={<IconLock size={14} />}
+						leftSection={<IconShareOff size={14} />}
 						disabled={!plan?.canUnshare}
 						loading={unshare.isPending}
 						onClick={() => unshare.mutate()}

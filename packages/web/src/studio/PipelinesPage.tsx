@@ -34,13 +34,13 @@ import {
 	IconArrowsShuffle,
 	IconBooks,
 	IconLink,
-	IconLock,
 	IconMail,
 	IconNotes,
 	IconPlayerPlay,
 	IconPlus,
 	IconSearch,
 	IconShare,
+	IconShareOff,
 	IconSparkles,
 	IconTrash,
 } from '@tabler/icons-react';
@@ -230,7 +230,7 @@ export function ShareDataFlowControl({ ws, app, flow }: { ws: string; app?: stri
 				)}
 				{status !== 'private' && (
 					<Tooltip label="Remove from the Library (blocked if other apps depend on it)">
-						<Button size="xs" variant="default" leftSection={<IconLock size={14} />} onClick={unshareModal.open}>
+						<Button size="xs" variant="default" leftSection={<IconShareOff size={14} />} onClick={unshareModal.open}>
 							Unshare
 						</Button>
 					</Tooltip>

@@ -26,7 +26,15 @@ import { useDisclosure } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { api } from '@sharablework/renderer';
 import { relativeTime } from '@sharablework/runtime';
-import { IconArchive, IconCheck, IconCloudUpload, IconCopy, IconLock, IconSparkles, IconX } from '@tabler/icons-react';
+import {
+	IconArchive,
+	IconCheck,
+	IconCloudUpload,
+	IconCopy,
+	IconShareOff,
+	IconSparkles,
+	IconX,
+} from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -292,7 +300,7 @@ export function AssetPage({ ws }: { ws: string }) {
 					{a.canEdit ? (
 						<>
 							{a.draftChanged && <PublishAsset ws={ws} asset={a.asset} title={title} onDone={refresh} />}
-							<Button variant="default" leftSection={<IconLock size={14} />} onClick={unshareModal.open}>
+							<Button variant="default" leftSection={<IconShareOff size={14} />} onClick={unshareModal.open}>
 								Unshare
 							</Button>
 							{!a.deprecated && <RetireAsset ws={ws} detail={a} title={title} onDone={refresh} />}
