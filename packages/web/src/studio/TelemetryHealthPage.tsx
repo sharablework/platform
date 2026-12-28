@@ -176,10 +176,15 @@ export function TelemetryHealthPage({ ws }: { ws: string }) {
 		<Stack gap="lg">
 			<Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
 				<div>
-					<Title order={2}>Health &amp; telemetry</Title>
-					<Text c="dimmed" size="sm">
-						See whether apps are working smoothly, where people hit friction or limits, and control what structural
-						telemetry leaves this workspace.
+					<Group gap="sm" align="center" wrap="wrap">
+						<Title order={2}>Health &amp; telemetry</Title>
+						<Badge size="xs" variant="light" color="grape" radius="sm">
+							Platform administrators only
+						</Badge>
+					</Group>
+					<Text c="dimmed" size="sm" mt={2}>
+						Cross-domain operational checks across API latency, limit headroom, friction signals, and outbound telemetry
+						controls.
 					</Text>
 				</div>
 				<Group gap="xs">

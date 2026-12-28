@@ -18,6 +18,7 @@ export interface Me {
 		timeZone: string;
 		surround?: WorkspaceSurround;
 	}[];
+	isPlatformAdmin?: boolean;
 }
 
 export function useMe() {

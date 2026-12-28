@@ -49,7 +49,7 @@ Hosted cells separate service reliability from product improvement telemetry:
 | `operational` | Hosted reliability floor | `headroom` + `health` rollups & operational SLO metrics only (zero product funnels or friction counters) | Default cloud floor; any workspace can opt down to this |
 | `outcomes` | Structural product improvement | `outcomes` + `friction` + `headroom` + `health` hourly rollups | Switchable per workspace by workspace admins |
 
-Workspace admins can inspect their active mode, view local Health & Headroom metrics (even when outbound telemetry is `off`), view the **exact last sanitized payload** emitted for their workspace, or opt out of `outcomes` down to `operational` at any time in **Admin → Health & telemetry** (`/w/:ws/workspace/health`) or via the Admin API:
+Platform administrators (configured via `SHARABLE_OPERATOR_EMAILS`) can inspect the active mode, view local Health & Headroom metrics (even when outbound telemetry is `off`), view the **exact last sanitized payload** emitted for a workspace, or opt out of `outcomes` down to `operational` at any time in **Admin → Platform operations → Health & telemetry** (`/w/:ws/workspace/health`) or via the Admin API:
 
 - `GET /api/admin/v1/w/:ws/telemetry`
 - `PUT /api/admin/v1/w/:ws/telemetry` with `{ "mode": "operational" }` (changes are recorded in `audit_log` as `workspace.telemetry`)

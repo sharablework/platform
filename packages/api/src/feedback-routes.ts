@@ -17,7 +17,10 @@ const MAX_SCREENSHOT_UPLOAD_BYTES = 6 * 1024 * 1024;
 export interface FeedbackOpsConfig {
 	/** Static bearer token (`SHARABLE_OPS_TOKEN`) granting cross-workspace operator feedback access. */
 	token?: string;
-	/** Lower-cased emails (`SHARABLE_OPERATOR_EMAILS`) whose signed-in sessions have operator feedback access. */
+	/**
+	 * Lower-cased emails (`SHARABLE_OPERATOR_EMAILS`) whose signed-in sessions have platform-operator access
+	 * (Platform operations in Admin and `/api/ops/v1/feedback`).
+	 */
 	operatorEmails?: string[];
 }
 
@@ -27,6 +30,17 @@ function parseOperatorEmails(raw: string | undefined): string[] {
 		.split(',')
 		.map((s) => s.trim().toLowerCase())
 		.filter(Boolean);
+}
+
+/** Whether a signed-in user email belongs to the configured platform-operator allowlist (`SHARABLE_OPERATOR_EMAILS`). */
+export function isPlatformOperatorEmail(email: string | undefined | null, config: FeedbackOpsConfig = {}): boolean {
+	if (!email) return false;
+	const allowlist = new Set(
+		(config.operatorEmails ?? parseOperatorEmails(process.env.SHARABLE_OPERATOR_EMAILS))
+			.map((e) => e.trim().toLowerCase())
+			.filter(Boolean),
+	);
+	return allowlist.has(email.trim().toLowerCase());
 }
 
 function constantTimeTokenMatch(provided: string, expected: string): boolean {
@@ -145,12 +159,7 @@ export function opsFeedbackRoutes(core: Core, auth: Auth, config: FeedbackOpsCon
 		}
 		const session = await auth.api.getSession({ headers: c.req.raw.headers });
 		if (session?.user?.email) {
-			const allowlist = new Set(
-				(config.operatorEmails ?? parseOperatorEmails(process.env.SHARABLE_OPERATOR_EMAILS)).map((e) =>
-					e.toLowerCase(),
-				),
-			);
-			if (allowlist.has(session.user.email.toLowerCase())) {
+			if (isPlatformOperatorEmail(session.user.email, config)) {
 				await next();
 				return;
 			}

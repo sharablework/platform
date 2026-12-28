@@ -28,29 +28,9 @@ import { api, draftSource, useStudioRuntime } from '@sharablework/renderer';
 import { DetailView, FormView, makeEnv } from '@sharablework/runtime';
 import { AppRoot } from '@sharablework/ui';
 import { loadFont } from '@sharablework/ui/fonts';
-import {
-	IconActivity,
-	IconArrowLeft,
-	IconArrowsShuffle,
-	IconBooks,
-	IconCreditCard,
-	IconKey,
-	IconLayoutDashboard,
-	IconLock,
-	IconMail,
-	IconMap2,
-	IconPalette,
-	IconPlugConnected,
-	IconPlus,
-	IconSearch,
-	IconShieldLock,
-	IconTable,
-	IconTableShare,
-	IconUserShield,
-	IconUsers,
-} from '@tabler/icons-react';
+import { IconArrowLeft, IconLayoutDashboard, IconPlus, IconSearch, IconTable } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { type ComponentType, lazy, Suspense, useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router';
 import { RuntimeProvider } from '../fields/RuntimeContext.tsx';
 import { readAdminAppOrigin } from '../nav-trail.ts';
@@ -68,6 +48,7 @@ import {
 } from '../WorkspaceChrome.tsx';
 import { WORDS } from '../words.ts';
 import { AdminOverviewPage } from './AdminOverviewPage.tsx';
+import { currentAdminSectionLabel, visibleAdminSectionGroups } from './admin-sections.ts';
 
 const AppearancePage = lazy(() => import('./AppearancePage.tsx').then((m) => ({ default: m.AppearancePage })));
 const BillingPage = lazy(() => import('./BillingPage.tsx').then((m) => ({ default: m.BillingPage })));
@@ -92,81 +73,13 @@ const TelemetryHealthPage = lazy(() =>
 	import('../studio/TelemetryHealthPage.tsx').then((m) => ({ default: m.TelemetryHealthPage })),
 );
 
-interface NavItemDef {
-	slug: string;
-	label: string;
-	icon: ComponentType<{ size?: number; stroke?: number; style?: React.CSSProperties }>;
-	matches?: (rel: string) => boolean;
-}
-
-const NAV_GROUPS: { title: string; items: NavItemDef[] }[] = [
-	{
-		title: 'Data & building blocks',
-		items: [
-			{
-				slug: 'tables',
-				label: WORDS.table.many,
-				icon: IconTable,
-				matches: (rel) => rel === '/tables' || rel.startsWith('/t/') || rel.startsWith('/r/'),
-			},
-			{
-				slug: 'data-flows',
-				label: 'Data flows',
-				icon: IconArrowsShuffle,
-				matches: (rel) => rel.startsWith('/data-flows'),
-			},
-			{
-				slug: 'communications',
-				label: 'Communications',
-				icon: IconMail,
-				matches: (rel) => rel.startsWith('/communications'),
-			},
-			{
-				slug: 'connections',
-				label: 'Connections',
-				icon: IconPlugConnected,
-				matches: (rel) => rel.startsWith('/connections') || rel.startsWith('/admin-requests'),
-			},
-			{ slug: 'library', label: 'Library', icon: IconBooks },
-			{ slug: 'shared-tables', label: 'Shared tables', icon: IconTableShare },
-		],
-	},
-	{
-		title: 'Workspace & team',
-		items: [
-			{ slug: 'appearance', label: 'Appearance', icon: IconPalette },
-			{ slug: 'members', label: 'Members', icon: IconUsers },
-			{ slug: 'sign-in', label: 'Sign-in', icon: IconKey },
-			{ slug: 'billing', label: 'Billing', icon: IconCreditCard },
-		],
-	},
-	{
-		title: 'Security & governance',
-		items: [
-			{ slug: 'secrets', label: 'Secrets', icon: IconLock },
-			{ slug: 'data-rules', label: 'Data rules', icon: IconShieldLock },
-			{ slug: 'data-map', label: 'Data map', icon: IconMap2 },
-			{ slug: 'privacy', label: 'Privacy requests', icon: IconUserShield },
-			{ slug: 'health', label: 'Health & telemetry', icon: IconActivity },
-		],
-	},
-];
-
-function currentSectionLabel(rel: string): string | null {
-	if (rel === '/' || rel === '') return null;
-	for (const group of NAV_GROUPS) {
-		for (const item of group.items) {
-			if (item.matches ? item.matches(rel) : rel.startsWith(`/${item.slug}`)) return item.label;
-		}
-	}
-	return null;
-}
-
 export function Workspace() {
 	const { ws = '' } = useParams();
 	const me = useMe();
 	const workspace = me.data?.workspaces.find((w) => w.slug === ws || w.id === ws);
 	const workspaceName = workspace?.name ?? ws;
+	const isPlatformAdmin = Boolean(me.data?.isPlatformAdmin);
+	const navGroups = useMemo(() => visibleAdminSectionGroups(isPlatformAdmin), [isPlatformAdmin]);
 
 	const runtime = useStudioRuntime(ws);
 	const tables = useQuery({
@@ -181,7 +94,7 @@ export function Workspace() {
 	const location = useLocation();
 	const { pathname } = location;
 	const rel = pathname.startsWith(root) ? pathname.slice(root.length) || '/' : '/';
-	const section = currentSectionLabel(rel);
+	const section = currentAdminSectionLabel(rel);
 	const appOrigin = useMemo(() => readAdminAppOrigin(ws), [ws, location.key]);
 	const breadcrumbItems: BreadcrumbItem[] = [
 		{ label: workspaceName, to: `/w/${ws}` },
@@ -236,13 +149,22 @@ export function Workspace() {
 									</Text>
 								</Group>
 							</UnstyledButton>
-							{NAV_GROUPS.map((group) => (
-								<Stack key={group.title} gap={2}>
-									<Box px="xs" pb={4}>
+							{navGroups.map((group) => (
+								<Stack
+									key={group.title}
+									gap={2}
+									className={group.platformAdminOnly ? 'sharable-platform-ops-nav' : undefined}
+								>
+									<Stack gap={4} px="xs" pb={4}>
 										<Text size="xs" fw={600} c="dimmed" tt="uppercase" style={{ letterSpacing: '0.04em' }}>
 											{group.title}
 										</Text>
-									</Box>
+										{group.platformAdminOnly && (
+											<Badge size="xs" variant="light" color="grape" radius="sm" w="fit-content">
+												Platform administrators only
+											</Badge>
+										)}
+									</Stack>
 									{group.items.map((item) => {
 										const Icon = item.icon;
 										const active = item.matches ? item.matches(rel) : rel.startsWith(`/${item.slug}`);
@@ -301,7 +223,12 @@ export function Workspace() {
 									<Route
 										index
 										element={
-											<AdminOverviewPage ws={ws} workspaceName={workspaceName} tableCount={tables.data.items.length} />
+											<AdminOverviewPage
+												ws={ws}
+												workspaceName={workspaceName}
+												tableCount={tables.data.items.length}
+												isPlatformAdmin={isPlatformAdmin}
+											/>
 										}
 									/>
 									<Route path="tables" element={<TablesPage ws={ws} items={tables.data.items} />} />
@@ -321,7 +248,19 @@ export function Workspace() {
 									<Route path="secrets" element={<SecretsPage ws={ws} />} />
 									<Route path="shared-tables" element={<SharedTablesPage ws={ws} />} />
 									<Route path="privacy" element={<PrivacyPage ws={ws} />} />
-									<Route path="health" element={<TelemetryHealthPage ws={ws} />} />
+									<Route
+										path="health"
+										element={
+											isPlatformAdmin ? (
+												<TelemetryHealthPage ws={ws} />
+											) : (
+												<Alert color="grape" variant="light" title="Platform administrators only">
+													Health &amp; telemetry is part of Platform operations and is only available to platform-level
+													administrators.
+												</Alert>
+											)
+										}
+									/>
 									<Route path="appearance" element={<AppearancePage ws={ws} />} />
 									<Route path="billing" element={<BillingPage ws={ws} />} />
 									<Route path="sign-in" element={<SsoPage ws={ws} />} />

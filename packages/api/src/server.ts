@@ -46,7 +46,7 @@ export interface ServerOptions {
 	connectors?: ConnectorsPort;
 	/** Optional Stripe platform billing config (defaults to STRIPE_* env vars; disabled when STRIPE_SECRET_KEY is unset). */
 	billing?: BillingConfig;
-	/** Optional operator auth overrides for `/api/ops/v1/feedback` (`SHARABLE_OPS_TOKEN` / `SHARABLE_OPERATOR_EMAILS`). */
+	/** Optional operator auth overrides (`SHARABLE_OPS_TOKEN` / `SHARABLE_OPERATOR_EMAILS`) for platform operations & `/api/ops/v1/feedback`. */
 	ops?: FeedbackOpsConfig;
 }
 
