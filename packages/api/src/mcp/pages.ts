@@ -61,6 +61,7 @@ export const MCP_PAGE_BLOCK_CAPABILITIES: CapabilityMap<PageBlockKind> = {
 	actions: { level: 'degraded', reason: 'Page action buttons run from the web app or MCP action tools.' },
 	detail: { level: 'degraded', reason: 'Inline master-detail selection is interactive in the web app.' },
 	component: { level: 'unsupported', reason: 'Custom UI components render in the web app.' },
+	connections: { level: 'unsupported', reason: 'Personal account OAuth connections are managed in the web app.' },
 	tabs: 'full',
 	accordion: 'full',
 };
@@ -166,7 +167,8 @@ async function evaluateBlock(
 			case 'image':
 			case 'actions':
 			case 'detail':
-			case 'component': {
+			case 'component':
+			case 'connections': {
 				const reason =
 					capabilityReason(MCP_PAGE_BLOCK_CAPABILITIES[b.kind]) ??
 					`Block '${b.kind}' is only available in the web app.`;
@@ -931,7 +933,7 @@ export function buildListDisplay(
 	const viewTabs = view?.tabs ?? [];
 
 	// All 6 web list modes are supported natively in MCP widgets.
-	const supportedModes = new Set(['table', 'cards', 'board', 'calendar', 'timeline', 'tree']);
+	const supportedModes = new Set(['table', 'cards', 'board', 'calendar', 'timeline', 'tree', 'feed']);
 	const rawModes = (view?.modes ?? ['table']).filter((m) => supportedModes.has(m));
 	const modes = rawModes.length ? rawModes : ['table'];
 	const defaultMode = view && supportedModes.has(view.defaultMode) ? view.defaultMode : modes[0];

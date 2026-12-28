@@ -47,6 +47,7 @@ import * as m0041 from './migrations/0041_billing.ts';
 import * as m0042 from './migrations/0042_record_files.ts';
 import * as m0043 from './migrations/0043_session_feedback.ts';
 import * as m0044 from './migrations/0044_access_request_level.ts';
+import * as m0045 from './migrations/0045_per_user_streams.ts';
 
 export interface MigrationOptions {
 	appRole: string;
@@ -104,6 +105,7 @@ export const MIGRATIONS: Migration[] = [
 	m0042,
 	m0043,
 	m0044,
+	m0045,
 ];
 
 // biome-ignore lint/suspicious/noExplicitAny: migrations run on any schema

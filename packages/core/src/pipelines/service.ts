@@ -24,6 +24,8 @@ import {
 	principalVars,
 	shapeFields,
 	type TableDef,
+	titleField,
+	toApiName,
 } from '@sharablework/metadata';
 import type { Host } from '@sharablework/platform';
 import { audit } from '../audit.ts';
@@ -34,7 +36,7 @@ import { appRecordTypes, isAppBuilder } from '../records/access.ts';
 import { reconcileOutput, sourceRecords } from '../records/pipeline-io.ts';
 import { Snapshot } from '../snapshot.ts';
 import { type PipelineShareStatus, pipelineShareStatus } from '../versions.ts';
-import { maskWith, outputId, type PipelineRow, runSteps } from './transform.ts';
+import { type MatchTargetsMap, maskWith, outputId, type PipelineRow, runSteps } from './transform.ts';
 
 export const PIPELINES_TICK_JOB = 'pipelines.tick';
 export const PIPELINE_RUN_JOB = 'pipelines.run';
@@ -56,11 +58,13 @@ export interface PipelineRunSummary {
 export interface PipelineSummary {
 	name: string;
 	label: string;
+	kind?: 'standard' | 'communications';
 	description?: string;
 	output: string;
 	outputLabel: string;
 	sources: string[];
 	sourceTables: { name: string; label: string; shared: boolean }[];
+	attachedTargets?: { table: string; label: string; column: string; fields: string[] }[];
 	steps: string[];
 	refresh: string;
 	shared: boolean;
@@ -90,6 +94,8 @@ const STEP_WORDS: Record<PipelineDef['steps'][number]['step'], string> = {
 	aggregate: 'Group and summarise',
 	mask: 'Hide sensitive values',
 	function: 'Run code on the rows',
+	ingestPolicy: 'Filter and tidy communications',
+	matchRecords: 'Attach to matching records',
 };
 
 export class PipelinesService {
@@ -196,6 +202,22 @@ export class PipelinesService {
 			},
 			{ ...opts, summary: `${existing ? 'Updated' : 'Made'} ${def.label}'s output table` },
 		);
+		// Keep the output recordType's field list in step when a saved pipeline adds new columns (e.g. via matchRecords).
+		const afterTable = await this.definitions.snapshot(p);
+		const outRt = afterTable.recordType(def.output);
+		if (outRt) {
+			const known = new Set(outRt.fields.map((f) => f.field));
+			const added = columns.filter((c) => !known.has(c.name));
+			if (added.length) {
+				await this.definitions.put(
+					p,
+					'recordType',
+					def.output,
+					{ fields: [...outRt.fields, ...added.map((c) => ({ field: c.name, visible: true }))] },
+					{ ...opts, summary: `Exposed new columns on ${outRt.label}` },
+				);
+			}
+		}
 		if (targetApp) {
 			const after = await this.definitions.snapshot(p);
 			const app = after.requireApp(targetApp.slug);
@@ -255,6 +277,246 @@ export class PipelinesService {
 			);
 		}
 		return { pipeline: name, archived: true };
+	}
+
+	/**
+	 * Attach a communications data flow to a target table (`projects`, `accounts`, `contacts`, etc.) by matching
+	 * sender/participant emails and domains against the target table's `email` and `url` fields.
+	 *
+	 * - When `pipeline` is app-owned and unshared, appends/updates a `matchRecords` step on that pipeline directly.
+	 * - When `pipeline` is shared in the workspace Library, creates/updates a lightweight app-local downstream
+	 *   attachment pipeline reading `pipeline.output` so the shared flow stays uncoupled from this app's tables.
+	 * - Optionally adds a `related` Communications section (`feed` timeline or `table` list) to the target's DetailView.
+	 */
+	async attachTarget(
+		p: Principal,
+		a: {
+			app: string;
+			pipeline: string;
+			targetTable: string;
+			targetFields?: string[];
+			matchBy?: ('email' | 'domain')[];
+			ignoreDomains?: string[];
+			columnName?: string;
+			onlyMatched?: boolean;
+			addDetailSection?: boolean;
+			sectionLabel?: string;
+			viewMode?: 'feed' | 'table';
+		},
+		opts: WriteOptions = {},
+	): Promise<{
+		pipeline: string;
+		output: string;
+		downstream: boolean;
+		column: string;
+		matchedFields: string[];
+		detailView?: string;
+	}> {
+		if (!canBuild(p)) throw new ProblemError('forbidden', 'Only builders can attach communications.');
+		const snap = await this.definitions.snapshot(p);
+		const app = snap.requireApp(a.app);
+		if (!isAppBuilder(p, app)) {
+			throw new ProblemError('forbidden', 'Only the owner and editors of this app can attach communications.');
+		}
+		const basePl = snap.pipelines.get(a.pipeline);
+		if (!basePl) throw new ProblemError('notFound', `There is no data flow '${a.pipeline}'.`);
+		const target = snap.table(a.targetTable);
+		if (!target) throw new ProblemError('notFound', `There is no table '${a.targetTable}'.`);
+		if (target.storage === 'live') {
+			throw new ProblemError(
+				'validation',
+				`${target.pluralLabel} are read live from their system. Switch ${target.pluralLabel} to synced to match communications automatically.`,
+			);
+		}
+		const matchedFields = a.targetFields?.length
+			? a.targetFields
+			: target.fields.filter((f) => f.type === 'email' || f.type === 'url').map((f) => f.name);
+		if (!matchedFields.length) {
+			throw new ProblemError(
+				'validation',
+				`${target.pluralLabel} has no email or URL fields to match communications against. Add an email or URL field (or pass targetFields) first.`,
+			);
+		}
+
+		const outTable = snap.table(basePl.output);
+		const colNames = new Set(outTable?.fields.map((f) => f.name) ?? []);
+		const emailCols = ['from_email', 'participant_emails', 'organizer_email'].filter((c) => colNames.has(c));
+		const domainCols = ['participant_domains', 'matched_domains'].filter((c) => colNames.has(c));
+		if (!emailCols.length && !domainCols.length) {
+			// Fallback to any email/multiSelect column in the pipeline's planned output.
+			const planned = planPipeline(basePl, (n) => snap.table(n), snap.functions).columns;
+			for (const c of planned) {
+				if (c.type === 'email') emailCols.push(c.name);
+				else if (/domain/i.test(c.name)) domainCols.push(c.name);
+				else if (/email|participant/i.test(c.name)) emailCols.push(c.name);
+			}
+		}
+		if (!emailCols.length && !domainCols.length) {
+			throw new ProblemError('validation', `Data flow '${basePl.label}' has no email or domain columns to match from.`);
+		}
+
+		const column = a.columnName ?? toApiName(target.pluralLabel);
+		const step = {
+			step: 'matchRecords' as const,
+			targetTable: target.name,
+			to: column,
+			label: target.pluralLabel,
+			...(emailCols.length ? { fromEmails: emailCols } : {}),
+			...(domainCols.length ? { fromDomains: domainCols } : {}),
+			...(a.targetFields?.length ? { targetFields: a.targetFields } : {}),
+			matchBy: a.matchBy?.length ? a.matchBy : (['email', 'domain'] as ('email' | 'domain')[]),
+			...(a.ignoreDomains?.length ? { ignoreDomains: a.ignoreDomains } : {}),
+			...(a.onlyMatched ? { onlyMatched: true } : {}),
+		};
+
+		const isShared = snap.meta.get(`pipeline:${basePl.name}`)?.scope === 'workspace';
+		let activePipeline = basePl.name;
+		let activeOutput = basePl.output;
+
+		if (!isShared) {
+			// App-owned flow: update/append matchRecords directly.
+			const nextSteps = [
+				...(basePl.steps ?? []).filter((s) => !(s.step === 'matchRecords' && s.targetTable === target.name)),
+				step,
+			];
+			await this.save(
+				p,
+				basePl.name,
+				{
+					label: basePl.label,
+					...(basePl.description ? { description: basePl.description } : {}),
+					...(basePl.kind ? { kind: basePl.kind } : {}),
+					output: basePl.output,
+					sources: basePl.sources,
+					steps: nextSteps,
+					refresh: basePl.refresh,
+				},
+				{ ...opts, app: app.slug, summary: `Attached ${basePl.label} to ${target.pluralLabel}` },
+			);
+		} else {
+			// Shared Library flow: keep the shared flow uncoupled and create/update a lightweight app-local downstream flow.
+			const downstreamName = toApiName(`${target.name}_${basePl.output}`);
+			const downstreamOutput = downstreamName;
+			activePipeline = downstreamName;
+			activeOutput = downstreamOutput;
+			const sourceCols = (outTable?.fields ?? [])
+				.filter((f) => f.type !== 'reference' || !f.reference?.targets.includes(target.name))
+				.map((f) => ({ from: f.name, to: f.name }));
+			await this.save(
+				p,
+				downstreamName,
+				{
+					label: `${target.label} communications`,
+					description: `Automatically matches ${basePl.label} to ${target.pluralLabel} by email and domain.`,
+					kind: 'communications',
+					output: downstreamOutput,
+					sources: [{ table: basePl.output, columns: sourceCols }],
+					steps: [step],
+					refresh: { afterSources: true },
+				},
+				{ ...opts, app: app.slug, summary: `Attached ${basePl.label} to ${target.pluralLabel}` },
+			);
+		}
+
+		// Ensure the output recordType & feed/table list view exist, and optionally add a related section on target DetailView.
+		const after = await this.definitions.snapshot(p);
+		const outTableDef = after.table(activeOutput);
+		const commRtName = activeOutput;
+		let feedViewName = `${commRtName}_feed`;
+		if (outTableDef) {
+			const dateField =
+				outTableDef.fields.find((f) => ['occurred_at', 'sent_at', 'meeting_at'].includes(f.name))?.name ??
+				outTableDef.fields.find((f) => f.type === 'datetime' || f.type === 'date')?.name;
+			const kindField = outTableDef.fields.find((f) => ['channel', 'kind', 'direction'].includes(f.name))?.name;
+			const bodyField = outTableDef.fields.find((f) =>
+				['snippet', 'summary', 'content', 'body'].includes(f.name),
+			)?.name;
+			const actorField = outTableDef.fields.find((f) => ['from_email', 'organizer_email'].includes(f.name))?.name;
+			const titleCol =
+				outTableDef.fields.find((f) => ['title', 'subject'].includes(f.name))?.name ?? outTableDef.fields[0]?.name;
+			const preferredMode = a.viewMode ?? (dateField ? 'feed' : 'table');
+			const modes: ('feed' | 'table' | 'cards')[] = dateField ? ['feed', 'table', 'cards'] : ['table', 'cards'];
+			const cols = [titleCol, kindField, actorField, dateField, bodyField]
+				.filter((c): c is string => Boolean(c))
+				.filter((c, i, arr) => arr.indexOf(c) === i)
+				.map((field) => ({ field }));
+			if (after.recordType(commRtName)) {
+				await this.definitions.put(
+					p,
+					'view',
+					feedViewName,
+					{
+						kind: 'list',
+						label: a.sectionLabel ?? 'Communications',
+						recordType: commRtName,
+						modes,
+						defaultMode: preferredMode === 'feed' && dateField ? 'feed' : 'table',
+						columns: cols.length ? cols : [{ field: outTableDef.fields[0].name }],
+						...(dateField
+							? {
+									sort: [{ field: dateField, direction: 'desc' }],
+									feed: {
+										dateField,
+										...(kindField ? { kindField } : {}),
+										...(bodyField ? { bodyField } : {}),
+										...(actorField ? { actorField } : {}),
+									},
+								}
+							: {}),
+					},
+					{ ...opts, summary: `Created communications timeline view for ${target.pluralLabel}` },
+				);
+			} else {
+				feedViewName = '';
+			}
+		}
+
+		let detailViewName: string | undefined;
+		if (a.addDetailSection !== false && after.recordType(commRtName)) {
+			const targetRt =
+				[...after.storedRecordTypes.keys()]
+					.map((n) => after.recordType(n))
+					.find((rt) => rt?.table === target.name && appRecordTypes(app).has(rt.name)) ?? after.recordType(target.name);
+			if (targetRt) {
+				const existingDetail =
+					after.view(`${targetRt.name}_detail`) ??
+					[...after.storedViews.keys()]
+						.map((n) => after.view(n))
+						.find((v) => v?.kind === 'detail' && v.recordType === targetRt.name);
+				if (existingDetail && existingDetail.kind === 'detail') {
+					detailViewName = existingDetail.name;
+					const relatedSection = {
+						kind: 'related' as const,
+						label: a.sectionLabel ?? 'Communications',
+						recordType: commRtName,
+						via: column,
+						...(feedViewName ? { listView: feedViewName } : {}),
+					};
+					const filtered = existingDetail.sections.filter(
+						(s) => !(s.kind === 'related' && s.recordType === commRtName && s.via === column),
+					);
+					const historyIdx = filtered.findIndex((s) => s.kind === 'history');
+					if (historyIdx >= 0) filtered.splice(historyIdx, 0, relatedSection);
+					else filtered.push(relatedSection);
+					await this.definitions.put(
+						p,
+						'view',
+						existingDetail.name,
+						{ sections: filtered },
+						{ ...opts, summary: `Added Communications section to ${targetRt.label} detail view` },
+					);
+				}
+			}
+		}
+
+		return {
+			pipeline: activePipeline,
+			output: activeOutput,
+			downstream: isShared,
+			column,
+			matchedFields,
+			...(detailViewName ? { detailView: detailViewName } : {}),
+		};
 	}
 
 	// ---------------------------------------------------------------------------------------------
@@ -344,9 +606,24 @@ export class PipelinesService {
 				return false;
 			})
 			.map((a) => ({ slug: a.slug, name: a.name }));
+		const attachedTargets = (d.steps ?? [])
+			.filter((st): st is Extract<(typeof d.steps)[number], { step: 'matchRecords' }> => st.step === 'matchRecords')
+			.map((st) => {
+				const target = snap.table(st.targetTable);
+				const fields = st.targetFields?.length
+					? st.targetFields
+					: (target?.fields.filter((f) => f.type === 'email' || f.type === 'url').map((f) => f.name) ?? []);
+				return {
+					table: st.targetTable,
+					label: target?.pluralLabel ?? st.targetTable,
+					column: st.to,
+					fields,
+				};
+			});
 		return {
 			name: d.name,
 			label: d.label,
+			...(d.kind ? { kind: d.kind } : {}),
 			...(d.description ? { description: d.description } : {}),
 			output: d.output,
 			outputLabel: snap.table(d.output)?.pluralLabel ?? d.output,
@@ -356,6 +633,7 @@ export class PipelinesService {
 				label: snap.table(s.table)?.pluralLabel ?? s.table,
 				shared: snap.meta.get(`table:${s.table}`)?.scope === 'workspace',
 			})),
+			...(attachedTargets.length ? { attachedTargets } : {}),
 			steps: (d.steps ?? []).map((s) => STEP_WORDS[s.step]),
 			refresh: `Runs ${refresh.join(', ')}`.replace(/, ([^,]*)$/, ' and $1'),
 			shared: meta?.scope === 'workspace',
@@ -420,7 +698,15 @@ export class PipelinesService {
 					.where('archived_at', 'is', null)
 					.execute(),
 			);
-		const tables = new Set(rows.flatMap((r) => (r.body as unknown as PipelineDef).sources.map((s) => s.table)));
+		const tables = new Set(
+			rows.flatMap((r) => {
+				const pl = r.body as unknown as PipelineDef;
+				return [
+					...pl.sources.map((s) => s.table),
+					...(pl.steps ?? []).flatMap((st) => (st.step === 'matchRecords' ? [st.targetTable] : [])),
+				];
+			}),
+		);
 		this.sources.set(workspaceId, { at: Date.now(), tables });
 		return tables;
 	}
@@ -437,9 +723,13 @@ export class PipelinesService {
 
 	private async dispatchFor(workspaceId: string, environment: string, table: string): Promise<void> {
 		const snap = await this.definitions.snapshot(pipelinePrincipal(workspaceId, environment));
-		for (const d of snap.pipelines.values())
-			if ((d.refresh?.afterSources ?? true) && d.sources.some((s) => s.table === table))
+		for (const d of snap.pipelines.values()) {
+			const usesTable =
+				d.sources.some((s) => s.table === table) ||
+				(d.steps ?? []).some((st) => st.step === 'matchRecords' && st.targetTable === table);
+			if ((d.refresh?.afterSources ?? true) && usesTable)
 				await this.dispatch(workspaceId, environment, d.name, 'upstream', 'A source changed');
+		}
 	}
 
 	/** Every minute: pipelines whose schedule is due run in production. */
@@ -485,11 +775,12 @@ export class PipelinesService {
 		start: PipelineRow[],
 		ctx: { now: Date; today: string },
 		p: Principal & { timeZone: string },
+		targets: MatchTargetsMap,
 	): Promise<PipelineRow[]> {
 		let rows = start;
 		let pending: PipelineDef['steps'] = [];
 		const flush = () => {
-			if (pending.length) rows = runSteps({ ...def, steps: pending }, rows, ctx);
+			if (pending.length) rows = runSteps({ ...def, steps: pending }, rows, ctx, targets);
 			pending = [];
 		};
 		for (const [i, step] of (def.steps ?? []).entries()) {
@@ -574,8 +865,8 @@ export class PipelinesService {
 		try {
 			const now = new Date();
 			const ctx = { now, today: dateInZone(now, timeZone) };
-			// Read the sources; then the steps (code steps run outside any transaction); then write the output.
-			const start = await this.db.writeAs(p).run(async (tx) => {
+			// Read the sources and any `matchRecords` target tables; then run steps; then write the output.
+			const { start, targets } = await this.db.writeAs(p).run(async (tx) => {
 				const start: PipelineRow[] = [];
 				for (const src of def.sources) {
 					const table = snap.table(src.table) as TableDef;
@@ -599,9 +890,37 @@ export class PipelinesService {
 						start.push({ key: `${table.name}:${r.id}`, source: table.name, values });
 					}
 				}
-				return start;
+				const targets: MatchTargetsMap = new Map();
+				const targetNames = new Set(
+					(def.steps ?? []).flatMap((st) => (st.step === 'matchRecords' ? [st.targetTable] : [])),
+				);
+				for (const tname of targetNames) {
+					const table = snap.table(tname);
+					if (!table) continue;
+					const shaping = shapeFields(snap.policies, table.fields, {
+						channel: 'pipeline',
+						principal: principalVars(p),
+						operation: 'read',
+					});
+					const tf = titleField(table);
+					const records = [];
+					for (const r of await sourceRecords(tx, { workspaceId, environment, table })) {
+						const byName: Record<string, unknown> = {};
+						for (const f of table.fields) {
+							let v: unknown = r.values[f.id] ?? null;
+							if (shaping.excluded.includes(f.name)) v = null;
+							else if (shaping.masks[f.name]) v = maskWith(v, shaping.masks[f.name]);
+							byName[f.name] = v;
+						}
+						const rawTitle = tf ? byName[tf.name] : undefined;
+						const display = typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle.trim() : r.id;
+						records.push({ id: r.id, display, values: byName });
+					}
+					targets.set(tname, { table, records });
+				}
+				return { start, targets };
 			});
-			const rows = await this.transform(snap, def, start, ctx, { ...p, timeZone });
+			const rows = await this.transform(snap, def, start, ctx, { ...p, timeZone }, targets);
 			counts = await this.db.writeAs(p).run(async (tx) => {
 				const ids = new Map(output.fields.map((f) => [f.name, f.id]));
 				const made = rows.map((r) => {

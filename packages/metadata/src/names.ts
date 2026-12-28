@@ -117,6 +117,17 @@ export function mapViewFields(
 					}
 				: {}),
 			...(view.tree ? { tree: { parentField: map(view.tree.parentField) } } : {}),
+			...(view.feed
+				? {
+						feed: {
+							dateField: map(view.feed.dateField),
+							...(view.feed.kindField ? { kindField: map(view.feed.kindField) } : {}),
+							...(view.feed.bodyField ? { bodyField: map(view.feed.bodyField) } : {}),
+							...(view.feed.actorField ? { actorField: map(view.feed.actorField) } : {}),
+							...(view.feed.metaFields ? { metaFields: view.feed.metaFields.map(map) } : {}),
+						},
+					}
+				: {}),
 		};
 	}
 	const sections = view.sections.map((s) => {

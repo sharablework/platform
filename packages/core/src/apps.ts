@@ -89,6 +89,14 @@ export interface AppRuntime {
 	visitor?: boolean;
 	/** Someone signed in (a member, or a guest outside the workspace): they have a bell (§11.6.7). */
 	signedIn?: boolean;
+	/** End-user (`perUser`) connectors used by this app (Gmail, Meet, per-user Salesforce, etc.). */
+	userConnections?: {
+		connectors: string[];
+		unconnected: string[];
+		preview?: boolean;
+		/** Name of an app page containing a `connections` block, if one exists. */
+		page?: string;
+	};
 }
 
 export class AppsService {
@@ -467,6 +475,11 @@ export class AppsService {
 				const script = c ? await componentScript(c) : undefined;
 				if (script) components[name] = script;
 			}
+			// End-user (`perUser`) connectors required by this app (Gmail, Meet, per-user Salesforce, etc.).
+			const userConnections =
+				appRef && !visitor
+					? await resolveUserConnectionsSummary(tx, snap, app, pages, p, Boolean(opts.draft))
+					: undefined;
 			return {
 				app: {
 					id: app.id,
@@ -502,7 +515,38 @@ export class AppsService {
 				// Members use actions; visitors don't run code.
 				...(p.memberId ? { actions: appActions(snap, app) } : {}),
 				currentMember: p.previewAs?.memberId ?? p.memberId,
+				...(userConnections ? { userConnections } : {}),
 			};
+		});
+	}
+
+	/** Return the `perUser` connector slugs used by an app (including upstream of its data flows). */
+	async userConnectorSlugs(
+		p: RecordPrincipal,
+		appRef: string,
+		opts: { draft?: boolean } = {},
+	): Promise<{ connectors: string[]; syncedConnectors: string[] }> {
+		return this.db.asMember(p).run(async (tx) => {
+			const snap = await this.loadSnapshot(tx, p, { app: appRef, draft: opts.draft });
+			const app = snap.requireApp(appRef);
+			const tables = appPerUserTables(snap, app);
+			if (!tables.length) return { connectors: [], syncedConnectors: [] };
+			const connRows = await tx
+				.selectFrom('connections')
+				.select(['name', 'connector'])
+				.where('status', '<>', 'retired')
+				.execute();
+			const byName = new Map(connRows.map((c) => [c.name, c.connector]));
+			const connectors = new Set<string>();
+			const synced = new Set<string>();
+			for (const t of tables) {
+				const cname = t.connection?.connection;
+				if (!cname) continue;
+				const slug = byName.get(cname) ?? cname.replace(/_\d+$/, '');
+				connectors.add(slug);
+				if (t.storage === 'synced') synced.add(slug);
+			}
+			return { connectors: [...connectors], syncedConnectors: [...synced] };
 		});
 	}
 }
@@ -570,6 +614,92 @@ function defaultNavigation(
 
 function navPages(items: NavItem[]): string[] {
 	return items.flatMap((i) => (i.kind === 'page' ? [i.page] : i.kind === 'group' ? navPages(i.items) : []));
+}
+
+/** Collect all tables reachable from an app (directly via recordTypes or upstream through its data flows) with `userConnection === 'perUser'`. */
+export function appPerUserTables(snap: Snapshot, app: AppDef) {
+	const visitedTables = new Set<string>();
+	const queue: string[] = [];
+	for (const rtName of appRecordTypes(app)) {
+		const rt = snap.recordType(rtName);
+		if (rt) queue.push(rt.table);
+	}
+	for (const asset of [...app.assets, ...app.uses.map((u) => u.asset)]) {
+		if (asset.startsWith('pipeline:')) {
+			const pl = snap.pipelines.get(asset.slice(9));
+			if (pl) {
+				queue.push(pl.output);
+				for (const s of pl.sources) queue.push(s.table);
+			}
+		}
+	}
+	const out: NonNullable<ReturnType<Snapshot['table']>>[] = [];
+	while (queue.length) {
+		const tname = queue.pop()!;
+		if (visitedTables.has(tname)) continue;
+		visitedTables.add(tname);
+		const t = snap.table(tname);
+		if (!t) continue;
+		if (t.connection?.userConnection === 'perUser') out.push(t);
+		if (t.pipeline) {
+			const pl = snap.pipelines.get(t.pipeline);
+			if (pl) for (const s of pl.sources) queue.push(s.table);
+		}
+	}
+	return out;
+}
+
+function pageHasConnectionsBlock(page: PageDef): boolean {
+	for (const row of page.layout.rows) {
+		for (const cell of row.cells) {
+			const b = cell.block;
+			if (!b) continue;
+			if (b.kind === 'connections') return true;
+			if (b.kind === 'tabs' && b.tabs.some((t) => t.blocks.some((c) => c.block.kind === 'connections'))) return true;
+			if (b.kind === 'accordion' && b.items.some((i) => i.blocks.some((c) => c.block.kind === 'connections')))
+				return true;
+		}
+	}
+	return false;
+}
+
+async function resolveUserConnectionsSummary(
+	tx: Parameters<Parameters<ReturnType<Db['asMember']>['run']>[0]>[0],
+	snap: Snapshot,
+	app: AppDef,
+	pages: Record<string, PageDef>,
+	p: RecordPrincipal,
+	draft: boolean,
+): Promise<AppRuntime['userConnections']> {
+	const tables = appPerUserTables(snap, app);
+	if (!tables.length) return undefined;
+	const connRows = await tx
+		.selectFrom('connections')
+		.select(['name', 'connector', 'member_id', 'status'])
+		.where('status', '<>', 'retired')
+		.execute();
+	const byName = new Map(connRows.map((c) => [c.name, c.connector]));
+	const connectors = [
+		...new Set(
+			tables
+				.map((t) => t.connection?.connection)
+				.filter((n): n is string => Boolean(n))
+				.map((n) => byName.get(n) ?? n.replace(/_\d+$/, '')),
+		),
+	];
+	if (!connectors.length) return undefined;
+	const memberId = p.previewAs?.memberId ?? p.memberId;
+	const myConnected = new Set(
+		connRows.filter((c) => c.member_id === memberId && c.status === 'active').map((c) => c.connector),
+	);
+	const unconnected = connectors.filter((slug) => !myConnected.has(slug));
+	const connPage = Object.values(pages).find(pageHasConnectionsBlock)?.name;
+	return {
+		connectors,
+		unconnected,
+		...(draft || p.environment !== 'production' ? { preview: true } : {}),
+		...(connPage ? { page: connPage } : {}),
+	};
 }
 
 /** The workspace's brand from its settings, when it has one (§7.10). Visitors may not read the workspace: none then. */

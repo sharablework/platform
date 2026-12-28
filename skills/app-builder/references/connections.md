@@ -22,6 +22,12 @@ People keep their data where it is. There are two ways to use it:
 3. `install_table` for each object the app needs, **the linked ones too** (install Account with Opportunity), so
    links show names. Pass `storage: 'synced'` to copy it; installing again with the other storage switches it. Each
    gets its data type and list, detail and form views, like any table.
+   - **End-user personal connections (`userConnection: "perUser"`):** When each user of the published app should connect
+     their **own** account (default for **Gmail** and **Google Meet**, and opt-in for **Salesforce**, **Google Sheets**,
+     **Airtable**, etc.), pass `userConnection: "perUser"`. While the builder tests in preview, Sharable uses the
+     builder's configured connection seamlessly; when published, each user connects their own account. Always add a
+     standard **Connections** page with a `{ kind: "connections" }` block to the app navigation so users have a clear
+     place to connect and manage their accounts.
 4. For synced tables, the first copy starts at once. `sync_status` says whether it is up to date, how many records
    it holds and what the last syncs changed; `run_stream` syncs now (and resumes a paused sync). A sync pauses when
    the system's sign-in ends and resumes once it is connected again.

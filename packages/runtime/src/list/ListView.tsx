@@ -47,6 +47,7 @@ const BoardMode = lazy(() => import('./dnd.tsx').then((m) => ({ default: m.Board
 const CalendarMode = lazy(() => import('./dnd.tsx').then((m) => ({ default: m.CalendarMode })));
 const TimelineMode = lazy(() => import('./TimelineView.tsx').then((m) => ({ default: m.TimelineMode })));
 const TreeMode = lazy(() => import('./TreeView.tsx').then((m) => ({ default: m.TreeMode })));
+const FeedMode = lazy(() => import('./FeedView.tsx').then((m) => ({ default: m.FeedMode })));
 
 const MODE_ICONS: Record<string, ReactNode> = {
 	table: <IconTable />,
@@ -55,6 +56,7 @@ const MODE_ICONS: Record<string, ReactNode> = {
 	calendar: <IconCalendar />,
 	timeline: <IconTimeline />,
 	tree: <IconSitemap />,
+	feed: <IconTimeline />,
 };
 
 function useDebounced<T>(value: T, ms: number): T {
@@ -233,7 +235,7 @@ export function ListView({
 						mode={mode}
 						setMode={(m) => set('mode', m === view.defaultMode ? undefined : m)}
 						modeIcons={MODE_ICONS}
-						sortFields={mode === 'table' || mode === 'cards' ? sortFields : []}
+						sortFields={mode === 'table' || mode === 'cards' || mode === 'feed' ? sortFields : []}
 						sort={sort}
 						setSort={setSort}
 						columns={
@@ -387,6 +389,21 @@ export function ListView({
 						search={search}
 						sort={sort}
 						highlight={highlight}
+					/>
+				)}
+				{mode === 'feed' && view.feed && (
+					<FeedMode
+						rt={rt}
+						dateField={view.feed.dateField}
+						kindField={view.feed.kindField}
+						bodyField={view.feed.bodyField}
+						actorField={view.feed.actorField}
+						metaFields={view.feed.metaFields}
+						filter={filter}
+						search={search}
+						sort={sort}
+						highlight={highlight}
+						empty={empty}
 					/>
 				)}
 			</Suspense>

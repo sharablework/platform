@@ -27,7 +27,7 @@ import { NewFieldModal } from './FieldSettings.tsx';
 import { ListExtras } from './ListExtras.tsx';
 import { useDefinition } from './useDefinition.ts';
 
-const MODES: ListMode[] = ['table', 'cards', 'board', 'calendar'];
+const MODES: ListMode[] = ['table', 'cards', 'board', 'calendar', 'feed'];
 
 export function move<T>(list: T[], i: number, by: number): T[] {
 	const j = i + by;
@@ -62,6 +62,7 @@ export function ListPanel({ ws, app, view }: { ws: string; app: string; view: st
 		};
 		if (modes.includes('board') && !def.board && groupable[0]) next.board = { groupField: groupable[0].name };
 		if (modes.includes('calendar') && !def.calendar && dated[0]) next.calendar = { startField: dated[0].name };
+		if (modes.includes('feed') && !def.feed && dated[0]) next.feed = { dateField: dated[0].name };
 		save(next);
 	};
 
@@ -90,7 +91,8 @@ export function ListPanel({ ws, app, view }: { ws: string; app: string; view: st
 				</Text>
 				<Group gap="xs">
 					{MODES.map((m) => {
-						const unavailable = (m === 'board' && !groupable.length) || (m === 'calendar' && !dated.length);
+						const unavailable =
+							(m === 'board' && !groupable.length) || ((m === 'calendar' || m === 'feed') && !dated.length);
 						return (
 							<Tooltip
 								key={m}
@@ -137,6 +139,16 @@ export function ListPanel({ ws, app, view }: { ws: string; app: string; view: st
 						value={def.calendar?.startField ?? null}
 						data={dated.map((f) => ({ value: f.name, label: f.label }))}
 						onChange={(v) => v && save({ calendar: { ...def.calendar, startField: v } })}
+					/>
+				)}
+				{def.modes.includes('feed') && (
+					<Select
+						size="xs"
+						label="Timeline date"
+						allowDeselect={false}
+						value={def.feed?.dateField ?? null}
+						data={dated.map((f) => ({ value: f.name, label: f.label }))}
+						onChange={(v) => v && save({ feed: { ...def.feed, dateField: v } })}
 					/>
 				)}
 			</Stack>

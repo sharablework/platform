@@ -75,6 +75,13 @@ export interface AppRuntime {
 	signedIn?: boolean;
 	/** Show the Free-tier "Built with Sharable · Remix" badge on published cloud Free apps. */
 	showBadge?: boolean;
+	/** End-user (`perUser`) connectors used by this app (Gmail, Meet, per-user Salesforce, etc.). */
+	userConnections?: {
+		connectors: string[];
+		unconnected: string[];
+		preview?: boolean;
+		page?: string;
+	};
 }
 
 /** `previewAs` (builders, preview only): `role:<name>` or `member:<id>`. */

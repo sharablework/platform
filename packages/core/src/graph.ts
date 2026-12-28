@@ -142,7 +142,10 @@ export function dependenciesOf(snap: Snapshot, kind: DefinitionKind, name: strin
 		if (pl) {
 			for (const s of pl.sources) out.add(assetKey('table', s.table));
 			if (pl.output) out.add(assetKey('table', pl.output));
-			for (const st of pl.steps) if (st.step === 'function') out.add(assetKey('function', st.function));
+			for (const st of pl.steps) {
+				if (st.step === 'function') out.add(assetKey('function', st.function));
+				if (st.step === 'matchRecords') out.add(assetKey('table', st.targetTable));
+			}
 		}
 	}
 	return [...out].filter((k) => k !== assetKey(kind, name));

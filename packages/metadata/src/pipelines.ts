@@ -217,6 +217,133 @@ export function planPipeline(
 					);
 				}
 				break;
+			case 'ingestPolicy': {
+				need(`${at}.fields.participants`, step.fields.participants);
+				if (step.fields.from) need(`${at}.fields.from`, step.fields.from);
+				if (step.fields.domains) need(`${at}.fields.domains`, step.fields.domains);
+				if (step.fields.subject) need(`${at}.fields.subject`, step.fields.subject);
+				if (step.fields.durationMinutes) need(`${at}.fields.durationMinutes`, step.fields.durationMinutes);
+				if (step.fields.signals) need(`${at}.fields.signals`, step.fields.signals);
+				if (step.fields.kind) need(`${at}.fields.kind`, step.fields.kind);
+				const participantCol = current.find((c) => c.name === step.fields.participants);
+				if (step.extractDomainsTo && !current.some((c) => c.name === step.extractDomainsTo)) {
+					current.push({
+						name: step.extractDomainsTo,
+						label: words(step.extractDomainsTo),
+						type: 'multiSelect',
+						from: { constraints: { allowCustom: true } },
+						lineage: participantCol ? [...participantCol.lineage] : [],
+						classification: participantCol?.classification ?? { level: 'internal', labels: [], source: 'default' },
+					});
+				}
+				if (step.rules?.mode === 'shadow') {
+					if (!current.some((c) => c.name === 'policy_decision')) {
+						current.push({
+							name: 'policy_decision',
+							label: 'Policy decision',
+							type: 'select',
+							from: {
+								options: [
+									{ value: 'ingest', label: 'Ingest', color: 'teal' },
+									{ value: 'skip', label: 'Skip', color: 'gray' },
+								],
+							},
+							lineage: participantCol ? [...participantCol.lineage] : [],
+							classification: { level: 'internal', labels: [], source: 'default' },
+						});
+					}
+					if (!current.some((c) => c.name === 'policy_reason')) {
+						current.push({
+							name: 'policy_reason',
+							label: 'Policy reason',
+							type: 'text',
+							lineage: participantCol ? [...participantCol.lineage] : [],
+							classification: { level: 'internal', labels: [], source: 'default' },
+						});
+					}
+				}
+				break;
+			}
+			case 'matchRecords': {
+				const target = table(step.targetTable);
+				if (!target) {
+					errors.push({
+						path: `${at}.targetTable`,
+						code: 'unknown_table',
+						message: `There is no table '${step.targetTable}'.`,
+					});
+				} else {
+					if (target.storage === 'live') {
+						errors.push({
+							path: `${at}.targetTable`,
+							code: 'live_source',
+							message: `${target.label} is read live from its system, so communications can't be matched against it automatically. Switch it to copied (synced) first.`,
+						});
+					}
+					if (target.pipeline === def.name || step.targetTable === def.output) {
+						errors.push({
+							path: `${at}.targetTable`,
+							code: 'cycle',
+							message: `A data flow can't match records against its own output.`,
+						});
+					}
+					if (step.targetFields?.length) {
+						for (const [j, tf] of step.targetFields.entries()) {
+							const f = target.fields.find((x) => x.name === tf);
+							if (!f) {
+								errors.push({
+									path: `${at}.targetFields.${j}`,
+									code: 'unknown_field',
+									message: `${target.label} has no field '${tf}'.`,
+								});
+							} else if (!['email', 'url', 'text'].includes(f.type)) {
+								errors.push({
+									path: `${at}.targetFields.${j}`,
+									code: 'invalid',
+									message: `'${f.label}' must be an email, URL, or text field to match communications.`,
+								});
+							}
+						}
+					}
+				}
+				for (const [j, c] of (step.fromEmails ?? []).entries()) need(`${at}.fromEmails.${j}`, c);
+				for (const [j, c] of (step.fromDomains ?? []).entries()) need(`${at}.fromDomains.${j}`, c);
+				if (!(step.fromEmails?.length || step.fromDomains?.length)) {
+					errors.push({
+						path: `${at}`,
+						code: 'missing',
+						message: `Choose at least one email or domain column ('fromEmails' or 'fromDomains') to match from.`,
+					});
+				}
+				const refCols = [...(step.fromEmails ?? []), ...(step.fromDomains ?? [])]
+					.map((n) => current.find((c) => c.name === n))
+					.filter((c): c is PipelineColumn => Boolean(c));
+				const targetMatchFields = target
+					? step.targetFields?.length
+						? target.fields.filter((f) => step.targetFields?.includes(f.name))
+						: target.fields.filter((f) => f.type === 'email' || f.type === 'url')
+					: [];
+				const colDef: PipelineColumn = {
+					name: step.to,
+					label: step.label ?? target?.pluralLabel ?? words(step.to),
+					type: 'reference',
+					from: { reference: { targets: [step.targetTable], cardinality: 'many' } },
+					lineage: [
+						...new Set([
+							...refCols.flatMap((c) => c.lineage),
+							...targetMatchFields.map((f) => `${step.targetTable}.${f.name}`),
+						]),
+					],
+					classification: mergeClassifications([
+						...refCols.map((c) => c.classification),
+						...targetMatchFields.map((f) => f.classification),
+					]),
+				};
+				const idx = current.findIndex((c) => c.name === step.to);
+				if (idx >= 0) current[idx] = colDef;
+				else current.push(colDef);
+				break;
+			}
 		}
 	}
 	if (!current.length) errors.push({ path: 'sources', code: 'no_columns', message: 'The data flow makes no columns.' });
@@ -242,15 +369,20 @@ export function validatePipeline(
 	}
 	// No loops through other pipelines: they would run each other forever.
 	const seen = new Set<string>();
+	const matchTargets = (def.steps ?? []).flatMap((s) => (s.step === 'matchRecords' ? [s.targetTable] : []));
 	const upstream = (table: string): boolean => {
 		if (table === def.output) return true;
 		const owner = ctx.table(table)?.pipeline;
 		const other = owner && owner !== def.name ? ctx.pipelines?.get(owner) : undefined;
 		if (!other || seen.has(other.name)) return false;
 		seen.add(other.name);
-		return other.sources.some((s) => upstream(s.table));
+		const otherDeps = [
+			...other.sources.map((s) => s.table),
+			...(other.steps ?? []).flatMap((s) => (s.step === 'matchRecords' ? [s.targetTable] : [])),
+		];
+		return otherDeps.some((t) => upstream(t));
 	};
-	if (def.sources.some((s) => s.table !== def.output && upstream(s.table)))
+	if ([...def.sources.map((s) => s.table), ...matchTargets].some((t) => t !== def.output && upstream(t)))
 		errors.push({
 			path: 'sources',
 			code: 'cycle',

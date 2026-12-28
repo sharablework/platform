@@ -45,6 +45,7 @@ export const MODE_LABELS: Record<ListMode, string> = {
 	calendar: 'Calendar',
 	timeline: 'Timeline',
 	tree: 'Tree',
+	feed: 'Activity feed',
 };
 
 /** Words for list totals. */

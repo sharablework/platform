@@ -60,6 +60,7 @@ import {
 	IconNumber,
 	IconPencil,
 	IconPhoto,
+	IconPlugConnected,
 	IconPlus,
 	IconTable,
 	IconTextSize,
@@ -215,6 +216,12 @@ function useAddBlock(ws: string, app: string, page: string, onAdded?: () => void
 			const rt = (firstList && env.runtime.recordTypes[firstList.recordType.name]) || recordTypes[0];
 			let block: Block;
 			if (kind === 'markdown') block = { kind: 'markdown', content: 'Write something here.' };
+			else if (kind === 'connections')
+				block = {
+					kind: 'connections',
+					title: 'Your connected accounts',
+					description: 'Connect your personal accounts to sync data into this app.',
+				};
 			else if (kind === 'form') {
 				const [name, v] = forms[0] ?? [];
 				if (!name) return;
@@ -249,7 +256,15 @@ function useAddBlock(ws: string, app: string, page: string, onAdded?: () => void
 			setCells([
 				...cells,
 				// New blocks take thirds (§7.8): a number a third, a chart or table two thirds, the rest the full width.
-				{ block, span: kind === 'metric' ? 4 : kind === 'view' || kind === 'markdown' || kind === 'form' ? 12 : 8 },
+				{
+					block,
+					span:
+						kind === 'metric'
+							? 4
+							: kind === 'view' || kind === 'markdown' || kind === 'form' || kind === 'connections'
+								? 12
+								: 8,
+				},
 			]);
 		} finally {
 			setAdding(false);
@@ -259,7 +274,7 @@ function useAddBlock(ws: string, app: string, page: string, onAdded?: () => void
 	return { def, loading, save, cells, setCells, adding, add, addImage, recordTypes, lists, forms };
 }
 
-type AddKind = 'metric' | 'chart' | 'table' | 'view' | 'markdown' | 'form';
+type AddKind = 'metric' | 'chart' | 'table' | 'view' | 'markdown' | 'form' | 'connections';
 
 /** The kinds of block, in plain words, and whether this app has what each needs. */
 function addOptions(a: ReturnType<typeof useAddBlock>) {
@@ -269,6 +284,7 @@ function addOptions(a: ReturnType<typeof useAddBlock>) {
 		{ kind: 'table', label: 'A table of totals', icon: IconTable, ok: a.recordTypes.length > 0 },
 		{ kind: 'view', label: 'A list', icon: IconList, ok: a.lists.length > 0 },
 		{ kind: 'form', label: 'A form', icon: IconForms, ok: a.forms.length > 0 },
+		{ kind: 'connections', label: 'Connections', icon: IconPlugConnected, ok: true },
 		{ kind: 'markdown', label: 'Text', icon: IconTextSize, ok: true },
 	] as const satisfies readonly { kind: AddKind; label: string; icon: unknown; ok: boolean }[];
 }

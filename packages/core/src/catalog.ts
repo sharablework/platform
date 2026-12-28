@@ -201,9 +201,23 @@ export class CatalogService {
 	/** Make a live or synced table for one object, with its data type and views. */
 	async install(
 		p: Principal,
-		a: { connection: string; object: string; name?: string; label?: string; storage?: 'live' | 'synced' },
+		a: {
+			connection: string;
+			object: string;
+			name?: string;
+			label?: string;
+			storage?: 'live' | 'synced';
+			userConnection?: 'shared' | 'perUser';
+		},
 		opts: WriteOptions = {},
-	): Promise<{ table: string; created: boolean; linked: string[]; storage: 'live' | 'synced'; drift?: Drift }> {
+	): Promise<{
+		table: string;
+		created: boolean;
+		linked: string[];
+		storage: 'live' | 'synced';
+		userConnection: 'shared' | 'perUser';
+		drift?: Drift;
+	}> {
 		const summaries = await this.connections.list(p);
 		const summary = summaries.find((c) => c.id === a.connection || c.name === a.connection);
 		if (!summary)
@@ -218,7 +232,9 @@ export class CatalogService {
 		const snap = await this.definitions.snapshot(p);
 		const installed = connectedTables(snap, summary.name);
 		const existing = installed.find((t) => t.connection?.object === a.object);
-		const storage = a.storage ?? (existing?.storage === 'synced' ? 'synced' : 'live');
+		const storage = a.storage ?? (existing?.storage === 'synced' ? 'synced' : (obj.defaultStorage ?? 'live'));
+		const userConnection =
+			a.userConnection ?? existing?.connection?.userConnection ?? obj.defaultUserConnection ?? 'shared';
 		const { manifest } = (await this.connections.byId(p, summary.id)).handle.connector;
 		if (storage === 'synced' && manifest.capabilities.changes !== 'cursor')
 			throw new ProblemError(
@@ -254,9 +270,20 @@ export class CatalogService {
 				pluralLabel: existing?.pluralLabel ?? obj.pluralLabel ?? `${obj.label}s`,
 				...(obj.description ? { description: obj.description } : {}),
 				storage,
-				connection: { connection: summary.name, object: a.object },
+				connection: {
+					connection: summary.name,
+					object: a.object,
+					...(userConnection === 'perUser' ? { userConnection } : {}),
+				},
 				capabilities,
-				...(storage === 'synced' ? { sync: existing?.sync ?? DEFAULT_SYNC } : {}),
+				...(storage === 'synced'
+					? {
+							sync: existing?.sync ?? {
+								schedule: obj.defaultSync?.schedule ?? DEFAULT_SYNC.schedule,
+								deletionStrategy: obj.defaultSync?.deletionStrategy ?? DEFAULT_SYNC.deletionStrategy,
+							},
+						}
+					: {}),
 				fields: merged?.fields ?? fields,
 			},
 			{
@@ -335,7 +362,14 @@ export class CatalogService {
 			);
 			linked.push(t.name);
 		}
-		return { table: name, created: Boolean(r.created), linked, storage, ...(merged ? { drift: merged.drift } : {}) };
+		return {
+			table: name,
+			created: Boolean(r.created),
+			linked,
+			storage,
+			userConnection,
+			...(merged ? { drift: merged.drift } : {}),
+		};
 	}
 }
 

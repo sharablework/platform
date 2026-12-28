@@ -1,5 +1,6 @@
 export * from './cel-values.ts';
 export * from './classify.ts';
+export * from './communications.ts';
 export * from './condition.ts';
 export * from './conformance.ts';
 export * from './connect-options.ts';

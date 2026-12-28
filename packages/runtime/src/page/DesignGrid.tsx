@@ -278,7 +278,9 @@ function blockKeys(cells: { block?: Block }[]): string[] {
 												? `t:${b.tabs.map((x) => x.id).join(',')}`
 												: b.kind === 'accordion'
 													? `acc:${b.items.map((x) => x.id).join(',')}`
-													: `m:${b.content}`;
+													: b.kind === 'connections'
+														? `conn:${b.connectors?.join(',') ?? 'all'}`
+														: `m:${b.content}`;
 		const n = seen.get(id) ?? 0;
 		seen.set(id, n + 1);
 		return `${id}#${n}`;

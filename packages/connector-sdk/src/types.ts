@@ -10,6 +10,7 @@ import type {
 	FieldType,
 	Filter,
 	SortSpec,
+	StreamSettings,
 	TableDef,
 } from '@sharablework/metadata';
 
@@ -81,6 +82,12 @@ export interface CatalogObject {
 	/** Native fields the connector can't map yet, by name and type. */
 	unsupportedFields?: { name: string; type: string }[];
 	recordCount?: number;
+	/** Recommended storage mode when installing this object (e.g. 'synced' for Gmail/Meet). */
+	defaultStorage?: 'live' | 'synced';
+	/** Recommended stream settings when installed as synced (e.g. deletionStrategy: 'none' for append-only logs). */
+	defaultSync?: Partial<StreamSettings>;
+	/** Recommended connection scope ('perUser' when published-app users each connect their own account). */
+	defaultUserConnection?: 'shared' | 'perUser';
 }
 
 export interface VendorRecord {

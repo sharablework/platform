@@ -12,6 +12,10 @@
  */
 import { airtableConnector } from '@sharablework/connector-airtable';
 import { fakeAirtable } from '@sharablework/connector-airtable/fake';
+import { googleGmailConnector } from '@sharablework/connector-google-gmail';
+import { fakeGoogleGmail } from '@sharablework/connector-google-gmail/fake';
+import { googleMeetConnector } from '@sharablework/connector-google-meet';
+import { fakeGoogleMeet } from '@sharablework/connector-google-meet/fake';
 import { googleSheetsConnector } from '@sharablework/connector-google-sheets';
 import { fakeGoogleSheets } from '@sharablework/connector-google-sheets/fake';
 import { salesforceConnector } from '@sharablework/connector-salesforce';
@@ -47,8 +51,24 @@ export function connectorsFromEnv(env: Record<string, string | undefined>, apiUr
 			connector: googleSheetsConnector({ clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET }),
 			fetch,
 		});
-	} else if (env.SHARABLE_FAKE_GOOGLE_SHEETS === '1' && local) {
-		handles.set('google-sheets', fakeGoogleSheetsHandle(`${api}${FAKE_GOOGLE_PATH}`));
+		handles.set('google-gmail', {
+			connector: googleGmailConnector({ clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET }),
+			fetch,
+		});
+		handles.set('google-meet', {
+			connector: googleMeetConnector({ clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET }),
+			fetch,
+		});
+	} else {
+		if (env.SHARABLE_FAKE_GOOGLE_SHEETS === '1' && local) {
+			handles.set('google-sheets', fakeGoogleSheetsHandle(`${api}${FAKE_GOOGLE_PATH}`));
+		}
+		if (env.SHARABLE_FAKE_GOOGLE_GMAIL === '1' && local) {
+			handles.set('google-gmail', fakeGoogleGmailHandle(`${api}${FAKE_GOOGLE_PATH}`));
+		}
+		if (env.SHARABLE_FAKE_GOOGLE_MEET === '1' && local) {
+			handles.set('google-meet', fakeGoogleMeetHandle(`${api}${FAKE_GOOGLE_PATH}`));
+		}
 	}
 	if (env.AIRTABLE_CLIENT_ID && env.AIRTABLE_CLIENT_SECRET) {
 		handles.set('airtable', {
@@ -91,6 +111,24 @@ export function fakeGoogleSheetsHandle(accountsUrl: string): ConnectorHandle {
 	const fake = fakeGoogleSheets();
 	return {
 		connector: googleSheetsConnector({ clientId: 'fake', clientSecret: 'fake', accountsUrl }),
+		fetch: fake.fetch,
+	};
+}
+
+/** A fake Gmail behind the Gmail connector, with realistic contractor/internal/newsletter threads. */
+export function fakeGoogleGmailHandle(accountsUrl: string): ConnectorHandle {
+	const fake = fakeGoogleGmail();
+	return {
+		connector: googleGmailConnector({ clientId: 'fake', clientSecret: 'fake', accountsUrl }),
+		fetch: fake.fetch,
+	};
+}
+
+/** A fake Google Meet behind the Meet connector, with Gemini Notes summaries and optional transcripts. */
+export function fakeGoogleMeetHandle(accountsUrl: string): ConnectorHandle {
+	const fake = fakeGoogleMeet();
+	return {
+		connector: googleMeetConnector({ clientId: 'fake', clientSecret: 'fake', accountsUrl }),
 		fetch: fake.fetch,
 	};
 }
