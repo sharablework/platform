@@ -221,11 +221,33 @@ test('a page in design mode: drag blocks, widen them from the corner, settings i
 			.toEqual({ kind: 'public' });
 		await page.keyboard.press('Escape');
 
-		// Add from the tile at the end of the page.
-		await page.getByRole('button', { name: 'Add', exact: true }).click();
-		await page.getByRole('dialog', { name: 'Add to the page' }).getByRole('button', { name: 'Text' }).click();
-		await expect.poll(async () => (await cells()).length).toBe(4);
-		await expect(page.getByRole('dialog', { name: 'Add to the page' })).toHaveCount(0);
+		// No "Add" tile on the dashboard and no "Edit menu" button in the left nav; tabs reorder directly via drag or keyboard.
+		await expect(page.getByRole('button', { name: 'Add', exact: true })).toHaveCount(0);
+		await expect(page.getByRole('button', { name: 'Edit menu' })).toHaveCount(0);
+
+		const navKeys = async () =>
+			(await (await page.request.get(`${admin}/apps/crm`)).json()).definition.navigation.map(
+				(n: { kind: string; page?: string; view?: string }) =>
+					n.kind === 'page' ? `page:${n.page}` : n.kind === 'view' ? `view:${n.view}` : n.kind,
+			);
+		const initialNav = await navKeys();
+		if (initialNav.length >= 2) {
+			// Reorder the first nav tab down one slot with keyboard, then drag it back to the top.
+			const firstGrip = page.locator('[data-design-nav-grip="0"]').first();
+			await firstGrip.focus();
+			await page.keyboard.press('ArrowDown');
+			await expect.poll(navKeys).toEqual([initialNav[1], initialNav[0], ...initialNav.slice(2)]);
+
+			const secondTab = page.locator('[data-design-nav-item="1"]').first();
+			const topTab = page.locator('[data-design-nav-item="0"]').first();
+			const [fromBox, toBox] = [await secondTab.boundingBox(), await topTab.boundingBox()];
+			if (!fromBox || !toBox) throw new Error('no nav boxes');
+			await page.mouse.move(fromBox.x + fromBox.width / 2, fromBox.y + fromBox.height / 2);
+			await page.mouse.down();
+			await page.mouse.move(toBox.x + toBox.width / 2, toBox.y + 4, { steps: 10 });
+			await page.mouse.up();
+			await expect.poll(navKeys).toEqual(initialNav);
+		}
 	} finally {
 		await page.request.put(`${admin}/apps/crm`, {
 			data: { assets: app.assets, navigation: app.navigation },
@@ -247,13 +269,14 @@ test('the build page: one Sharable bar above the app, driving the preview in its
 	const app = page.frameLocator('iframe[title="Preview"]');
 	await expect(app.getByRole('navigation', { name: 'App' }).first()).toBeVisible();
 	await expect(app.getByRole('toolbar', { name: 'Preview' })).toHaveCount(0);
-	// Edit in the bar turns on design mode in the frame; App settings is in the overflow menu (no standalone button).
+	// Edit in the bar turns on design mode in the frame (draggable nav tabs, no "Edit menu" button).
 	const modeGroup = bar.getByRole('radiogroup', { name: 'Preview mode' });
 	await modeGroup.locator('label', { hasText: 'Edit' }).click();
-	await expect(app.getByRole('button', { name: 'Edit menu' })).toBeVisible();
+	await expect(app.getByRole('button', { name: 'Edit menu' })).toHaveCount(0);
+	await expect(app.locator('[data-design-nav-grip]').first()).toBeVisible();
 	await expect(bar.getByRole('button', { name: 'App settings' })).toHaveCount(0);
 	await modeGroup.locator('label', { hasText: 'View' }).click();
-	await expect(app.getByRole('button', { name: 'Edit menu' })).toHaveCount(0);
+	await expect(app.locator('[data-design-nav-grip]')).toHaveCount(0);
 
 	// Theme lives in the chat editor (not in the top bar) once an app is built, and opens Look & feel directly (even from View mode).
 	await expect(bar.getByRole('button', { name: 'Theme' })).toHaveCount(0);

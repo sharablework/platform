@@ -168,7 +168,7 @@ export function NewPageButton({
 	);
 }
 
-/** What can be added to a page, and adding it: shared by the page's panel and the Add tile on the page (§7.8). */
+/** What can be added to a page, and adding it (used by the page's panel in Inspect mode). */
 function useAddBlock(ws: string, app: string, page: string, onAdded?: () => void) {
 	const env = useRuntimeEnv();
 	const { def, loading, save } = useDefinition<PageDef>(ws, app, 'page', page);
@@ -328,50 +328,6 @@ export function PageSettingsPanel({ ws, app, page }: { ws: string; app: string; 
 		<Stack gap="md">
 			<Title order={5}>Page settings</Title>
 			<PageSettings def={def} save={save} cells={flatCells(def.layout)} />
-		</Stack>
-	);
-}
-
-/** "Add to the page", from the Add tile at the end of the page: one click adds the block at the end. */
-export function AddBlockPanel({
-	ws,
-	app,
-	page,
-	onAdded,
-}: {
-	ws: string;
-	app: string;
-	page: string;
-	onAdded: () => void;
-}) {
-	const a = useAddBlock(ws, app, page, onAdded);
-	if (a.loading) return <Loader size="sm" />;
-	if (!a.def) return <Text c="dimmed">This page can't be edited here.</Text>;
-	return (
-		<Stack gap={4}>
-			<Title order={5} mb={6}>
-				Add to the page
-			</Title>
-			{addOptions(a).map((o) => (
-				<Button
-					key={o.kind}
-					variant="subtle"
-					justify="start"
-					leftSection={<o.icon size={16} />}
-					disabled={!o.ok || a.adding}
-					onClick={() => void a.add(o.kind)}
-				>
-					{o.label}
-				</Button>
-			))}
-			<FileButton onChange={(f) => void a.addImage(f)} accept="image/png,image/jpeg,image/gif,image/webp">
-				{(props) => (
-					<Button variant="subtle" justify="start" leftSection={<IconPhoto size={16} />} disabled={a.adding} {...props}>
-						An image
-					</Button>
-				)}
-			</FileButton>
-			{a.adding && <Loader size="xs" mt={4} />}
 		</Stack>
 	);
 }

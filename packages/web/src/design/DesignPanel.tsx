@@ -1,13 +1,13 @@
 /**
  * Design mode's side panel (§7.8): theme and look & feel (opened via Theme in the chat editor or preview bar), plus
- * lists, menu, record pages and forms selected with their Edit handle in Edit mode. A page's blocks are set up on the
+ * lists, record pages and forms selected with their Edit handle in Edit mode. A page's blocks are set up on the
  * page itself, in a popover beside each one. Every change saves to the app's unpublished version and shows in the
  * preview at once; publishing makes it live.
  */
 import { CloseButton, Group, ScrollArea, Stack, Text } from '@mantine/core';
 import { IconAdjustments, IconPalette } from '@tabler/icons-react';
 import type { DesignTarget } from '../fields/RuntimeContext.tsx';
-import { AppLookPanel, LookPanel, MenuPanel } from './AppPanels.tsx';
+import { AppLookPanel, LookPanel } from './AppPanels.tsx';
 import { FieldPanel } from './FieldPanel.tsx';
 import { LayoutPanel } from './LayoutPanel.tsx';
 import { ListPanel } from './ListPanel.tsx';
@@ -68,7 +68,6 @@ export function DesignPanel({
 						/>
 					</Stack>
 				)}
-				{target?.kind === 'menu' && <MenuPanel ws={ws} app={app} />}
 				{target?.kind === 'app' && <AppLookPanel ws={ws} app={app} />}
 				{target?.kind === 'page' && <PagePanel key={target.page} ws={ws} app={app} page={target.page} />}
 				{target?.kind === 'block' && (

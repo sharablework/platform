@@ -32,8 +32,8 @@ import {
 	spanWords,
 	stepSpan,
 } from '@sharablework/metadata';
-import { cn, notifyUndo, Tooltip } from '@sharablework/ui';
-import { IconArrowsHorizontal, IconGripVertical, IconPlus, IconSettings } from '@tabler/icons-react';
+import { cn, EmptyState, notifyUndo, Tooltip } from '@sharablework/ui';
+import { IconArrowsHorizontal, IconChartBar, IconGripVertical, IconSettings } from '@tabler/icons-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { type DesignTarget, sameTarget, useRuntimeEnv } from '../env.tsx';
 
@@ -93,7 +93,7 @@ export default function DesignGrid({
 	/** A block's settings no longer match its place once blocks move: close them. */
 	const deselect = () => {
 		const t = env.design?.target;
-		if ((t?.kind === 'block' || t?.kind === 'add') && t.page === page.name) env.design?.select(undefined);
+		if (t?.kind === 'block' && t.page === page.name) env.design?.select(undefined);
 	};
 
 	const commit = (next: GridLayout, words: string) => {
@@ -124,7 +124,6 @@ export default function DesignGrid({
 	const onDragMove = (e: DragMoveEvent) => {
 		const over = e.over;
 		if (!over) return setDrop(null);
-		if (over.id === 'end') return setDrop({ index: cells.length, side: 'before', axis: 'x' });
 		const index = Number(over.id);
 		const start = e.activatorEvent as PointerEvent;
 		const x = start.clientX + e.delta.x;
@@ -177,54 +176,62 @@ export default function DesignGrid({
 				{resizing && <ColumnGuides />}
 				{/* One grid for every block: it wraps them into rows as packRows does, and a block keeps its state moving
 				    between rows. */}
-				<div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
-					{cells.map((cell, index) => {
-						const { row: ri, cell: ci } = cellPosition(layout, index);
-						return (
-							<DesignCell
-								key={keys[index]}
-								index={index}
-								span={cell.span}
-								label={blockLabel(cell.block)}
-								target={{ kind: 'block', page: page.name, row: ri, cell: ci }}
-								dragging={dragging === index}
-								drop={drop && drop.index === index ? drop : null}
-								resizingSpan={resizing?.index === index ? resizing.span : undefined}
-								onMoveKey={(dir) => {
-									const to = move(index, dir < 0 ? index - 1 : index + 2);
-									if (to !== null) setFocus({ index: to, part: 'grip' });
-								}}
-								onResizeStart={() => {
-									deselect();
-									setResizing({ index, span: cell.span });
-								}}
-								onResizeTo={(columns) => setResizing({ index, span: snapSpan(columns) })}
-								onResizeEnd={() => {
-									if (resizing && resizing.index === index) {
-										const next = resizeCell(saved, index, resizing.span);
-										commit(next, `${blockLabel(cell.block)} is now ${spanWords(resizing.span)}.`);
-									}
-									setResizing(null);
-								}}
-								onResizeKey={(dir) => {
-									deselect();
-									const span = stepSpan(cell.span, dir);
-									if (span === cell.span) return;
-									commit(resizeCell(saved, index, span), `${blockLabel(cell.block)} is now ${spanWords(span)}.`);
-									setFocus({ index, part: 'size' });
-								}}
-								columnWidth={columnWidth}
-							>
-								{cell.block ? (
-									renderBlock(cell.block, [ri, ci])
-								) : (
-									<div className="h-full min-h-16 rounded-ui border border-dashed border-line" />
-								)}
-							</DesignCell>
-						);
-					})}
-					<AddTile page={page.name} drop={drop?.index === cells.length} empty={cells.length === 0} />
-				</div>
+				{cells.length === 0 ? (
+					<EmptyState
+						icon={<IconChartBar />}
+						title="Nothing on this page yet"
+						description="Ask the assistant to add blocks to this page, then drag or click to edit them."
+						className="rounded-ui border border-dashed border-line"
+					/>
+				) : (
+					<div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+						{cells.map((cell, index) => {
+							const { row: ri, cell: ci } = cellPosition(layout, index);
+							return (
+								<DesignCell
+									key={keys[index]}
+									index={index}
+									span={cell.span}
+									label={blockLabel(cell.block)}
+									target={{ kind: 'block', page: page.name, row: ri, cell: ci }}
+									dragging={dragging === index}
+									drop={drop && drop.index === index ? drop : null}
+									resizingSpan={resizing?.index === index ? resizing.span : undefined}
+									onMoveKey={(dir) => {
+										const to = move(index, dir < 0 ? index - 1 : index + 2);
+										if (to !== null) setFocus({ index: to, part: 'grip' });
+									}}
+									onResizeStart={() => {
+										deselect();
+										setResizing({ index, span: cell.span });
+									}}
+									onResizeTo={(columns) => setResizing({ index, span: snapSpan(columns) })}
+									onResizeEnd={() => {
+										if (resizing && resizing.index === index) {
+											const next = resizeCell(saved, index, resizing.span);
+											commit(next, `${blockLabel(cell.block)} is now ${spanWords(resizing.span)}.`);
+										}
+										setResizing(null);
+									}}
+									onResizeKey={(dir) => {
+										deselect();
+										const span = stepSpan(cell.span, dir);
+										if (span === cell.span) return;
+										commit(resizeCell(saved, index, span), `${blockLabel(cell.block)} is now ${spanWords(span)}.`);
+										setFocus({ index, part: 'size' });
+									}}
+									columnWidth={columnWidth}
+								>
+									{cell.block ? (
+										renderBlock(cell.block, [ri, ci])
+									) : (
+										<div className="h-full min-h-16 rounded-ui border border-dashed border-line" />
+									)}
+								</DesignCell>
+							);
+						})}
+					</div>
+				)}
 			</div>
 			<DragOverlay dropAnimation={null}>
 				{dragging !== null && (
@@ -461,41 +468,6 @@ function ColumnGuides() {
 			{[0, 1, 2].map((i) => (
 				<div key={i} className="rounded-ui border border-dashed opacity-60" style={{ borderColor: DESIGN }} />
 			))}
-		</div>
-	);
-}
-
-/** The end of the page: add a block here (the settings say what), and drop a dragged block to put it last. */
-function AddTile({ page, drop, empty }: { page: string; drop: boolean; empty: boolean }) {
-	const env = useRuntimeEnv();
-	const zone = useDroppable({ id: 'end' });
-	const target: DesignTarget = { kind: 'add', page };
-	const selected = sameTarget(env.design?.target, target);
-	const ref = useRef<HTMLButtonElement>(null);
-	return (
-		<div ref={zone.setNodeRef} className={empty ? 'sm:col-span-12' : 'sm:col-span-4'}>
-			<button
-				ref={ref}
-				type="button"
-				onClick={() => {
-					if (selected) env.design?.select(undefined);
-					else env.design?.select(target, ref.current ?? undefined);
-				}}
-				aria-pressed={selected}
-				className={cn(
-					'flex h-full w-full min-h-16 items-center justify-center gap-1.5 rounded-ui border border-dashed text-sm font-medium transition-colors hover:brightness-95',
-					empty && 'min-h-32',
-					(drop || selected) && 'border-solid',
-				)}
-				style={{
-					borderColor: DESIGN,
-					color: 'var(--chip-orange-fg)',
-					background: drop ? 'var(--chip-orange-bg)' : 'color-mix(in srgb, var(--chip-orange-bg) 50%, transparent)',
-				}}
-			>
-				<IconPlus className="size-4" />
-				{empty ? 'Add the first block' : 'Add'}
-			</button>
 		</div>
 	);
 }

@@ -1,5 +1,5 @@
 /** What views and fields need from their surroundings: the resolved model, the data source, links and design mode. */
-import type { GridLayout } from '@sharablework/metadata';
+import type { GridLayout, NavItem } from '@sharablework/metadata';
 import type { AppRuntime, RecordSource } from '@sharablework/renderer';
 import { createContext, useContext } from 'react';
 import type { NotificationsAdapter } from './actions/Notifications.tsx';
@@ -40,12 +40,14 @@ export interface RuntimeEnv {
 	design?: {
 		target?: DesignTarget;
 		/**
-		 * Select something to edit, or nothing. With `anchor` (a page's blocks, its title, its Add tile), the host opens
-		 * the settings in a popover beside that element; without, in its design panel.
+		 * Select something to edit, or nothing. With `anchor` (a page's blocks or its title), the host opens the settings
+		 * in a popover beside that element; without, in its design panel.
 		 */
 		select(target: DesignTarget | undefined, anchor?: HTMLElement): void;
 		/** Save a page's new layout after a block was dragged or resized on the page (§7.8). */
 		savePage?(page: string, layout: GridLayout): Promise<void>;
+		/** Save the app's new navigation order after a tab was dragged in the left menu (§7.8). */
+		saveNavigation?(navigation: NavItem[]): Promise<void>;
 	};
 	/** Inspect mode (builders, on the preview): jump from any live component or trail into the 3D building. */
 	inspect?: {
@@ -77,14 +79,11 @@ export type DesignTarget =
 	| { kind: 'list'; view: string }
 	| { kind: 'detail' | 'form'; recordType: string; view?: string }
 	| { kind: 'field'; recordType: string; field: string }
-	| { kind: 'menu' }
 	| { kind: 'app' }
 	| { kind: 'look' }
 	| { kind: 'roles' }
 	| { kind: 'page'; page: string }
 	| { kind: 'block'; page: string; row: number; cell: number }
-	/** Add a block to a page: what to add, in plain words. */
-	| { kind: 'add'; page: string }
 	| { kind: 'rules'; recordType: string };
 
 export function sameTarget(a: DesignTarget | undefined, b: DesignTarget): boolean {

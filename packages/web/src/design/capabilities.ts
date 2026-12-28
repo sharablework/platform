@@ -9,7 +9,10 @@ import type { CapabilityMap, ChartKind, FieldType, ListMode, ListViewDef, PageBl
 /** Declared Floor 1 Designer support across all 15 canonical PageBlockKind variants. */
 export const DESIGNER_PAGE_BLOCK_CAPABILITIES: CapabilityMap<PageBlockKind> = {
 	view: 'full',
-	form: { level: 'degraded', reason: 'Addable via AddBlockPanel; block settings panel currently edits heading only.' },
+	form: {
+		level: 'degraded',
+		reason: 'Block settings panel currently edits heading only; new blocks are added via AI assistant.',
+	},
 	metric: 'full',
 	chart: 'full',
 	table: 'full',
