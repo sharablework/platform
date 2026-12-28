@@ -64,7 +64,7 @@ export function isWorkspaceSurround(value: unknown): value is WorkspaceSurround 
 }
 
 export function applySurround(surround: WorkspaceSurround = DEFAULT_SURROUND) {
-	if (typeof document !== 'undefined') {
+	if (typeof document !== 'undefined' && document.documentElement.dataset.surround !== surround) {
 		document.documentElement.dataset.surround = surround;
 	}
 }

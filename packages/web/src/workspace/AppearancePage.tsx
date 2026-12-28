@@ -19,10 +19,28 @@ import { api } from '@sharablework/renderer';
 import { BRAND } from '@sharablework/ui/theme';
 import { IconCheck } from '@tabler/icons-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
 import { applySurround, DEFAULT_SURROUND, SURROUND_OPTIONS, type WorkspaceSurround } from '../brand/surround.ts';
-import { useMe } from '../session.tsx';
+import { type Me, useMe } from '../session.tsx';
 import { problemLines } from '../studio/problem.ts';
+
+/** Update the matching workspace's surround inside the cached `/api/me` payload. */
+export function withWorkspaceSurround(
+	me: Me | null | undefined,
+	ws: string,
+	surround: WorkspaceSurround,
+): Me | null | undefined {
+	if (!me) return me;
+	let changed = false;
+	const workspaces = me.workspaces.map((w) => {
+		if (w.slug === ws || w.id === ws) {
+			if (w.surround === surround) return w;
+			changed = true;
+			return { ...w, surround };
+		}
+		return w;
+	});
+	return changed ? { ...me, workspaces } : me;
+}
 
 export function AppearancePage({ ws }: { ws: string }) {
 	const me = useMe();
@@ -30,25 +48,29 @@ export function AppearancePage({ ws }: { ws: string }) {
 	const scheme = useComputedColorScheme('light');
 	const workspace = me.data?.workspaces.find((w) => w.slug === ws || w.id === ws);
 	const isAdmin = workspace?.role === 'owner' || workspace?.role === 'admin';
-	const saved: WorkspaceSurround = workspace?.surround ?? DEFAULT_SURROUND;
-	const [optimistic, setOptimistic] = useState<WorkspaceSurround | undefined>();
-	const current = optimistic ?? saved;
+	const current: WorkspaceSurround = workspace?.surround ?? DEFAULT_SURROUND;
 
 	const save = useMutation({
 		mutationFn: (surround: WorkspaceSurround) =>
 			api.patch<{ surround: WorkspaceSurround }>(`/api/admin/v1/w/${ws}/settings`, { surround }),
-		onMutate: (surround) => {
-			setOptimistic(surround);
+		onMutate: async (surround) => {
 			applySurround(surround);
+			await qc.cancelQueries({ queryKey: ['me'] });
+			const previous = qc.getQueryData<Me | null>(['me']);
+			qc.setQueryData<Me | null>(['me'], (old) => withWorkspaceSurround(old, ws, surround));
+			return { previous };
 		},
 		onSuccess: (r) => {
-			setOptimistic(undefined);
 			applySurround(r.surround);
-			void qc.invalidateQueries({ queryKey: ['me'] });
+			qc.setQueryData<Me | null>(['me'], (old) => withWorkspaceSurround(old, ws, r.surround));
 		},
-		onError: (e) => {
-			setOptimistic(undefined);
-			applySurround(saved);
+		onError: (e, _surround, ctx) => {
+			if (ctx?.previous !== undefined) {
+				qc.setQueryData<Me | null>(['me'], ctx.previous);
+				const reverted =
+					ctx.previous?.workspaces.find((w) => w.slug === ws || w.id === ws)?.surround ?? DEFAULT_SURROUND;
+				applySurround(reverted);
+			}
 			notifications.show({
 				color: 'red',
 				title: "Couldn't save appearance",
