@@ -2,6 +2,10 @@
  * The 3D Inspect world (§7.11): an app's 3-floor architecture, live transaction replay and spatial inspector.
  */
 export {
+	type ArchDependencyDirection,
+	type ArchDependencyEdge,
+	type ArchDependencyGraph,
+	type ArchDependencyHotspot,
 	type ArchFloor,
 	type ArchFloorId,
 	type ArchModel,
@@ -10,6 +14,7 @@ export {
 	type ArchPipe,
 	blockFloor,
 	buildArchitecture,
+	dependenciesOfArch,
 	FLOOR_META,
 	isWriteTrail,
 	neighboursOfArch,

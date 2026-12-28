@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	blockFloor,
 	buildArchitecture,
+	dependenciesOfArch,
 	isWriteTrail,
 	neighboursOfArch,
 	resolveArchNode,
@@ -645,5 +646,212 @@ describe('3-floor architectural projection', () => {
 		expect(blockFloor({ layer: 'tables', kind: 'dataFlow' })).toBe('vaults');
 		expect(blockFloor({ layer: 'storage', kind: 'storage' })).toBe('vaults');
 		expect(blockFloor({ layer: 'storage', kind: 'connection' })).toBe('external');
+	});
+
+	it('projects full up/sideways/down dependency graphs for Floor 2 and Floor 3 blocks, including Floor 1 button hotspots and unrendered queries', () => {
+		const rich: Machine = {
+			...SAMPLE,
+			layers: SAMPLE.layers.map((l) =>
+				l.id === 'logic'
+					? {
+							...l,
+							blocks: [
+								{
+									ref: 'function:close_deal',
+									layer: 'logic',
+									kind: 'action',
+									label: 'Close Deal',
+									sub: 'A button',
+									summary: [],
+								},
+								{
+									ref: 'function:deal_hook',
+									layer: 'logic',
+									kind: 'automation',
+									label: 'Notify Sales',
+									sub: 'When something happens',
+									summary: [],
+								},
+							],
+						}
+					: l.id === 'types'
+						? {
+								...l,
+								blocks: [
+									...l.blocks,
+									{
+										ref: 'policy:pii',
+										layer: 'types',
+										kind: 'dataRule',
+										label: 'Data rule',
+										sub: 'Masks PII',
+										summary: [],
+									},
+								],
+							}
+						: l.id === 'tables'
+							? {
+									...l,
+									blocks: [
+										...l.blocks,
+										{
+											ref: 'table:deal_summary',
+											layer: 'tables',
+											kind: 'table',
+											label: 'Deal summaries',
+											sub: 'Data flow output',
+											summary: [],
+										},
+										{
+											ref: 'pipeline:deal_summary_flow',
+											layer: 'tables',
+											kind: 'dataFlow',
+											label: 'Deal summary flow',
+											sub: 'Data flow · 1 step',
+											summary: [],
+										},
+									],
+								}
+							: l,
+			),
+			wires: [
+				...SAMPLE.wires,
+				{ from: 'page:dashboard', to: 'function:close_deal' },
+				{ from: 'function:close_deal', to: 'recordType:deal' },
+				{ from: 'recordType:deal', to: 'function:deal_hook' },
+				{ from: 'policy:pii', to: 'recordType:deal' },
+				{ from: 'table:deal_summary', to: 'pipeline:deal_summary_flow' },
+				{ from: 'pipeline:deal_summary_flow', to: 'table:deal' },
+			],
+		};
+
+		const arch = buildArchitecture(rich, undefined, undefined, 'page:dashboard');
+		const hotspots = [{ id: 'function:close_deal:0', blockRef: 'function:close_deal', focus: 'action' }];
+
+		// 1. Floor 2 action: up to exact Floor 1 button hotspot, sideways to rules/formulas/workflows, down to table + external system.
+		const actionDeps = dependenciesOfArch(arch, 'function:close_deal', hotspots);
+		expect(actionDeps.hotspotIds).toEqual(['function:close_deal:0']);
+		expect(actionDeps.edges).toContainEqual({
+			from: 'function:close_deal',
+			to: 'page:dashboard',
+			toHotspotId: 'function:close_deal:0',
+			direction: 'up',
+			hop: 'direct',
+		});
+		// Should NOT emit a duplicate generic edge to page:dashboard when matched to an exact button hotspot.
+		expect(
+			actionDeps.edges.some((e) => e.from === 'function:close_deal' && e.to === 'page:dashboard' && !e.toHotspotId),
+		).toBe(false);
+		expect(actionDeps.edges).toContainEqual({
+			from: 'function:close_deal',
+			to: 'rule:deal:0',
+			direction: 'sideways',
+			hop: 'direct',
+		});
+		expect(actionDeps.edges).toContainEqual({
+			from: 'function:close_deal',
+			to: 'formula:deal:net',
+			direction: 'sideways',
+			hop: 'direct',
+		});
+		// Transitive sideways workflow + downward storage deduplicated across sibling parts of recordType:deal.
+		const downToTable = actionDeps.edges.filter((e) => e.to === 'table:deal');
+		expect(downToTable).toHaveLength(1);
+		expect(downToTable[0]).toMatchObject({ direction: 'down', hop: 'transitive' });
+		expect(actionDeps.edges).toContainEqual({
+			from: 'table:deal',
+			to: 'connection:salesforce',
+			direction: 'down',
+			hop: 'transitive',
+		});
+		expect(actionDeps.edges.some((e) => e.to === 'function:deal_hook' && e.direction === 'sideways')).toBe(true);
+		// Focusing Floor 2 action does not spill sideways across Floor 3 data flows.
+		expect(actionDeps.relatedById['pipeline:deal_summary_flow']).toBeUndefined();
+
+		// 2. Floor 2 validation rule: bridges unrendered query:pipeline up to page:dashboard, sideways to action/policy/hook, down to table.
+		const ruleDeps = dependenciesOfArch(arch, 'rule:deal:0', hotspots);
+		expect(ruleDeps.edges).toContainEqual({
+			from: 'rule:deal:0',
+			to: 'page:dashboard',
+			direction: 'up',
+			hop: 'direct',
+		});
+		expect(ruleDeps.edges).toContainEqual({
+			from: 'rule:deal:0',
+			to: 'view:deal_list',
+			direction: 'up',
+			hop: 'direct',
+		});
+		expect(ruleDeps.edges.some((e) => e.to === 'query:pipeline')).toBe(false);
+		expect(ruleDeps.relatedById['function:close_deal']).toBe('sideways');
+		expect(ruleDeps.relatedById['policy:pii']).toBe('sideways');
+		expect(ruleDeps.relatedById['function:deal_hook']).toBe('sideways');
+		expect(ruleDeps.relatedById['table:deal']).toBe('down');
+		expect(ruleDeps.relatedById['connection:salesforce']).toBe('down');
+
+		// 3. Floor 3 table: up to Floor 2 parts + Floor 1 screens/hotspots (deduplicated), sideways to data flow, down to Floor 4 connection.
+		const tableDeps = dependenciesOfArch(arch, 'table:deal', hotspots);
+		expect(tableDeps.edges).toContainEqual({
+			from: 'table:deal',
+			to: 'rule:deal:0',
+			direction: 'up',
+			hop: 'direct',
+		});
+		expect(tableDeps.edges).toContainEqual({
+			from: 'table:deal',
+			to: 'formula:deal:net',
+			direction: 'up',
+			hop: 'direct',
+		});
+		expect(tableDeps.edges).toContainEqual({
+			from: 'table:deal',
+			to: 'pipeline:deal_summary_flow',
+			direction: 'sideways',
+			hop: 'direct',
+		});
+		expect(tableDeps.edges).toContainEqual({
+			from: 'table:deal',
+			to: 'connection:salesforce',
+			direction: 'down',
+			hop: 'direct',
+		});
+		// Only one representative Floor 2 part of recordType:deal expands to Floor 1 screens (N + M, not N × M).
+		const viewEdges = tableDeps.edges.filter((e) => e.to === 'view:deal_list');
+		expect(viewEdges).toHaveLength(1);
+		expect(tableDeps.hotspotIds).toContain('function:close_deal:0');
+		expect(tableDeps.relatedById['page:dashboard']).toBe('up');
+		expect(tableDeps.relatedById['table:deal_summary']).toBe('sideways');
+	});
+
+	it('handles cyclic Floor 2 wires safely without infinite recursion', () => {
+		const cyclic: Machine = {
+			...SAMPLE,
+			layers: SAMPLE.layers.map((l) =>
+				l.id === 'logic'
+					? {
+							...l,
+							blocks: [
+								{
+									ref: 'function:sync_deal',
+									layer: 'logic',
+									kind: 'automation',
+									label: 'Sync Deal',
+									sub: 'When something happens',
+									summary: [],
+								},
+							],
+						}
+					: l,
+			),
+			wires: [
+				...SAMPLE.wires,
+				{ from: 'recordType:deal', to: 'function:sync_deal' },
+				{ from: 'function:sync_deal', to: 'recordType:deal' },
+			],
+		};
+		const arch = buildArchitecture(cyclic, undefined, undefined, 'page:dashboard');
+		const deps = dependenciesOfArch(arch, 'function:sync_deal');
+		expect(deps.relatedById['rule:deal:0']).toBe('sideways');
+		expect(deps.relatedById['table:deal']).toBe('down');
 	});
 });

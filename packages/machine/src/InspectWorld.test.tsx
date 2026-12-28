@@ -195,4 +195,142 @@ describe('InspectWorld interactions', () => {
 		});
 		expect(container.querySelector('[data-config-view]')?.textContent).toContain('Floor 2 · Engine Room');
 	});
+
+	it('shows up/sideways/down dependency arrows on Floor 2 & 3 hover, pins on 1st click, switches pin on another block, and opens modal on 2nd click', async () => {
+		const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { container } = render(
+			<QueryClientProvider client={qc}>
+				<AppRoot>
+					<InspectWorld
+						api={makeApi()}
+						queryKey={['test', 'inspect-deps']}
+						inspecting={true}
+						activeScreen={ACTIVE_SCREEN}
+						renderEditor={(block) => <div data-testid="opened-editor">Editor for {block.ref}</div>}
+					>
+						<div>Live App</div>
+					</InspectWorld>
+				</AppRoot>
+			</QueryClientProvider>,
+		);
+
+		await waitFor(() => {
+			expect(screen.getByText('Floor 3 · Data Storage')).toBeTruthy();
+		});
+
+		const viewport = container.querySelector<HTMLElement>('[data-sharable-app] > div')!;
+		const liveRoom = container.querySelector<HTMLElement>('[data-live-room]')!;
+		const hotspot = container.querySelector<HTMLElement>('[data-live-hotspot="function:scan_receipt"]')!;
+		const actionNode = container.querySelector<HTMLElement>('[data-arch-node="function:scan_receipt"]')!;
+		const dataTypeNode = container.querySelector<HTMLElement>('[data-arch-node="recordType:expense"]')!;
+		const tableNode = container.querySelector<HTMLElement>('[data-arch-node="table:expense"]')!;
+
+		const setupBox = (el: HTMLElement, rect: { left: number; top: number; width: number; height: number }) => {
+			mockRect(el, rect);
+			const cx = rect.left + rect.width / 2;
+			const cy = rect.top + rect.height / 2;
+			const ports: Record<string, { left: number; top: number }> = {
+				top: { left: cx, top: rect.top },
+				bottom: { left: cx, top: rect.top + rect.height },
+				left: { left: rect.left, top: cy },
+				right: { left: rect.left + rect.width, top: cy },
+			};
+			for (const p of el.querySelectorAll<HTMLElement>(':scope > [data-port]')) {
+				const pt = ports[p.dataset.port ?? 'top'] ?? { left: cx, top: cy };
+				mockRect(p, { left: pt.left, top: pt.top, width: 0, height: 0 });
+			}
+		};
+
+		mockRect(viewport, { left: 0, top: 0, width: 1000, height: 700 });
+		setupBox(liveRoom, { left: 160, top: 80, width: 342, height: 210 });
+		setupBox(hotspot, { left: 260, top: 180, width: 90, height: 24 });
+		setupBox(actionNode, { left: 220, top: 360, width: 140, height: 48 });
+		setupBox(dataTypeNode, { left: 420, top: 360, width: 140, height: 48 });
+		setupBox(tableNode, { left: 320, top: 520, width: 140, height: 48 });
+
+		// 1. Hovering a Floor 2 action shows arrows up to the Floor 1 button hotspot, sideways to data type, and down to storage.
+		fireEvent.pointerEnter(actionNode);
+		await waitFor(() => {
+			expect(actionNode.dataset.depFocus).toBe('hover');
+			expect(hotspot.dataset.depHotspot).toBe('true');
+			expect(dataTypeNode.dataset.depRelated).toBe('sideways');
+			expect(tableNode.dataset.depRelated).toBe('down');
+			expect(
+				container.querySelector(
+					'svg[role="presentation"] [data-dep-wire="function:scan_receipt>page:dashboard"][data-dep-dir="up"][data-dep-hotspot-target="function:scan_receipt:0"]',
+				),
+			).toBeTruthy();
+			expect(
+				container.querySelector(
+					'svg[role="presentation"] [data-dep-wire="function:scan_receipt>recordType:expense"][data-dep-dir="sideways"]',
+				),
+			).toBeTruthy();
+			expect(
+				container.querySelector(
+					'svg[role="presentation"] [data-dep-wire="recordType:expense>table:expense"][data-dep-dir="down"]',
+				),
+			).toBeTruthy();
+		});
+
+		// Leaving while unpinned clears the hover arrows cleanly.
+		fireEvent.pointerLeave(actionNode);
+		await waitFor(() => {
+			expect(actionNode.dataset.depFocus).toBeUndefined();
+			expect(container.querySelector('svg[role="presentation"] [data-dep-wire]')).toBeNull();
+		});
+
+		// 2. 1st click on the Floor 2 block pins its arrows highlighted even after moving the pointer away (no modal yet).
+		fireEvent.click(actionNode);
+		fireEvent.pointerLeave(actionNode);
+		await waitFor(() => {
+			expect(actionNode.dataset.depFocus).toBe('pinned');
+			expect(
+				container.querySelector(
+					'svg[role="presentation"] [data-dep-wire="function:scan_receipt>page:dashboard"][data-dep-mode="pinned"]',
+				),
+			).toBeTruthy();
+		});
+		expect(screen.queryByTestId('opened-editor')).toBeNull();
+
+		// Pin-lock: brushing the cursor over another block while looking around does NOT steal the pinned arrows.
+		fireEvent.pointerEnter(tableNode);
+		await waitFor(() => {
+			expect(actionNode.dataset.depFocus).toBe('pinned');
+			expect(tableNode.dataset.depFocus).toBeUndefined();
+		});
+		fireEvent.pointerLeave(tableNode);
+
+		// 3. Clicking a DIFFERENT block (Floor 3 table) switches the pinned arrows to that block without opening a modal.
+		fireEvent.click(tableNode);
+		await waitFor(() => {
+			expect(tableNode.dataset.depFocus).toBe('pinned');
+			expect(actionNode.dataset.depFocus).toBeUndefined();
+			expect(dataTypeNode.dataset.depRelated).toBe('up');
+			expect(actionNode.dataset.depRelated).toBe('up');
+			expect(hotspot.dataset.depHotspot).toBe('true');
+			expect(
+				container.querySelector(
+					'svg[role="presentation"] [data-dep-wire="table:expense>recordType:expense"][data-dep-dir="up"][data-dep-mode="pinned"]',
+				),
+			).toBeTruthy();
+		});
+		expect(screen.queryByTestId('opened-editor')).toBeNull();
+
+		// 4. Clicking the SAME pinned block a 2nd time opens its Studio Configuration modal.
+		fireEvent.click(tableNode);
+		await waitFor(() => {
+			expect(screen.getByTestId('opened-editor').textContent).toBe('Editor for table:expense');
+		});
+
+		// Close modal and press Escape to unpin cleanly.
+		fireEvent.keyDown(document, { key: 'Escape' });
+		await waitFor(() => {
+			expect(screen.queryByTestId('opened-editor')).toBeNull();
+		});
+		fireEvent.keyDown(document, { key: 'Escape' });
+		await waitFor(() => {
+			expect(tableNode.dataset.depFocus).toBeUndefined();
+			expect(container.querySelector('svg[role="presentation"] [data-dep-wire]')).toBeNull();
+		});
+	});
 });

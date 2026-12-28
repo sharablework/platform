@@ -158,11 +158,25 @@ test('Build with AI: simplified 3D Inspect opens straight into the building, has
 	await expect(txList).toBeVisible();
 
 	// Vault cards show actual stored row counts (not activity request counts) and have no inline "Configure" badge;
-	// 2nd click on an already-selected 3D block zooms into framed Studio Configuration with a medium buffer + Close (×) button.
+	// hovering a Floor 2/3 block shows dependency arrows, 1st click pins them so you can look around, clicking another
+	// block switches the pin, and 2nd click on the same block zooms into framed Studio Configuration.
 	const dealsVault = page.locator('[data-floor="vaults"] [data-arch-node="table:deal"]');
+	const engineBlock = page.locator('[data-floor="engine"] [data-arch-node]').first();
 	await expect(dealsVault).toContainText(/\d+\s+rows?/);
+	await dealsVault.hover();
+	await expect(dealsVault).toHaveAttribute('data-dep-focus', 'hover');
+	await expect(page.locator('svg[role="presentation"] [data-dep-wire]').first()).toBeVisible();
+
+	await engineBlock.click();
+	await expect(engineBlock).toHaveAttribute('data-dep-focus', 'pinned');
+	await expect(page.locator('[data-config-view]')).toHaveCount(0);
+
 	await dealsVault.click();
+	await expect(dealsVault).toHaveAttribute('data-dep-focus', 'pinned');
+	await expect(engineBlock).not.toHaveAttribute('data-dep-focus', 'pinned');
 	await expect(dealsVault).not.toContainText('Configure');
+	await expect(page.locator('[data-config-view]')).toHaveCount(0);
+
 	await dealsVault.click();
 	const configView = page.locator('[data-config-view]');
 	await expect(configView).toBeVisible();
