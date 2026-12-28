@@ -162,6 +162,11 @@ const LOCAL_STATE: Record<string, string> = {
 	'page/DesignGrid.tsx:drop': 'where a dragged block would land',
 	'page/DesignGrid.tsx:said': 'what was just done, for screen readers',
 	'page/DesignGrid.tsx:focus': 'where focus goes after a keyboard move',
+	'shell/DesignNavList.tsx:local': 'a menu tab just reordered, shown until the saved app arrives',
+	'shell/DesignNavList.tsx:dragging': 'a menu tab being dragged',
+	'shell/DesignNavList.tsx:drop': 'where a dragged menu tab would land',
+	'shell/DesignNavList.tsx:said': 'what was just moved in the menu, for screen readers',
+	'shell/DesignNavList.tsx:focusKey': 'where focus goes after a keyboard menu move',
 };
 
 function files(dir: string): string[] {

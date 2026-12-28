@@ -1,6 +1,5 @@
-/** Design mode: the app's menu, its name and description, and its look and feel (§7.10). */
+/** Design mode: the app's name and description, and its look and feel (§7.10). */
 import {
-	ActionIcon,
 	Button,
 	Collapse,
 	ColorInput,
@@ -28,7 +27,6 @@ import {
 	type AppDef,
 	type AppTheme,
 	accentOf,
-	type NavItem,
 	type Neutral,
 	PERSONALITIES,
 	PERSONALITY_WORDS,
@@ -39,20 +37,9 @@ import {
 } from '@sharablework/metadata';
 import { loadAllPreviewFonts, loadFont } from '@sharablework/ui/fonts';
 import { BRAND, FONT_STACKS, paletteOf, themeVars } from '@sharablework/ui/theme';
-import {
-	IconArrowDown,
-	IconArrowUp,
-	IconCheck,
-	IconChevronDown,
-	IconChevronRight,
-	IconFolderPlus,
-	IconLink,
-	IconPlus,
-	IconX,
-} from '@tabler/icons-react';
+import { IconCheck, IconChevronDown, IconChevronRight } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
 import { useRuntimeEnv } from '../fields/RuntimeContext.tsx';
-import { move } from './ListPanel.tsx';
 import { useDefinition } from './useDefinition.ts';
 
 /** The colours choices, colour rules and accents use: the UI kit's palettes (§7.10), readable in light and dark. */
@@ -63,175 +50,6 @@ export function swatch(name: string | undefined): string {
 	const resolved = accentOf(name) ?? 'slate';
 	if (resolved === 'sharable') return BRAND.action.light.fill;
 	return paletteOf(resolved)[500];
-}
-
-export function MenuPanel({ ws, app }: { ws: string; app: string }) {
-	const env = useRuntimeEnv();
-	const { def, loading, save } = useDefinition<AppDef>(ws, app, 'app', app);
-	const [linkLabel, setLinkLabel] = useState('');
-	const [linkUrl, setLinkUrl] = useState('');
-	if (loading) return <Loader size="sm" />;
-	if (!def) return <Text c="dimmed">The menu can't be edited here.</Text>;
-	const nav = def.navigation;
-	const setNav = (navigation: NavItem[]) => save({ navigation });
-	const lists = Object.entries(env.runtime.views).filter(([, v]) => v.view.kind === 'list');
-	const listLabel = (name: string) => env.runtime.views[name]?.view.label ?? name;
-	const inMenu = new Set<string>();
-	const walk = (items: NavItem[]) => {
-		for (const i of items) {
-			if (i.kind === 'view') inMenu.add(i.view);
-			if (i.kind === 'group') walk(i.items);
-		}
-	};
-	walk(nav);
-
-	const itemLabel = (i: NavItem) =>
-		i.kind === 'view' ? (i.label ?? listLabel(i.view)) : i.kind === 'page' ? (i.label ?? i.page) : i.label;
-
-	const ItemRows = ({
-		items,
-		onChange,
-		depth,
-	}: {
-		items: NavItem[];
-		onChange: (x: NavItem[]) => void;
-		depth: number;
-	}) => (
-		<Stack gap={4}>
-			{items.map((item, i) => (
-				<Paper key={`${item.kind}-${i}`} withBorder p={6} ml={depth * 16}>
-					<Group gap={4} wrap="nowrap">
-						<TextInput
-							size="xs"
-							variant="unstyled"
-							style={{ flex: 1 }}
-							defaultValue={itemLabel(item)}
-							key={itemLabel(item)}
-							onBlur={(e) => {
-								const v = e.currentTarget.value.trim();
-								if (v && v !== itemLabel(item))
-									onChange(items.map((x, j) => (j === i ? ({ ...x, label: v } as NavItem) : x)));
-							}}
-						/>
-						{item.kind === 'link' && <IconLink size={12} />}
-						<ActionIcon
-							variant="subtle"
-							size="sm"
-							disabled={i === 0}
-							onClick={() => onChange(move(items, i, -1))}
-							aria-label="Move up"
-						>
-							<IconArrowUp size={14} />
-						</ActionIcon>
-						<ActionIcon
-							variant="subtle"
-							size="sm"
-							disabled={i === items.length - 1}
-							onClick={() => onChange(move(items, i, 1))}
-							aria-label="Move down"
-						>
-							<IconArrowDown size={14} />
-						</ActionIcon>
-						<ActionIcon
-							variant="subtle"
-							color="gray"
-							size="sm"
-							onClick={() => onChange(items.filter((_, j) => j !== i))}
-							aria-label="Remove from menu"
-						>
-							<IconX size={14} />
-						</ActionIcon>
-					</Group>
-					{item.kind === 'group' && (
-						<Stack gap={4} mt={4}>
-							<ItemRows
-								items={item.items}
-								depth={depth + 1}
-								onChange={(sub) => onChange(items.map((x, j) => (j === i ? { ...item, items: sub } : x)))}
-							/>
-							<Select
-								size="xs"
-								ml={16}
-								placeholder="Add a list to this group"
-								value={null}
-								data={lists.filter(([n]) => !inMenu.has(n)).map(([n, v]) => ({ value: n, label: v.view.label }))}
-								onChange={(v) =>
-									v &&
-									onChange(
-										items.map((x, j) => (j === i ? { ...item, items: [...item.items, { kind: 'view', view: v }] } : x)),
-									)
-								}
-							/>
-						</Stack>
-					)}
-				</Paper>
-			))}
-		</Stack>
-	);
-
-	return (
-		<Stack gap="md">
-			<div>
-				<Text size="xs" c="dimmed" tt="uppercase" fw={700}>
-					Menu
-				</Text>
-				<Title order={4}>{def.name}</Title>
-				<Text size="xs" c="dimmed">
-					The app opens on the first list in the menu.
-				</Text>
-			</div>
-			<ItemRows items={nav} onChange={setNav} depth={0} />
-			<Select
-				size="xs"
-				placeholder="Add a list"
-				leftSection={<IconPlus size={14} />}
-				value={null}
-				data={lists.filter(([n]) => !inMenu.has(n)).map(([n, v]) => ({ value: n, label: v.view.label }))}
-				onChange={(v) => v && setNav([...nav, { kind: 'view', view: v }])}
-			/>
-			<Button
-				size="xs"
-				variant="subtle"
-				leftSection={<IconFolderPlus size={14} />}
-				onClick={() => setNav([...nav, { kind: 'group', label: 'New group', items: [] }])}
-			>
-				Add a group
-			</Button>
-			<Paper withBorder p="xs">
-				<Stack gap={4}>
-					<Text size="sm" fw={500}>
-						Add a link to a website
-					</Text>
-					<TextInput
-						size="xs"
-						placeholder="Label"
-						value={linkLabel}
-						onChange={(e) => setLinkLabel(e.currentTarget.value)}
-					/>
-					<TextInput
-						size="xs"
-						placeholder="https://…"
-						value={linkUrl}
-						onChange={(e) => setLinkUrl(e.currentTarget.value)}
-					/>
-					<Group justify="flex-end">
-						<Button
-							size="xs"
-							variant="light"
-							disabled={!linkLabel.trim() || !/^https?:\/\/\S+\.\S+/.test(linkUrl.trim())}
-							onClick={() => {
-								setNav([...nav, { kind: 'link', label: linkLabel.trim(), url: linkUrl.trim() }]);
-								setLinkLabel('');
-								setLinkUrl('');
-							}}
-						>
-							Add link
-						</Button>
-					</Group>
-				</Stack>
-			</Paper>
-		</Stack>
-	);
 }
 
 export function AppLookPanel({ ws, app }: { ws: string; app: string }) {

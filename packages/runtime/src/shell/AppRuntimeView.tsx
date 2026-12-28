@@ -7,7 +7,7 @@
 
 import { type NavItem, resolveTheme } from '@sharablework/metadata';
 import type { AppRuntime, RecordSource } from '@sharablework/renderer';
-import { AppRoot, Button, cn, glide, Kbd, notify, Tooltip } from '@sharablework/ui';
+import { AppRoot, Button, cn, Kbd, notify, Tooltip } from '@sharablework/ui';
 import { loadFont } from '@sharablework/ui/fonts';
 import { appBadgeColors } from '@sharablework/ui/theme';
 import {
@@ -20,25 +20,16 @@ import {
 	IconX,
 } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
-import {
-	lazy,
-	type MouseEvent,
-	type ReactNode,
-	Suspense,
-	useEffect,
-	useLayoutEffect,
-	useMemo,
-	useRef,
-	useState,
-} from 'react';
+import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useParams } from 'react-router';
 import { AccessRequestProvider } from '../actions/access-request-ctx.tsx';
 import { CopyLinkButton } from '../actions/CopyLink.tsx';
-import { type DesignTarget, makeEnv, type RuntimeEnv, RuntimeProvider, useRuntimeEnv } from '../env.tsx';
+import { makeEnv, type RuntimeEnv, RuntimeProvider, useRuntimeEnv } from '../env.tsx';
 import { ListView } from '../list/ListView.tsx';
 import { undoLast } from '../mutations.ts';
 import { PeekSequenceProvider, usePeek } from '../peek.tsx';
 import { NavIcon } from './icons.tsx';
+import { getNavDir, NavHighlight, navItemKeys, navItemMeta, noteDirection } from './nav-shared.tsx';
 
 /*
  * Loaded when first needed, and fetched while the browser is idle after the first view, so the first view stays within
@@ -59,6 +50,8 @@ const ShareLinkButton = lazy(() => loadShare().then((m) => ({ default: m.ShareLi
 const NotificationsButton = lazy(() => loadNotifications().then((m) => ({ default: m.NotificationsButton })));
 const Search = lazy(() => loadOverlays().then((m) => ({ default: m.Search })));
 const Shortcuts = lazy(() => loadOverlays().then((m) => ({ default: m.Shortcuts })));
+// Design mode's draggable menu (§7.8): only builders editing the preview load it.
+const DesignNavList = lazy(() => import('./DesignNavList.tsx'));
 
 /**
  * Live SSE invalidation listener (`/_events`): receives zero-payload invalidation pings when background workflows,
@@ -432,13 +425,14 @@ function Shell({ runtime, root }: { runtime: AppRuntime; root: string }) {
 						</Button>
 					)}
 				</div>
-				{env.design && !narrow && (
-					<div className="px-3 pb-1">
-						<DesignMenuHandle />
-					</div>
-				)}
 				<div className="flex-1 overflow-y-auto px-2 pb-2">
-					<NavList items={runtime.app.navigation} root={root} narrow={narrow} />
+					{env.design ? (
+						<Suspense fallback={<NavList items={runtime.app.navigation} root={root} narrow={narrow} />}>
+							<DesignNavList items={runtime.app.navigation} root={root} narrow={narrow} />
+						</Suspense>
+					) : (
+						<NavList items={runtime.app.navigation} root={root} narrow={narrow} />
+					)}
 				</div>
 				{!inSheet && (
 					<div
@@ -539,7 +533,7 @@ function Shell({ runtime, root }: { runtime: AppRuntime; root: string }) {
 						className={cn(
 							'px-4 py-5 sm:px-6 sm:py-6',
 							peek.current && 'xl:pr-[calc(min(560px,92vw)+1.5rem)]',
-							navDir > 0 ? 'animate-from-right' : navDir < 0 ? 'animate-from-left' : 'animate-enter',
+							getNavDir() > 0 ? 'animate-from-right' : getNavDir() < 0 ? 'animate-from-left' : 'animate-enter',
 						)}
 					>
 						<Suspense fallback={<RouteLoading />}>
@@ -611,56 +605,6 @@ function SharableRemixBadge({ appName, appSlug }: { appName: string; appSlug: st
 	);
 }
 
-function DesignMenuHandle() {
-	const env = useRuntimeEnv();
-	const target: DesignTarget = { kind: 'menu' };
-	return (
-		<button
-			type="button"
-			onClick={() => env.design?.select(target)}
-			className="w-full rounded-control border border-dashed px-2 py-1 text-xs font-medium"
-			style={{
-				borderColor: 'var(--chip-orange-dot)',
-				color: 'var(--chip-orange-fg)',
-				background: 'var(--chip-orange-bg)',
-			}}
-		>
-			Edit menu
-		</button>
-	);
-}
-
-/**
- * `route` (§7.9.3): the new page comes in from the side moved towards: down the menu from the right, up the menu
- * from the left (anything else rises in). The menu's highlight glides from the item it left.
- */
-let navDir: 1 | -1 | 0 = 0;
-let lastHighlight: DOMRect | undefined;
-
-function noteDirection(e: MouseEvent<HTMLAnchorElement>) {
-	const current = document.querySelector('nav [aria-current="page"]');
-	navDir = current && current.getBoundingClientRect().top > e.currentTarget.getBoundingClientRect().top ? -1 : 1;
-}
-
-function NavHighlight() {
-	const ref = useRef<HTMLSpanElement>(null);
-	useLayoutEffect(() => {
-		const el = ref.current;
-		if (!el) return;
-		const now = el.getBoundingClientRect();
-		if (lastHighlight) glide(el, lastHighlight.top - now.top);
-		lastHighlight = now;
-		return () => {
-			lastHighlight = el.getBoundingClientRect();
-		};
-	}, []);
-	return (
-		<span ref={ref} aria-hidden className="absolute inset-0 rounded-control bg-surface shadow-ui">
-			<span className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-primary" />
-		</span>
-	);
-}
-
 function NavList({
 	items,
 	root,
@@ -674,21 +618,11 @@ function NavList({
 }) {
 	const { runtime } = useRuntimeEnv();
 	const { pathname } = useLocation();
-	const seen = new Map<string, number>();
+	const keys = navItemKeys(items);
 	return (
 		<ul className="flex flex-col gap-0.5">
 			{items.map((item, i) => {
-				const base =
-					item.kind === 'view'
-						? `view:${item.view}`
-						: item.kind === 'page'
-							? `page:${item.page}`
-							: item.kind === 'group'
-								? `group:${item.label}`
-								: `link:${item.url}`;
-				const n = seen.get(base) ?? 0;
-				seen.set(base, n + 1);
-				const key = n === 0 ? base : `${base}:${n}`;
+				const key = keys[i];
 				if (item.kind === 'group')
 					return (
 						<li key={key} className="mt-3 first:mt-0">
@@ -698,17 +632,7 @@ function NavList({
 							<NavList items={item.items} root={root} narrow={narrow} depth={depth + 1} />
 						</li>
 					);
-				const to =
-					item.kind === 'view' ? `${root}/v/${item.view}` : item.kind === 'page' ? `${root}/pg/${item.page}` : item.url;
-				const label =
-					item.kind === 'view'
-						? (item.label ?? runtime.views[item.view]?.view.label ?? item.view)
-						: item.kind === 'page'
-							? (item.label ?? runtime.pages[item.page]?.label ?? item.page)
-							: item.label;
-				const kind =
-					item.kind === 'page' ? (runtime.pages[item.page]?.kind === 'dashboard' ? 'dashboard' : 'page') : item.kind;
-				const icon = item.kind === 'link' ? undefined : item.icon;
+				const { to, label, kind, icon, safeHref } = navItemMeta(item, runtime, root);
 				const active = item.kind !== 'link' && pathname.startsWith(to);
 				const cls = cn(
 					'press group relative flex h-9 items-center gap-2.5 rounded-control px-2 text-sm font-medium transition-colors',
@@ -726,7 +650,6 @@ function NavList({
 						{!narrow && item.kind === 'link' && <IconExternalLink className="relative ml-auto size-3.5 opacity-60" />}
 					</>
 				);
-				const safeHref = item.kind === 'link' && /^https?:\/\//i.test(to) ? to : undefined;
 				const link =
 					item.kind === 'link' ? (
 						safeHref ? (

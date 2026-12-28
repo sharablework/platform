@@ -6,7 +6,7 @@
 
 import { Box, Group, Paper, Stack } from '@mantine/core';
 import type { ActiveScreenInfo, InspectJumpRequest, LiveTrailPulse } from '@sharablework/machine';
-import type { AppDef, GridLayout, PageDef } from '@sharablework/metadata';
+import type { AppDef, GridLayout, NavItem, PageDef } from '@sharablework/metadata';
 import { ApiError, api, appSource, previewSource, useAppRuntime } from '@sharablework/renderer';
 import {
 	type AccessRequestAdapter,
@@ -36,7 +36,7 @@ import {
 import { BuildInspectHost } from '../design/BuildInspectHost.tsx';
 import { DesignPanel } from '../design/DesignPanel.tsx';
 import { DesignPopover } from '../design/DesignPopover.tsx';
-import { AddBlockPanel, BlockPanel, PageSettingsPanel } from '../design/PagePanels.tsx';
+import { BlockPanel, PageSettingsPanel } from '../design/PagePanels.tsx';
 import { useSaveDefinition } from '../design/useDefinition.ts';
 import { notificationsAdapter } from '../notifications-adapter.ts';
 import { SignIn } from '../SignIn.tsx';
@@ -95,9 +95,10 @@ export function AppRuntimePage({ preview = false, visitor = false }: { preview?:
 						target,
 						select,
 						savePage: (page: string, layout: GridLayout) => saveDefinition<PageDef>(page, { layout }),
+						saveNavigation: (navigation: NavItem[]) => saveAppDefinition<AppDef>(slug, { navigation }),
 					}
 				: undefined,
-		[designing, target, select, saveDefinition],
+		[designing, target, select, saveDefinition, saveAppDefinition, slug],
 	);
 	const source = useMemo(
 		() =>
@@ -382,10 +383,6 @@ export function AppRuntimePage({ preview = false, visitor = false }: { preview?:
 			) : target.kind === 'page' ? (
 				<DesignPopover anchor={anchor} label="Page settings" onClose={closePopover}>
 					<PageSettingsPanel key={target.page} ws={ws} app={runtime.app.slug} page={target.page} />
-				</DesignPopover>
-			) : target.kind === 'add' ? (
-				<DesignPopover anchor={anchor} label="Add to the page" onClose={closePopover}>
-					<AddBlockPanel ws={ws} app={runtime.app.slug} page={target.page} onAdded={closePopover} />
 				</DesignPopover>
 			) : undefined
 		) : undefined;
