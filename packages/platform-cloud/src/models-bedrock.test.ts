@@ -14,9 +14,16 @@ import {
 	type StopReason,
 	ValidationException,
 } from '@aws-sdk/client-bedrock-runtime';
+import { isProblemError } from '@sharablework/metadata';
 import type { ConverseRequest } from '@sharablework/platform';
 import { describe, expect, it } from 'vitest';
-import { BEDROCK_DEFAULT_MODEL, createBedrockModels, createCloudHost } from './index.ts';
+import {
+	BEDROCK_DEFAULT_MODEL,
+	BEDROCK_DEFAULT_VISION_MODEL,
+	cloudHostConfigFromEnv,
+	createBedrockModels,
+	createCloudHost,
+} from './index.ts';
 import { createBedrockConverseModels, toBedrockMessages } from './models-bedrock.ts';
 
 /** The fullwidth bar in DeepSeek's markup, spelled out so it can't be mistaken for "|". */
@@ -309,7 +316,7 @@ describe('Bedrock Converse models', () => {
 		});
 	});
 
-	it('sends multimodal image and PDF attachments and parses structured jsonSchema responses', async () => {
+	it('routes multimodal image and PDF attachments to the vision model and parses structured jsonSchema responses', async () => {
 		const imgBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
 		const pdfBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
 		const bedrock = fakeBedrock([], {
@@ -347,10 +354,11 @@ describe('Bedrock Converse models', () => {
 			purpose: 'test-vision',
 		});
 
+		expect(response.model).toBe(BEDROCK_DEFAULT_VISION_MODEL);
 		expect(response.object).toEqual({ vendor: 'Blue Bottle', total: 6.5 });
 		expect(JSON.parse(response.text)).toEqual({ vendor: 'Blue Bottle', total: 6.5 });
 		expect(bedrock.sent[0]).toEqual({
-			modelId: 'deepseek.v3.2',
+			modelId: 'amazon.nova-lite-v1:0',
 			messages: [
 				{
 					role: 'user',
@@ -376,17 +384,102 @@ describe('Bedrock Converse models', () => {
 			inferenceConfig: { maxTokens: 8192 },
 		});
 	});
+
+	it('respects custom visionModel overrides and visionModel: "off"', async () => {
+		const imgBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+		const mediaReq = {
+			messages: [
+				{ role: 'user' as const, content: [{ type: 'image' as const, mime: 'image/jpeg' as const, bytes: imgBytes }] },
+			],
+			workspaceId: 'ws_1',
+			purpose: 'test-vision',
+		};
+
+		const customBedrock = fakeBedrock([]);
+		const customModels = createBedrockConverseModels({
+			client: customBedrock.client,
+			visionModel: 'qwen.qwen3-vl-235b-a22b',
+		});
+		const customRes = await customModels.generate(mediaReq);
+		expect(customRes.model).toBe('qwen.qwen3-vl-235b-a22b');
+		expect(customBedrock.sent[0]?.modelId).toBe('qwen.qwen3-vl-235b-a22b');
+
+		const offBedrock = fakeBedrock([]);
+		const offModels = createBedrockConverseModels({
+			client: offBedrock.client,
+			model: 'mistral.mistral-large-3-675b-instruct',
+			visionModel: 'off',
+		});
+		const offRes = await offModels.generate(mediaReq);
+		expect(offRes.model).toBe('mistral.mistral-large-3-675b-instruct');
+		expect(offBedrock.sent[0]?.modelId).toBe('mistral.mistral-large-3-675b-instruct');
+	});
+
+	it('routes multimodal converse turns to the vision model', async () => {
+		const imgBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+		const bedrock = fakeBedrock([[text(0, 'Looks like a receipt.'), ...stop('end_turn')]]);
+		const models = createBedrockConverseModels({ client: bedrock.client });
+		const result = await models.converse?.(
+			request({
+				messages: [
+					{
+						role: 'user',
+						content: [
+							{ type: 'image', mime: 'image/jpeg', bytes: imgBytes },
+							{ type: 'text', text: 'What is this?' },
+						],
+					},
+				],
+			}),
+		);
+		expect(bedrock.sent[0]?.modelId).toBe('amazon.nova-lite-v1:0');
+		expect(result?.model).toBe('amazon.nova-lite-v1:0');
+	});
+
+	it('maps Bedrock media ValidationExceptions into ProblemErrors instead of generic 500s', async () => {
+		const failingClient = (message: string) =>
+			({
+				async send() {
+					throw new ValidationException({ message, $metadata: {} });
+				},
+			}) as unknown as BedrockRuntimeClient;
+
+		const unsupported = createBedrockConverseModels({
+			client: failingClient(
+				"This model doesn't support the image content block that you provided. Update the content block and try again.",
+			),
+		});
+		await expect(
+			unsupported.generate({ messages: [{ role: 'user', content: 'scan' }], workspaceId: 'ws_1', purpose: 'test' }),
+		).rejects.toSatisfy((err: unknown) => isProblemError(err) && err.problem.status === 503);
+
+		const badImage = createBedrockConverseModels({
+			client: failingClient('The provided [image] may not meet the required format or standards.'),
+		});
+		await expect(
+			badImage.generate({ messages: [{ role: 'user', content: 'scan' }], workspaceId: 'ws_1', purpose: 'test' }),
+		).rejects.toSatisfy((err: unknown) => isProblemError(err) && err.problem.status === 422);
+	});
 });
 
 describe('the cloud host model', () => {
 	const config = { region: 'us-east-2', blobsBucket: 'b', kmsKeyId: 'k' };
 
-	it('is DeepSeek V3.2 unless another Bedrock model is named', () => {
+	it('is DeepSeek V3.2 with Amazon Nova Lite for vision unless another Bedrock model is named', () => {
 		expect(BEDROCK_DEFAULT_MODEL).toBe('deepseek.v3.2');
+		expect(BEDROCK_DEFAULT_VISION_MODEL).toBe('amazon.nova-lite-v1:0');
 		expect(createCloudHost(config).models?.defaultModel).toBe('deepseek.v3.2');
 		expect(createBedrockModels({ region: 'us-east-2', model: 'anthropic.claude-opus-5-5' }).defaultModel).toBe(
 			'anthropic.claude-opus-5-5',
 		);
+		expect(
+			cloudHostConfigFromEnv({
+				AWS_REGION: 'us-east-2',
+				SHARABLE_BLOBS_BUCKET: 'b',
+				SHARABLE_KMS_KEY_ID: 'k',
+				SHARABLE_VISION_MODEL: 'amazon.nova-lite-v1:0',
+			}).visionModel,
+		).toBe('amazon.nova-lite-v1:0');
 	});
 
 	it('runs without the assistant when the model is off', () => {

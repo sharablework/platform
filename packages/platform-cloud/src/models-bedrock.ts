@@ -12,6 +12,7 @@ import {
 	BedrockRuntimeServiceException,
 	type ContentBlock,
 	ConverseCommand,
+	type ConverseCommandOutput,
 	ConverseStreamCommand,
 	type ConverseStreamCommandInput,
 	type Message,
@@ -19,6 +20,7 @@ import {
 	type ToolUseBlock,
 	ValidationException,
 } from '@aws-sdk/client-bedrock-runtime';
+import { ProblemError } from '@sharablework/metadata';
 import type {
 	ConverseRequest,
 	ConverseResult,
@@ -31,6 +33,8 @@ import { ModelRefusedError } from '@sharablework/platform-local';
 
 /** DeepSeek V3.2, run by Amazon Bedrock. */
 export const BEDROCK_DEFAULT_MODEL = 'deepseek.v3.2';
+/** Amazon Nova Lite, run on-demand by Amazon Bedrock for image and PDF inputs (DeepSeek V3.2 is text-only). */
+export const BEDROCK_DEFAULT_VISION_MODEL = 'amazon.nova-lite-v1:0';
 /** The most DeepSeek V3.2 writes in one response on Bedrock. Requests that ask for more are capped. */
 export const BEDROCK_DEFAULT_MAX_OUTPUT_TOKENS = 8192;
 
@@ -38,6 +42,11 @@ export interface BedrockConverseModelsOptions {
 	/** Defaults to the AWS SDK's own resolution: AWS_REGION, then the profile. */
 	region?: string;
 	model?: string;
+	/**
+	 * Multimodal Bedrock Converse model used whenever a request contains image or PDF blocks. Defaults to Amazon Nova
+	 * Lite (`amazon.nova-lite-v1:0`). Set to `'off'` or `''` to keep using `model`.
+	 */
+	visionModel?: string;
 	/** The model's limit on one response; the default suits DeepSeek V3.2. */
 	maxOutputTokens?: number;
 	client?: BedrockRuntimeClient;
@@ -219,6 +228,30 @@ function toBedrockTools(tools: ModelTool[]): Tool[] {
 	}));
 }
 
+function hasMediaBlocks(messages: Message[]): boolean {
+	return messages.some((m) => (m.content ?? []).some((b) => b.image !== undefined || b.document !== undefined));
+}
+
+/** Map Bedrock `ValidationException`s for unsupported or unreadable media into clear `ProblemError`s instead of 500s. */
+function toGenerateError(err: unknown): unknown {
+	if (err instanceof ValidationException) {
+		const msg = err.message ?? '';
+		if (/doesn't support.*(image|document|content block)/i.test(msg)) {
+			return new ProblemError(
+				'unavailable',
+				'The configured AI model does not support this attachment type. Configure a multimodal Bedrock model (SHARABLE_VISION_MODEL).',
+			);
+		}
+		if (/\b(image|document)\b/i.test(msg)) {
+			return new ProblemError(
+				'validation',
+				'The attached image or document could not be read by the AI model. Try a clearer JPEG, PNG, GIF, WebP, or PDF.',
+			);
+		}
+	}
+	return err;
+}
+
 type Draft =
 	| { kind: 'text'; text: string; filter: ReturnType<typeof visibleText> }
 	| { kind: 'tool'; id: string; name: string; json: string };
@@ -229,13 +262,21 @@ type Part = { text: string } | { id: string; name: string; input: unknown };
 export function createBedrockConverseModels(opts: BedrockConverseModelsOptions = {}): ModelsPort {
 	const client = opts.client ?? new BedrockRuntimeClient(opts.region ? { region: opts.region } : {});
 	const model = opts.model ?? BEDROCK_DEFAULT_MODEL;
+	const rawVision = opts.visionModel === undefined ? BEDROCK_DEFAULT_VISION_MODEL : opts.visionModel;
+	const visionModel = rawVision && rawVision !== 'off' ? rawVision : undefined;
+	const pickModel = (messages: Message[]) => (visionModel && hasMediaBlocks(messages) ? visionModel : model);
 	const limit = opts.maxOutputTokens ?? BEDROCK_DEFAULT_MAX_OUTPUT_TOKENS;
 	const outputBudget = (asked?: number) => Math.min(asked ?? limit, limit);
-	// Whether this model can stream a reply that calls tools; found out on the first such turn.
-	let streamsTools = true;
+	// Models that cannot stream a reply that calls tools; found out on the first such turn.
+	const noStreamTools = new Set<string>();
 
 	/** The reply in Messages API shapes. */
-	function toResult(parts: Part[], stopReason: string | undefined, usage: ConverseResult['usage']): ConverseResult {
+	function toResult(
+		parts: Part[],
+		stopReason: string | undefined,
+		usage: ConverseResult['usage'],
+		activeModel: string,
+	): ConverseResult {
 		if (stopReason === 'malformed_tool_use' || stopReason === 'malformed_model_output') {
 			throw new UnreadableReplyError(stopReason);
 		}
@@ -254,10 +295,11 @@ export function createBedrockConverseModels(opts: BedrockConverseModelsOptions =
 			content.push({ type: 'tool_use', id: part.id, name: part.name, input });
 		}
 		const filtered = stopReason === 'content_filtered' || stopReason === 'guardrail_intervened';
-		return { content, stopReason: filtered ? 'refusal' : (stopReason ?? 'end_turn'), model, usage };
+		return { content, stopReason: filtered ? 'refusal' : (stopReason ?? 'end_turn'), model: activeModel, usage };
 	}
 
 	async function streamTurn(input: ConverseStreamCommandInput, request: ConverseRequest): Promise<ConverseResult> {
+		const activeModel = input.modelId ?? model;
 		const response = await client.send(
 			new ConverseStreamCommand(input),
 			request.signal ? { abortSignal: request.signal } : undefined,
@@ -336,11 +378,12 @@ export function createBedrockConverseModels(opts: BedrockConverseModelsOptions =
 			}
 			parts.push({ id: draft.id, name: draft.name, input });
 		}
-		return toResult(parts, stopReason, usage);
+		return toResult(parts, stopReason, usage, activeModel);
 	}
 
 	/** The same turn in one piece, for a model that can't stream a reply that calls tools. */
 	async function wholeTurn(input: ConverseStreamCommandInput, request: ConverseRequest): Promise<ConverseResult> {
+		const activeModel = input.modelId ?? model;
 		const response = await client.send(
 			new ConverseCommand(input),
 			request.signal ? { abortSignal: request.signal } : undefined,
@@ -355,10 +398,15 @@ export function createBedrockConverseModels(opts: BedrockConverseModelsOptions =
 				parts.push({ id: block.toolUse.toolUseId ?? '', name: block.toolUse.name ?? '', input: block.toolUse.input });
 			}
 		}
-		return toResult(parts, response.stopReason, {
-			inputTokens: response.usage?.inputTokens ?? 0,
-			outputTokens: response.usage?.outputTokens ?? 0,
-		});
+		return toResult(
+			parts,
+			response.stopReason,
+			{
+				inputTokens: response.usage?.inputTokens ?? 0,
+				outputTokens: response.usage?.outputTokens ?? 0,
+			},
+			activeModel,
+		);
 	}
 
 	return {
@@ -370,21 +418,23 @@ export function createBedrockConverseModels(opts: BedrockConverseModelsOptions =
 		 * one piece, and so is every later turn with tools.
 		 */
 		async converse(request: ConverseRequest): Promise<ConverseResult> {
+			const messages = toBedrockMessages(request.messages);
+			const activeModel = pickModel(messages);
 			const input: ConverseStreamCommandInput = {
-				modelId: model,
+				modelId: activeModel,
 				...(request.system.trim() ? { system: [{ text: request.system }] } : {}),
-				messages: toBedrockMessages(request.messages),
+				messages,
 				inferenceConfig: { maxTokens: outputBudget(request.maxTokens) },
 				...(request.tools.length ? { toolConfig: { tools: toBedrockTools(request.tools) } } : {}),
 			};
-			const streamed = streamsTools || !request.tools.length;
+			const streamed = !noStreamTools.has(activeModel) || !request.tools.length;
 			for (let attempt = 0; ; attempt++) {
 				try {
 					return await (streamed ? streamTurn(input, request) : wholeTurn(input, request));
 				} catch (err) {
 					if (streamed && request.tools.length && err instanceof ValidationException) {
 						const result = await wholeTurn(input, request);
-						streamsTools = false;
+						noStreamTools.add(activeModel);
 						return result;
 					}
 					if (err instanceof BedrockRuntimeServiceException || attempt >= 2 || request.signal?.aborted) throw err;
@@ -392,6 +442,8 @@ export function createBedrockConverseModels(opts: BedrockConverseModelsOptions =
 			}
 		},
 		async generate(request: ModelRequest): Promise<ModelResponse> {
+			const messages = toBedrockMessages(request.messages);
+			const activeModel = pickModel(messages);
 			const toolConfig = request.jsonSchema
 				? {
 						tools: toBedrockTools([
@@ -404,15 +456,20 @@ export function createBedrockConverseModels(opts: BedrockConverseModelsOptions =
 						toolChoice: { tool: { name: 'respond' } },
 					}
 				: undefined;
-			const response = await client.send(
-				new ConverseCommand({
-					modelId: model,
-					...(request.system?.trim() ? { system: [{ text: request.system }] } : {}),
-					messages: toBedrockMessages(request.messages),
-					...(toolConfig ? { toolConfig } : {}),
-					inferenceConfig: { maxTokens: outputBudget(request.maxTokens) },
-				}),
-			);
+			let response: ConverseCommandOutput;
+			try {
+				response = await client.send(
+					new ConverseCommand({
+						modelId: activeModel,
+						...(request.system?.trim() ? { system: [{ text: request.system }] } : {}),
+						messages,
+						...(toolConfig ? { toolConfig } : {}),
+						inferenceConfig: { maxTokens: outputBudget(request.maxTokens) },
+					}),
+				);
+			} catch (err) {
+				throw toGenerateError(err);
+			}
 			if (response.stopReason === 'content_filtered' || response.stopReason === 'guardrail_intervened') {
 				throw new ModelRefusedError(null);
 			}
@@ -427,7 +484,7 @@ export function createBedrockConverseModels(opts: BedrockConverseModelsOptions =
 			return {
 				text,
 				...(object ? { object } : {}),
-				model,
+				model: activeModel,
 				usage: { inputTokens: response.usage?.inputTokens ?? 0, outputTokens: response.usage?.outputTokens ?? 0 },
 			};
 		},

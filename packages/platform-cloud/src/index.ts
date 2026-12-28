@@ -47,6 +47,7 @@ import { createCloudTelemetry } from './telemetry.ts';
 export {
 	BEDROCK_DEFAULT_MAX_OUTPUT_TOKENS,
 	BEDROCK_DEFAULT_MODEL,
+	BEDROCK_DEFAULT_VISION_MODEL,
 	type BedrockConverseModelsOptions,
 	createBedrockConverseModels,
 } from './models-bedrock.ts';
@@ -59,6 +60,8 @@ export interface BedrockModelsOptions {
 	region?: string;
 	/** A Bedrock model id; DeepSeek V3.2 when unset. */
 	model?: string;
+	/** Converse models only: multimodal Bedrock model id for image/PDF blocks; Amazon Nova Lite when unset. */
+	visionModel?: string;
 	/** Claude models only. */
 	fallbackModel?: string;
 	/** Converse models only: the model's limit on one response. */
@@ -69,7 +72,12 @@ export interface BedrockModelsOptions {
 export function createBedrockModels(opts: BedrockModelsOptions = {}): ModelsPort {
 	const model = opts.model ?? BEDROCK_DEFAULT_MODEL;
 	if (!model.startsWith('anthropic.')) {
-		return createBedrockConverseModels({ region: opts.region, model, maxOutputTokens: opts.maxOutputTokens });
+		return createBedrockConverseModels({
+			region: opts.region,
+			model,
+			visionModel: opts.visionModel,
+			maxOutputTokens: opts.maxOutputTokens,
+		});
 	}
 	const client = new AnthropicBedrockMantle({
 		awsRegion: opts.region,
@@ -174,6 +182,8 @@ export interface CloudHostConfig {
 	kmsKeyId: string;
 	/** Bedrock model id; leave unset for DeepSeek V3.2. Set to `off` to run without the models port. */
 	model?: string;
+	/** Multimodal Bedrock Converse model id for image/PDF inputs; leave unset for Amazon Nova Lite. */
+	visionModel?: string;
 	/** Functions on Lambda (§9.7), when the cell has them. */
 	functions?: { roleArn: string; subnetIds: string[]; securityGroupIds: string[] };
 	/** The CodeBuild project customer code builds in (§9.8), when the cell has one. */
@@ -202,6 +212,7 @@ export function cloudHostConfigFromEnv(env: Record<string, string | undefined> =
 		blobsBucket: need('SHARABLE_BLOBS_BUCKET'),
 		kmsKeyId: need('SHARABLE_KMS_KEY_ID'),
 		...(env.SHARABLE_MODEL ? { model: env.SHARABLE_MODEL } : {}),
+		...(env.SHARABLE_VISION_MODEL ? { visionModel: env.SHARABLE_VISION_MODEL } : {}),
 		...(env.SHARABLE_BUILDS_PROJECT ? { buildsProject: env.SHARABLE_BUILDS_PROJECT } : {}),
 		...(hasTelemetryEnv
 			? {
@@ -262,7 +273,9 @@ export function createCloudHost(
 	ports: { jobs?: JobsPort } = {},
 ): Host {
 	const models =
-		config.model === 'off' ? undefined : createBedrockModels({ region: config.region, model: config.model });
+		config.model === 'off'
+			? undefined
+			: createBedrockModels({ region: config.region, model: config.model, visionModel: config.visionModel });
 	return {
 		name: 'cloud',
 		clock: systemClock,
