@@ -161,7 +161,7 @@ function newInput(taken: Set<string>): ActionInput {
 	};
 }
 
-function newScreen(taken: Set<string>, index: number): FlowScreen {
+export function newScreen(taken: Set<string>, index: number): FlowScreen {
 	const id = uniqueApiName(`step_${index + 1}`, taken);
 	return {
 		id,
@@ -221,7 +221,7 @@ function cleanBranch(b: ScreenBranch): ScreenBranch {
 	return out;
 }
 
-function cleanScreen(s: FlowScreen): FlowScreen {
+export function cleanScreen(s: FlowScreen): FlowScreen {
 	const out: FlowScreen = {
 		id: s.id.trim(),
 		title: s.title.trim() || s.id.trim(),
@@ -230,10 +230,350 @@ function cleanScreen(s: FlowScreen): FlowScreen {
 	if (s.description?.trim()) out.description = s.description.trim();
 	if (s.banner?.trim()) out.banner = s.banner.trim();
 	if (s.nextLabel?.trim()) out.nextLabel = s.nextLabel.trim();
+	if (s.steps?.length) out.steps = s.steps;
 	const branches = (s.branches ?? []).map(cleanBranch).filter((b) => b.to && (b.when || b.cel));
 	if (branches.length > 0) out.branches = branches;
 	if (s.next?.trim()) out.next = s.next.trim();
 	return out;
+}
+
+/**
+ * Progressive-disclosure inline editor for a single Screen step inside the unified vertical workflow spine.
+ * All optional settings (subtitle, banner, Next button label, branching, screen key) stay collapsed until clicked.
+ */
+export function ScreenStepInlineEditor({
+	screen,
+	screenIndex,
+	totalScreens,
+	otherScreens,
+	inputsSoFar,
+	priorInputs,
+	priorStepRefs = [],
+	allInputNames,
+	primaryRecordType,
+	tables,
+	onChange,
+}: {
+	screen: FlowScreen;
+	screenIndex: number;
+	totalScreens: number;
+	otherScreens: FlowScreen[];
+	inputsSoFar: ActionInput[];
+	priorInputs: ActionInput[];
+	priorStepRefs?: { label: string; ref: string }[];
+	allInputNames: Set<string>;
+	primaryRecordType?: ResolvedRecordType;
+	tables: TableDef[];
+	onChange: (next: FlowScreen) => void;
+}) {
+	const [idTouched, setIdTouched] = useState(false);
+	const [expandedFieldIdx, setExpandedFieldIdx] = useState<number | null>(null);
+	const [descOpen, setDescOpen] = useState(false);
+	const [bannerOpen, setBannerOpen] = useState(false);
+	const [nextLabelOpen, setNextLabelOpen] = useState(false);
+	const [routingOpen, setRoutingOpen] = useState(false);
+	const [keyOpen, setKeyOpen] = useState(false);
+
+	const referenceTargets = useMemo(() => {
+		const list: { value: string; label: string }[] = [{ value: MEMBER_TARGET, label: 'Person (workspace member)' }];
+		for (const t of tables) {
+			list.push({ value: t.name, label: t.pluralLabel });
+		}
+		return list;
+	}, [tables]);
+
+	const branchTargetOptions = useMemo(
+		() => [
+			...otherScreens.map((s) => ({ value: s.id, label: `Go to screen: ${s.title || s.id}` })),
+			{ value: 'submit', label: 'Submit & run remaining steps' },
+		],
+		[otherScreens],
+	);
+
+	const defaultNextOptions = useMemo(
+		() => [
+			{
+				value: '',
+				label:
+					screenIndex + 1 < totalScreens ? 'Next step in order (default)' : 'Continue to remaining steps (default)',
+			},
+			...branchTargetOptions,
+		],
+		[branchTargetOptions, screenIndex, totalScreens],
+	);
+
+	const conditionFields = useMemo(() => inputsSoFar.map(inputAsConditionField), [inputsSoFar]);
+
+	const bannerInsertTokens = useMemo(() => {
+		const tokens: { label: string; expr: string }[] = [];
+		for (const f of (primaryRecordType?.fields ?? []).slice(0, 6)) {
+			tokens.push({ label: f.label, expr: `{{ record.${f.name} }}` });
+		}
+		for (const inp of priorInputs.slice(0, 4)) {
+			tokens.push({ label: inp.label, expr: `{{ input.${inp.name} }}` });
+		}
+		for (const st of priorStepRefs.slice(0, 4)) {
+			tokens.push({ label: st.label, expr: `{{ ${st.ref} }}` });
+		}
+		return tokens;
+	}, [primaryRecordType, priorInputs, priorStepRefs]);
+
+	const branches = screen.branches ?? [];
+
+	return (
+		<Stack gap="sm">
+			<TextInput
+				size="xs"
+				label="Screen title"
+				placeholder="e.g. Step 1: Take Photo"
+				value={screen.title}
+				onChange={(e) => {
+					const title = e.currentTarget.value;
+					const nextId = idTouched ? screen.id : toApiName(title, screen.id);
+					onChange({ ...screen, title, id: nextId });
+				}}
+			/>
+
+			<Stack gap="xs">
+				<Group justify="space-between" align="center">
+					<Text size="xs" fw={700} tt="uppercase" c="dimmed">
+						Questions on this screen ({screen.inputs.length})
+					</Text>
+					<Button
+						size="compact-xs"
+						variant="light"
+						radius="xl"
+						leftSection={<IconPlus size={13} />}
+						onClick={() => {
+							const nextIdx = screen.inputs.length;
+							onChange({
+								...screen,
+								inputs: [...screen.inputs, newInput(allInputNames)],
+							});
+							setExpandedFieldIdx(nextIdx);
+						}}
+					>
+						Add question
+					</Button>
+				</Group>
+
+				{screen.inputs.length === 0 ? (
+					<Text size="xs" c="dimmed">
+						No questions on this screen yet — works well as a confirmation step, or add questions above.
+					</Text>
+				) : (
+					screen.inputs.map((inp, ii) => (
+						<ActionInputCard
+							key={`${ii}-${inp.name}`}
+							input={inp}
+							index={ii}
+							total={screen.inputs.length}
+							expanded={expandedFieldIdx === ii}
+							onToggleExpand={() => setExpandedFieldIdx((cur) => (cur === ii ? null : ii))}
+							otherInputs={inputsSoFar.filter((x) => x.name !== inp.name)}
+							priorStepRefs={priorStepRefs}
+							primaryRecordType={primaryRecordType}
+							referenceTargets={referenceTargets}
+							onChange={(next) =>
+								onChange({
+									...screen,
+									inputs: screen.inputs.map((x, idx) => (idx === ii ? next : x)),
+								})
+							}
+							onMove={(delta) => {
+								onChange({ ...screen, inputs: moveItem(screen.inputs, ii, delta) });
+								setExpandedFieldIdx((cur) => (cur === ii ? ii + delta : cur));
+							}}
+							onRemove={() => {
+								onChange({
+									...screen,
+									inputs: screen.inputs.filter((_, idx) => idx !== ii),
+								});
+								setExpandedFieldIdx(null);
+							}}
+						/>
+					))
+				)}
+			</Stack>
+
+			<MoreOptionsRow
+				items={[
+					{
+						key: 'desc',
+						label: 'Subtitle / description',
+						active: Boolean(screen.description),
+						open: descOpen,
+						onToggle: () => setDescOpen((o) => !o),
+					},
+					{
+						key: 'banner',
+						label: 'Instruction banner',
+						active: Boolean(screen.banner),
+						open: bannerOpen,
+						onToggle: () => setBannerOpen((o) => !o),
+					},
+					{
+						key: 'nextBtn',
+						label: screen.nextLabel ? `Next button: “${screen.nextLabel}”` : 'Custom Next button',
+						active: Boolean(screen.nextLabel),
+						open: nextLabelOpen,
+						onToggle: () => setNextLabelOpen((o) => !o),
+					},
+					...(totalScreens > 1 || branches.length > 0 || screen.next
+						? [
+								{
+									key: 'routing',
+									label:
+										branches.length > 0
+											? `Branching (${branches.length})`
+											: screen.next
+												? 'Custom routing'
+												: 'Branching / skip screens',
+									active: branches.length > 0 || Boolean(screen.next),
+									open: routingOpen,
+									onToggle: () => setRoutingOpen((o) => !o),
+								},
+							]
+						: []),
+					{
+						key: 'key',
+						label: `Screen key (${screen.id})`,
+						active: false,
+						open: keyOpen,
+						onToggle: () => setKeyOpen((o) => !o),
+					},
+				]}
+			/>
+
+			<Collapse expanded={descOpen}>
+				<TextInput
+					size="xs"
+					label="Short description under title"
+					placeholder="Short instructions shown under the screen title"
+					value={screen.description ?? ''}
+					onChange={(e) => onChange({ ...screen, description: e.currentTarget.value })}
+				/>
+			</Collapse>
+
+			<Collapse expanded={bannerOpen}>
+				<Stack gap={4}>
+					<TextInput
+						size="xs"
+						label="Instruction banner"
+						placeholder="e.g. Reviewing {{ record.title }}"
+						value={screen.banner ?? ''}
+						onChange={(e) => onChange({ ...screen, banner: e.currentTarget.value })}
+					/>
+					{bannerInsertTokens.length > 0 && (
+						<Group gap={4} wrap="wrap">
+							<Text size="xs" c="dimmed">
+								Insert:
+							</Text>
+							{bannerInsertTokens.map((t) => (
+								<Button
+									key={t.expr}
+									size="compact-xs"
+									variant="subtle"
+									color="gray"
+									onClick={() =>
+										onChange({ ...screen, banner: `${screen.banner ? `${screen.banner} ` : ''}${t.expr}` })
+									}
+								>
+									+ {t.label}
+								</Button>
+							))}
+						</Group>
+					)}
+				</Stack>
+			</Collapse>
+
+			<Collapse expanded={nextLabelOpen}>
+				<TextInput
+					size="xs"
+					label="Next button label"
+					placeholder={screenIndex + 1 < totalScreens ? 'Next' : 'Run'}
+					value={screen.nextLabel ?? ''}
+					onChange={(e) => onChange({ ...screen, nextLabel: e.currentTarget.value })}
+				/>
+			</Collapse>
+
+			<Collapse expanded={routingOpen}>
+				<Stack gap="xs" pt={4}>
+					{branches.map((branch, bi) => (
+						<ScreenBranchRow
+							key={bi}
+							branch={branch}
+							index={bi}
+							conditionFields={conditionFields}
+							targetOptions={branchTargetOptions}
+							onChange={(next) =>
+								onChange({
+									...screen,
+									branches: branches.map((b, idx) => (idx === bi ? next : b)),
+								})
+							}
+							onRemove={() =>
+								onChange({
+									...screen,
+									branches: branches.filter((_, idx) => idx !== bi),
+								})
+							}
+						/>
+					))}
+
+					<Group justify="space-between" align="flex-end" wrap="wrap" gap="xs">
+						<Button
+							size="xs"
+							variant="light"
+							color="grape"
+							radius="xl"
+							leftSection={<IconGitBranch size={13} />}
+							onClick={() => {
+								const firstTarget = otherScreens[0]?.id ?? 'submit';
+								const firstField = conditionFields[0];
+								const starter: ScreenBranch = firstField
+									? {
+											to: firstTarget,
+											when: {
+												field: firstField.name,
+												op: firstField.type === 'boolean' ? 'eq' : 'isNotEmpty',
+												...(firstField.type === 'boolean' ? { value: true } : {}),
+											},
+										}
+									: { to: firstTarget, cel: 'true' };
+								onChange({ ...screen, branches: [...branches, starter] });
+							}}
+						>
+							Add branch rule
+						</Button>
+
+						<Select
+							size="xs"
+							label="Otherwise go to"
+							style={{ minWidth: 220 }}
+							allowDeselect={false}
+							data={defaultNextOptions}
+							value={screen.next ?? ''}
+							onChange={(val) => onChange({ ...screen, next: val || undefined })}
+						/>
+					</Group>
+				</Stack>
+			</Collapse>
+
+			<Collapse expanded={keyOpen}>
+				<TextInput
+					size="xs"
+					label="Technical screen key (auto-generated from title)"
+					placeholder="step_1"
+					value={screen.id}
+					onChange={(e) => {
+						setIdTouched(true);
+						onChange({ ...screen, id: e.currentTarget.value });
+					}}
+				/>
+			</Collapse>
+		</Stack>
+	);
 }
 
 export function ScreenFlowEditor({ fn, tables, recordTypes, saving, error, onSave }: ScreenFlowEditorProps) {
@@ -1086,6 +1426,20 @@ function ScreenBranchRow({
  * Collapsed by default into a clean miniature form-field row; click to edit its 3 essentials
  * (Label, Type, Required) with optional metadata tucked behind `MoreOptionsRow`.
  */
+function dynamicDefaultLabel(val: ActionInput['default']): string | undefined {
+	if (!val || typeof val !== 'object' || Array.isArray(val)) return undefined;
+	if ('ref' in val && typeof val.ref === 'string') {
+		return val.ref.startsWith('steps.') ? val.ref.slice(6) : val.ref;
+	}
+	if ('context' in val && typeof val.context === 'string') {
+		if (val.context === 'today') return "Today's date";
+		if (val.context === 'now') return 'Current date & time';
+		if (val.context === 'currentUser') return 'Current user';
+		return val.context;
+	}
+	return undefined;
+}
+
 function ActionInputCard({
 	input,
 	index,
@@ -1093,6 +1447,7 @@ function ActionInputCard({
 	expanded,
 	onToggleExpand,
 	otherInputs,
+	priorStepRefs = [],
 	primaryRecordType,
 	referenceTargets,
 	onChange,
@@ -1105,6 +1460,7 @@ function ActionInputCard({
 	expanded: boolean;
 	onToggleExpand: () => void;
 	otherInputs: ActionInput[];
+	priorStepRefs?: { label: string; ref: string }[];
 	primaryRecordType?: ResolvedRecordType;
 	referenceTargets: { value: string; label: string }[];
 	onChange: (next: ActionInput) => void;
@@ -1145,6 +1501,7 @@ function ActionInputCard({
 	};
 
 	const hasRules = Boolean(input.visibleWhen || input.requiredWhen);
+	const prefillLabel = dynamicDefaultLabel(input.default);
 
 	return (
 		<Paper
@@ -1174,6 +1531,11 @@ function ActionInputCard({
 							{input.required && (
 								<Badge size="xs" variant="dot" color="red">
 									Required
+								</Badge>
+							)}
+							{prefillLabel && (
+								<Badge size="xs" variant="light" color="pink">
+									Pre-filled: {prefillLabel}
 								</Badge>
 							)}
 							{hasRules && (
@@ -1397,7 +1759,11 @@ function ActionInputCard({
 						</Collapse>
 
 						<Collapse expanded={defaultOpen}>
-							<DefaultValueEditor input={input} onChange={(val) => onChange({ ...input, default: val })} />
+							<DefaultValueEditor
+								input={input}
+								priorStepRefs={priorStepRefs}
+								onChange={(val) => onChange({ ...input, default: val })}
+							/>
 						</Collapse>
 
 						<Collapse expanded={rulesOpen}>
@@ -1438,17 +1804,50 @@ function ActionInputCard({
 	);
 }
 
-/** Type-aware default value control for an ActionInput. */
+/** Type-aware default value control for an ActionInput (including dynamic pre-fill from earlier steps). */
 function DefaultValueEditor({
 	input,
+	priorStepRefs = [],
 	onChange,
 }: {
 	input: ActionInput;
+	priorStepRefs?: { label: string; ref: string }[];
 	onChange: (val: ActionInput['default']) => void;
 }) {
 	if (input.type === 'file' || input.type === 'reference' || input.type === 'json') {
 		return null;
 	}
+	const dynLabel = dynamicDefaultLabel(input.default);
+	if (dynLabel) {
+		return (
+			<Group gap="xs" align="center" wrap="wrap">
+				<Badge size="sm" variant="light" color="pink">
+					Pre-filled from {dynLabel}
+				</Badge>
+				<Button size="compact-xs" variant="subtle" color="gray" onClick={() => onChange(undefined)}>
+					Clear
+				</Button>
+			</Group>
+		);
+	}
+	const stepButtons = priorStepRefs.length > 0 && (
+		<Group gap={4} wrap="wrap" mt={4}>
+			<Text size="xs" c="dimmed">
+				Or pre-fill from earlier step:
+			</Text>
+			{priorStepRefs.slice(0, 6).map((s) => (
+				<Button
+					key={s.ref}
+					size="compact-xs"
+					variant="light"
+					color="pink"
+					onClick={() => onChange({ ref: s.ref } as ActionInput['default'])}
+				>
+					{s.label}
+				</Button>
+			))}
+		</Group>
+	);
 	if (input.type === 'boolean') {
 		const mode = input.default === true ? 'yes' : input.default === false ? 'no' : 'none';
 		return (
@@ -1466,53 +1865,66 @@ function DefaultValueEditor({
 						{ value: 'no', label: 'No' },
 					]}
 				/>
+				{stepButtons}
 			</div>
 		);
 	}
 	if (input.type === 'number' || input.type === 'currency' || input.type === 'percent') {
 		return (
-			<NumberInput
-				size="xs"
-				label="Default value"
-				placeholder="Leave blank for none"
-				value={typeof input.default === 'number' ? input.default : ''}
-				onChange={(n) => onChange(typeof n === 'number' ? n : undefined)}
-			/>
+			<div>
+				<NumberInput
+					size="xs"
+					label="Default value"
+					placeholder="Leave blank for none"
+					value={typeof input.default === 'number' ? input.default : ''}
+					onChange={(n) => onChange(typeof n === 'number' ? n : undefined)}
+				/>
+				{stepButtons}
+			</div>
 		);
 	}
 	if (input.type === 'select' && input.options?.length) {
 		return (
-			<Select
-				size="xs"
-				label="Default value"
-				placeholder="None"
-				clearable
-				data={input.options.map((o) => ({ value: o, label: o }))}
-				value={typeof input.default === 'string' ? input.default : null}
-				onChange={(v) => onChange(v ?? undefined)}
-			/>
+			<div>
+				<Select
+					size="xs"
+					label="Default value"
+					placeholder="None"
+					clearable
+					data={input.options.map((o) => ({ value: o, label: o }))}
+					value={typeof input.default === 'string' ? input.default : null}
+					onChange={(v) => onChange(v ?? undefined)}
+				/>
+				{stepButtons}
+			</div>
 		);
 	}
 	if (input.type === 'multiSelect' && input.options?.length) {
 		return (
-			<MultiSelect
-				size="xs"
-				label="Default choices"
-				placeholder="None"
-				data={input.options.map((o) => ({ value: o, label: o }))}
-				value={Array.isArray(input.default) ? input.default.map(String) : []}
-				onChange={(vals) => onChange(vals.length ? vals : undefined)}
-			/>
+			<div>
+				<MultiSelect
+					size="xs"
+					label="Default choices"
+					placeholder="None"
+					data={input.options.map((o) => ({ value: o, label: o }))}
+					value={Array.isArray(input.default) ? input.default.map(String) : []}
+					onChange={(vals) => onChange(vals.length ? vals : undefined)}
+				/>
+				{stepButtons}
+			</div>
 		);
 	}
 	return (
-		<TextInput
-			size="xs"
-			label="Default value"
-			placeholder="Pre-filled value"
-			value={typeof input.default === 'string' ? input.default : ''}
-			onChange={(e) => onChange(e.currentTarget.value || undefined)}
-		/>
+		<div>
+			<TextInput
+				size="xs"
+				label="Default value"
+				placeholder="Pre-filled value"
+				value={typeof input.default === 'string' ? input.default : ''}
+				onChange={(e) => onChange(e.currentTarget.value || undefined)}
+			/>
+			{stepButtons}
+		</div>
 	);
 }
 

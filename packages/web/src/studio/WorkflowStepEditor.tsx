@@ -33,13 +33,14 @@ import {
 	type AiOutputField,
 	deriveWorkflowCapabilities,
 	describeCondition,
-	describeWorkflowSteps,
 	type Filter,
+	type FlowScreen,
 	type FunctionDef,
 	MEMBER_TARGET,
 	type ResolvedField,
 	type ResolvedRecordType,
 	type StepValue,
+	type TableDef,
 	type WorkflowStep,
 	workflowNeedsAi,
 } from '@sharablework/metadata';
@@ -56,6 +57,7 @@ import {
 	IconClock,
 	IconCode,
 	IconEdit,
+	IconForms,
 	IconGitBranch,
 	IconMessage,
 	IconPlus,
@@ -70,16 +72,20 @@ import {
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { ConditionBuilder } from '../design/ConditionBuilder.tsx';
 import { FlowConnector, MoreOptionsRow } from '../design/Floor2ConfigShell.tsx';
+import { cleanScreen, newScreen, ScreenStepInlineEditor } from './ScreenFlowEditor.tsx';
+
+export type UnifiedWorkflowItem = { kind: 'screen'; screen: FlowScreen } | { kind: 'step'; step: WorkflowStep };
 
 export interface WorkflowStepEditorProps {
 	fn: FunctionDef;
+	tables?: TableDef[];
 	recordTypes: Record<string, ResolvedRecordType>;
 	saving: boolean;
 	error?: string;
-	/** Hide the trigger card when shown inside Act 3 of the Action Button storyboard. */
-	hideTrigger?: boolean;
 	onSave: (patch: {
 		steps: WorkflowStep[];
+		inputs?: ActionInput[] | null;
+		screens?: FlowScreen[] | null;
 		capabilities: FunctionDef['capabilities'];
 		when?: Filter | null;
 		trigger?: FunctionDef['trigger'];
@@ -107,13 +113,6 @@ interface StepContext {
 }
 
 const MAX_NESTING_DEPTH = 4;
-
-const OPS_WORDS: Record<string, string> = {
-	read: 'reads',
-	create: 'adds',
-	update: 'changes',
-	delete: 'deletes',
-};
 
 const STEP_META: Record<StepKind, { label: string; color: string; icon: ReactNode }> = {
 	updateRecord: { label: 'Update a record', color: 'blue', icon: <IconEdit size={14} /> },
@@ -192,9 +191,141 @@ function triggerRecordTypeNames(fn: FunctionDef): string[] {
 	return [];
 }
 
-function collectActionInputs(fn: FunctionDef): ActionInput[] {
-	if (fn.screens?.length) return fn.screens.flatMap((s) => s.inputs);
-	return fn.inputs ?? [];
+/** True when a step performs no writes and can safely execute mid-flow between two user screens. */
+export function isReadOnlyMidFlowStep(step: WorkflowStep): boolean {
+	switch (step.step) {
+		case 'ai':
+		case 'findRecords':
+			return true;
+		case 'if':
+			return (
+				step.do.every(isReadOnlyMidFlowStep) && (step.otherwise ? step.otherwise.every(isReadOnlyMidFlowStep) : true)
+			);
+		case 'forEach':
+			return step.steps.every(isReadOnlyMidFlowStep);
+		default:
+			return false;
+	}
+}
+
+/**
+ * Flatten an action or workflow into ONE chronological vertical sequence of Screen steps and Automated steps,
+ * interleaving each screen's mid-flow `screen.steps` directly between screens before the final `fn.steps`.
+ */
+export function flattenActionWorkflow(fn: FunctionDef): UnifiedWorkflowItem[] {
+	const items: UnifiedWorkflowItem[] = [];
+	if (fn.trigger.kind === 'action') {
+		if (fn.screens?.length) {
+			for (const s of fn.screens) {
+				const { steps: midSteps, ...screenOnly } = s;
+				items.push({ kind: 'screen', screen: screenOnly });
+				for (const st of midSteps ?? []) {
+					items.push({ kind: 'step', step: st });
+				}
+			}
+		} else if (fn.inputs?.length) {
+			items.push({
+				kind: 'screen',
+				screen: {
+					id: 'step_1',
+					title: fn.label || 'Ask user',
+					...(fn.description ? { description: fn.description } : {}),
+					inputs: fn.inputs,
+				},
+			});
+		}
+	}
+	for (const st of fn.steps ?? []) {
+		items.push({ kind: 'step', step: st });
+	}
+	return items;
+}
+
+/**
+ * Pack a unified sequence of Screen steps and Automated steps back into `FunctionDef`'s `screens` / `inputs` / `steps`
+ * payload, attaching steps between screens to `screen.steps` and validating placement rules.
+ */
+export function packActionWorkflow(
+	items: UnifiedWorkflowItem[],
+	fn: FunctionDef,
+): {
+	inputs: ActionInput[] | null;
+	screens: FlowScreen[] | null;
+	steps: WorkflowStep[];
+	allSteps: WorkflowStep[];
+	placementErrors: Map<number, string>;
+} {
+	const placementErrors = new Map<number, string>();
+	const screenIndices: number[] = [];
+	items.forEach((item, i) => {
+		if (item.kind === 'screen') screenIndices.push(i);
+	});
+
+	if (screenIndices.length === 0) {
+		const finalSteps = items
+			.filter((x): x is Extract<UnifiedWorkflowItem, { kind: 'step' }> => x.kind === 'step')
+			.map((x) => cleanStep(x.step));
+		return { inputs: null, screens: null, steps: finalSteps, allSteps: finalSteps, placementErrors };
+	}
+
+	const firstScreenIdx = screenIndices[0];
+	const lastScreenIdx = screenIndices[screenIndices.length - 1];
+
+	items.forEach((item, i) => {
+		if (item.kind !== 'step') return;
+		if (i < firstScreenIdx) {
+			placementErrors.set(i, 'Move this step below a screen — screens open first when the button is clicked.');
+		} else if (i < lastScreenIdx && !isReadOnlyMidFlowStep(item.step)) {
+			placementErrors.set(
+				i,
+				'Only read-only steps (Ask AI, Find records, If) can run between screens — move this below the last screen so it runs on submit.',
+			);
+		}
+	});
+
+	const packedScreens: FlowScreen[] = [];
+	for (let sIdx = 0; sIdx < screenIndices.length; sIdx++) {
+		const start = screenIndices[sIdx];
+		const end = sIdx + 1 < screenIndices.length ? screenIndices[sIdx + 1] : lastScreenIdx + 1;
+		const screenItem = items[start] as Extract<UnifiedWorkflowItem, { kind: 'screen' }>;
+		const midSteps: WorkflowStep[] = [];
+		for (let j = start + 1; j < end; j++) {
+			const cur = items[j];
+			if (cur.kind === 'step') midSteps.push(cleanStep(cur.step));
+		}
+		const cleaned = cleanScreen({
+			...screenItem.screen,
+			steps: midSteps.length ? midSteps : undefined,
+		});
+		packedScreens.push(cleaned);
+	}
+
+	const finalSteps: WorkflowStep[] = [];
+	for (let j = lastScreenIdx + 1; j < items.length; j++) {
+		const cur = items[j];
+		if (cur.kind === 'step') finalSteps.push(cleanStep(cur.step));
+	}
+
+	const allSteps: WorkflowStep[] = [...packedScreens.flatMap((s) => s.steps ?? []), ...finalSteps];
+
+	// Preserve single-dialog `fn.inputs` representation when the action originally used `inputs` and has no screen-only extras.
+	const hadSimpleInputsOnly = !fn.screens?.length && Boolean(fn.inputs?.length);
+	if (hadSimpleInputsOnly && packedScreens.length === 1) {
+		const only = packedScreens[0];
+		const isPlainDialog =
+			!only.banner &&
+			!only.nextLabel &&
+			!only.branches?.length &&
+			!only.next &&
+			!only.steps?.length &&
+			only.title === (fn.label || 'Ask user') &&
+			(only.description ?? '') === (fn.description ?? '');
+		if (isPlainDialog) {
+			return { inputs: only.inputs, screens: null, steps: finalSteps, allSteps, placementErrors };
+		}
+	}
+
+	return { inputs: null, screens: packedScreens, steps: finalSteps, allSteps, placementErrors };
 }
 
 /** Short plain-English preview of a StepValue for collapsed summary cards. */
@@ -444,6 +575,10 @@ function cleanStep(s: WorkflowStep): WorkflowStep {
 	}
 }
 
+function articleFor(word: string): string {
+	return /^[aeiou]/i.test(word.trim()) ? 'an' : 'a';
+}
+
 function triggerHeadline(
 	fn: FunctionDef,
 	primaryRt?: ResolvedRecordType,
@@ -457,7 +592,8 @@ function triggerHeadline(
 		const events = fn.trigger.events.map((e) =>
 			e === 'record.created' ? 'added' : e === 'record.updated' ? 'changed' : e === 'record.deleted' ? 'deleted' : e,
 		);
-		const what = primaryRt ? `a ${primaryRt.label.toLowerCase()}` : 'a record';
+		const noun = primaryRt ? primaryRt.label.toLowerCase() : 'record';
+		const what = `${articleFor(noun)} ${noun}`;
 		return {
 			badge: 'WHEN',
 			color: 'cyan',
@@ -470,7 +606,9 @@ function triggerHeadline(
 			badge: 'WHEN CLICKED',
 			color: 'sharable',
 			icon: <IconClick size={14} />,
-			text: primaryRt ? `Someone clicks “${fn.label}” on a ${primaryRt.label}` : `Someone clicks “${fn.label}”`,
+			text: primaryRt
+				? `Someone clicks “${fn.label}” on ${articleFor(primaryRt.label)} ${primaryRt.label}`
+				: `Someone clicks “${fn.label}”`,
 		};
 	}
 	if (fn.trigger.kind === 'schedule') {
@@ -489,15 +627,22 @@ function triggerHeadline(
 	};
 }
 
-export function WorkflowStepEditor({
-	fn,
-	recordTypes,
-	saving,
-	error,
-	hideTrigger = false,
-	onSave,
-}: WorkflowStepEditorProps) {
-	const [steps, setSteps] = useState<WorkflowStep[]>(() => fn.steps ?? []);
+function summarizeScreen(screen: FlowScreen): string {
+	const count = screen.inputs.length;
+	if (count === 0) {
+		return screen.nextLabel ? `No questions · Next: “${screen.nextLabel}”` : 'No questions (confirmation screen)';
+	}
+	const preview = screen.inputs
+		.slice(0, 3)
+		.map((inp) => `${inp.label || inp.name}${inp.required ? ' *' : ''}`)
+		.join(', ');
+	const more = count > 3 ? ` +${count - 3} more` : '';
+	const nextPart = screen.nextLabel ? ` · Button: “${screen.nextLabel}”` : '';
+	return `${count} ${count === 1 ? 'question' : 'questions'} (${preview}${more})${nextPart}`;
+}
+
+export function WorkflowStepEditor({ fn, tables = [], recordTypes, saving, error, onSave }: WorkflowStepEditorProps) {
+	const [items, setItems] = useState<UnifiedWorkflowItem[]>(() => flattenActionWorkflow(fn));
 	const [when, setWhen] = useState<Filter | undefined>(() => fn.when);
 	const [changedFields, setChangedFields] = useState<string[]>(() =>
 		fn.trigger.kind === 'event' ? (fn.trigger.changedFields ?? []) : [],
@@ -508,34 +653,52 @@ export function WorkflowStepEditor({
 		() =>
 			JSON.stringify({
 				steps: fn.steps ?? [],
+				inputs: fn.inputs ?? null,
+				screens: fn.screens ?? null,
 				when: fn.when ?? null,
 				changedFields: fn.trigger.kind === 'event' ? (fn.trigger.changedFields ?? []) : [],
 			}),
-		[fn.steps, fn.when, fn.trigger],
+		[fn.steps, fn.inputs, fn.screens, fn.when, fn.trigger],
 	);
 
 	useEffect(() => {
-		setSteps(fn.steps ?? []);
+		setItems(flattenActionWorkflow(fn));
 		setWhen(fn.when);
 		setChangedFields(fn.trigger.kind === 'event' ? (fn.trigger.changedFields ?? []) : []);
 	}, [fnSignature]);
 
+	const isAction = fn.trigger.kind === 'action';
 	const triggerRts = useMemo(() => triggerRecordTypeNames(fn), [fn]);
 	const primaryRt = triggerRts.length === 1 ? recordTypes[triggerRts[0]] : undefined;
-	const actionInputs = useMemo(() => collectActionInputs(fn), [fn]);
 	const isBulk = fn.trigger.kind === 'action' && Boolean(fn.trigger.bulk);
 
-	const cleanedSteps = useMemo(() => steps.map(cleanStep), [steps]);
-	const derivedCaps = useMemo(() => deriveWorkflowCapabilities(cleanedSteps, triggerRts), [cleanedSteps, triggerRts]);
-	const needsAi = useMemo(() => workflowNeedsAi(cleanedSteps), [cleanedSteps]);
-
-	const labelOf = (name: string) => recordTypes[name]?.label ?? name.replace(/_/g, ' ');
-	const summaryLines = useMemo(() => describeWorkflowSteps(cleanedSteps, labelOf), [cleanedSteps, recordTypes]);
+	const packed = useMemo(() => packActionWorkflow(items, fn), [items, fn]);
+	const savedPacked = useMemo(() => packActionWorkflow(flattenActionWorkflow(fn), fn), [fn]);
+	const derivedCaps = useMemo(
+		() => deriveWorkflowCapabilities(packed.allSteps, triggerRts),
+		[packed.allSteps, triggerRts],
+	);
+	const needsAi = useMemo(() => workflowNeedsAi(packed.allSteps), [packed.allSteps]);
 
 	const savedChangedFields = fn.trigger.kind === 'event' ? (fn.trigger.changedFields ?? []) : [];
 	const dirty =
-		JSON.stringify({ steps: cleanedSteps, when: when ?? null, changedFields }) !==
-		JSON.stringify({ steps: fn.steps ?? [], when: fn.when ?? null, changedFields: savedChangedFields });
+		JSON.stringify({
+			steps: packed.steps,
+			inputs: packed.inputs,
+			screens: packed.screens,
+			when: when ?? null,
+			changedFields,
+		}) !==
+		JSON.stringify({
+			steps: savedPacked.steps,
+			inputs: savedPacked.inputs,
+			screens: savedPacked.screens,
+			when: fn.when ?? null,
+			changedFields: savedChangedFields,
+		});
+
+	const hasPlacementErrors = packed.placementErrors.size > 0;
+	const canSave = dirty && !hasPlacementErrors && packed.steps.length > 0;
 
 	const handleSave = () => {
 		const nextTrigger: FunctionDef['trigger'] | undefined =
@@ -547,7 +710,8 @@ export function WorkflowStepEditor({
 				: undefined;
 
 		onSave({
-			steps: cleanedSteps,
+			steps: packed.steps,
+			...(isAction ? { inputs: packed.inputs, screens: packed.screens } : {}),
 			capabilities: { ...fn.capabilities, data: derivedCaps, ...(needsAi ? { ai: true } : {}) },
 			when: when ?? null,
 			...(nextTrigger ? { trigger: nextTrigger } : {}),
@@ -555,18 +719,9 @@ export function WorkflowStepEditor({
 	};
 
 	const resetDraft = () => {
-		setSteps(fn.steps ?? []);
+		setItems(flattenActionWorkflow(fn));
 		setWhen(fn.when);
 		setChangedFields(savedChangedFields);
-	};
-
-	const rootCtx: StepContext = {
-		recordTypes,
-		primaryRecordType: primaryRt,
-		actionInputs,
-		priorSteps: [],
-		isBulk,
-		depth: 0,
 	};
 
 	const hasRecordUpdatedEvent = fn.trigger.kind === 'event' && fn.trigger.events.includes('record.updated');
@@ -576,134 +731,451 @@ export function WorkflowStepEditor({
 
 	return (
 		<Stack gap="sm">
-			{/* Visual Flow Spine: Trigger → Steps */}
+			{/* Single Unified Visual Flow Spine: Trigger → Screens & Automated Steps */}
 			<div>
-				{!hideTrigger && (
-					<>
-						<Paper
-							withBorder
-							radius="md"
-							p="sm"
-							style={{
-								borderLeft: `4px solid var(--mantine-color-${trig.color}-6)`,
-								background: 'var(--mantine-color-body)',
-							}}
-						>
-							<Stack gap="xs">
-								<Group justify="space-between" align="center" wrap="wrap" gap="xs">
-									<Group gap="xs" wrap="wrap" align="center">
-										<Badge size="sm" variant="light" color={trig.color} leftSection={trig.icon}>
-											{trig.badge}
-										</Badge>
-										<Text size="sm" fw={600}>
-											{trig.text}
-										</Text>
-									</Group>
-									{canEditTriggerFilters && (
-										<Button
-											size="compact-xs"
-											variant="subtle"
-											color={when || changedFields.length ? trig.color : 'gray'}
-											rightSection={triggerEditOpen ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
-											onClick={() => setTriggerEditOpen((o) => !o)}
-										>
-											{triggerEditOpen ? 'Done' : when || changedFields.length ? 'Edit filter' : '+ Only run when…'}
-										</Button>
+				<Paper
+					withBorder
+					radius="md"
+					p="sm"
+					style={{
+						borderLeft: `4px solid var(--mantine-color-${trig.color}-6)`,
+						background: 'var(--mantine-color-body)',
+					}}
+				>
+					<Stack gap="xs">
+						<Group justify="space-between" align="center" wrap="wrap" gap="xs">
+							<Group gap="xs" wrap="wrap" align="center">
+								<Badge size="sm" variant="light" color={trig.color} leftSection={trig.icon}>
+									{trig.badge}
+								</Badge>
+								<Text size="sm" fw={600}>
+									{trig.text}
+								</Text>
+							</Group>
+							{canEditTriggerFilters && (
+								<Button
+									size="compact-xs"
+									variant="subtle"
+									color={when || changedFields.length ? trig.color : 'gray'}
+									rightSection={triggerEditOpen ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
+									onClick={() => setTriggerEditOpen((o) => !o)}
+								>
+									{triggerEditOpen ? 'Done' : when || changedFields.length ? 'Edit filter' : '+ Only run when…'}
+								</Button>
+							)}
+						</Group>
+
+						{/* Active trigger filter pills shown cleanly when collapsed */}
+						{!triggerEditOpen && (changedFieldLabels.length > 0 || (when && primaryRt)) && (
+							<Group gap={6} wrap="wrap">
+								{changedFieldLabels.length > 0 && (
+									<Badge size="xs" variant="light" color="gray">
+										Only if {changedFieldLabels.join(' or ')} changes
+									</Badge>
+								)}
+								{when && primaryRt && (
+									<Badge size="xs" variant="light" color="grape">
+										Matches: {describeCondition(when, primaryRt.fields)}
+									</Badge>
+								)}
+							</Group>
+						)}
+
+						{canEditTriggerFilters && primaryRt && (
+							<Collapse expanded={triggerEditOpen}>
+								<Stack gap="xs" pt="xs" style={{ borderTop: '1px dashed var(--mantine-color-default-border)' }}>
+									{hasRecordUpdatedEvent && (
+										<MultiSelect
+											size="xs"
+											label="Only when one of these fields changes"
+											placeholder="Any field changes"
+											searchable
+											data={primaryRt.fields.map((f) => ({ value: f.name, label: f.label }))}
+											value={changedFields}
+											onChange={setChangedFields}
+										/>
 									)}
-								</Group>
+									<div>
+										<Text size="xs" fw={500} mb={4}>
+											Only when the {primaryRt.label.toLowerCase()} matches
+										</Text>
+										<ConditionBuilder
+											fields={primaryRt.fields}
+											value={when}
+											onChange={setWhen}
+											allowCurrentUser
+											emptyText={`Runs on every matching ${primaryRt.label.toLowerCase()}.`}
+											addLabel="Add condition"
+										/>
+									</div>
+								</Stack>
+							</Collapse>
+						)}
+					</Stack>
+				</Paper>
+				<FlowConnector />
 
-								{/* Active trigger filter pills shown cleanly when collapsed */}
-								{!triggerEditOpen && (changedFieldLabels.length > 0 || (when && primaryRt)) && (
-									<Group gap={6} wrap="wrap">
-										{changedFieldLabels.length > 0 && (
-											<Badge size="xs" variant="light" color="gray">
-												Only if {changedFieldLabels.join(' or ')} changes
-											</Badge>
-										)}
-										{when && primaryRt && (
-											<Badge size="xs" variant="light" color="grape">
-												Matches: {describeCondition(when, primaryRt.fields)}
-											</Badge>
-										)}
-									</Group>
-								)}
-
-								{canEditTriggerFilters && primaryRt && (
-									<Collapse expanded={triggerEditOpen}>
-										<Stack gap="xs" pt="xs" style={{ borderTop: '1px dashed var(--mantine-color-default-border)' }}>
-											{hasRecordUpdatedEvent && (
-												<MultiSelect
-													size="xs"
-													label="Only when one of these fields changes"
-													placeholder="Any field changes"
-													searchable
-													data={primaryRt.fields.map((f) => ({ value: f.name, label: f.label }))}
-													value={changedFields}
-													onChange={setChangedFields}
-												/>
-											)}
-											<div>
-												<Text size="xs" fw={500} mb={4}>
-													Only when the {primaryRt.label.toLowerCase()} matches
-												</Text>
-												<ConditionBuilder
-													fields={primaryRt.fields}
-													value={when}
-													onChange={setWhen}
-													allowCurrentUser
-													emptyText={`Runs on every matching ${primaryRt.label.toLowerCase()}.`}
-													addLabel="Add condition"
-												/>
-											</div>
-										</Stack>
-									</Collapse>
-								)}
-							</Stack>
-						</Paper>
-						<FlowConnector />
-					</>
-				)}
-
-				<StepListEditor steps={steps} ctx={rootCtx} onChange={setSteps} allowEmpty={false} showConnectors />
+				<UnifiedStepListEditor
+					items={items}
+					tables={tables}
+					recordTypes={recordTypes}
+					primaryRecordType={primaryRt}
+					isAction={isAction}
+					isBulk={isBulk}
+					placementErrors={packed.placementErrors}
+					onChange={setItems}
+				/>
 			</div>
 
 			{error && (
-				<Alert color="red" icon={<IconAlertCircle size={16} />} title="Couldn't save steps">
+				<Alert color="red" icon={<IconAlertCircle size={16} />} title="Couldn't save workflow">
 					{error}
 				</Alert>
 			)}
 
-			{/* Quiet footer: derived access + Save bar */}
-			<Paper withBorder radius="md" p="xs" bg="var(--mantine-color-default-hover)">
-				<Group justify="space-between" align="center" wrap="wrap" gap="xs">
-					<Group gap={6} wrap="wrap">
-						<Text size="xs" c="dimmed">
-							{summaryLines.length} {summaryLines.length === 1 ? 'step' : 'steps'}
-							{Object.keys(derivedCaps).length > 0 ? ' · Touches:' : ''}
+			{(dirty || saving) && (
+				<Paper withBorder radius="md" p="xs" bg="var(--mantine-color-default-hover)">
+					<Group justify="space-between" align="center" wrap="wrap" gap="xs">
+						<Text size="xs" c={hasPlacementErrors || packed.steps.length === 0 ? 'orange' : 'dimmed'}>
+							{hasPlacementErrors
+								? 'Adjust the highlighted step placement before saving.'
+								: packed.steps.length === 0
+									? 'Add at least one automated step after the last screen.'
+									: 'You have unsaved changes.'}
 						</Text>
-						{Object.entries(derivedCaps).map(([rt, ops]) => (
-							<Badge key={rt} size="xs" variant="light" color="teal">
-								{ops.map((o) => OPS_WORDS[o] ?? o).join(', ')} {labelOf(rt)}
-							</Badge>
-						))}
-						{needsAi && (
-							<Badge size="xs" variant="light" color="pink" leftSection={<IconSparkles size={11} />}>
-								AI
-							</Badge>
-						)}
-					</Group>
-					<Group gap="xs">
-						{dirty && (
+						<Group gap="xs">
 							<Button size="xs" variant="subtle" color="gray" onClick={resetDraft} disabled={saving}>
 								Discard
 							</Button>
-						)}
-						<Button size="xs" loading={saving} disabled={!dirty || steps.length === 0} onClick={handleSave}>
-							{dirty ? 'Save steps' : 'Saved'}
-						</Button>
+							<Button size="xs" loading={saving} disabled={!canSave} onClick={handleSave}>
+								Save workflow
+							</Button>
+						</Group>
 					</Group>
-				</Group>
-			</Paper>
+				</Paper>
+			)}
+		</Stack>
+	);
+}
+
+/**
+ * Top-level unified workflow spine: renders interleaved Screen steps and Automated steps in exact execution order,
+ * accumulating inputs and step outputs cleanly top-to-bottom.
+ */
+function UnifiedStepListEditor({
+	items,
+	tables,
+	recordTypes,
+	primaryRecordType,
+	isAction,
+	isBulk,
+	placementErrors,
+	onChange,
+}: {
+	items: UnifiedWorkflowItem[];
+	tables: TableDef[];
+	recordTypes: Record<string, ResolvedRecordType>;
+	primaryRecordType?: ResolvedRecordType;
+	isAction: boolean;
+	isBulk: boolean;
+	placementErrors: Map<number, string>;
+	onChange: (next: UnifiedWorkflowItem[]) => void;
+}) {
+	const [expandedIdx, setExpandedIdx] = useState<number | null>(null);
+
+	const allScreens = useMemo(
+		() =>
+			items
+				.filter((x): x is Extract<UnifiedWorkflowItem, { kind: 'screen' }> => x.kind === 'screen')
+				.map((x) => x.screen),
+		[items],
+	);
+	const allInputNames = useMemo(
+		() => new Set(allScreens.flatMap((s) => s.inputs.map((inp) => inp.name))),
+		[allScreens],
+	);
+	const totalAutomatedSteps = useMemo(() => items.filter((x) => x.kind === 'step').length, [items]);
+
+	// Accumulate preceding inputs & step outputs in chronological order across both Screens and Automated Steps.
+	const runningPriors: PriorStepInfo[][] = [];
+	const runningInputs: ActionInput[][] = [];
+	const accPriors: PriorStepInfo[] = [];
+	const accInputs: ActionInput[] = [];
+	for (const item of items) {
+		runningPriors.push([...accPriors]);
+		runningInputs.push([...accInputs]);
+		if (item.kind === 'screen') {
+			accInputs.push(...item.screen.inputs);
+		} else {
+			const s = item.step;
+			if (s.step === 'findRecords' && s.id) {
+				accPriors.push({ id: s.id, kind: 'find', recordType: s.recordType });
+			} else if (s.step === 'ai' && s.id) {
+				accPriors.push({ id: s.id, kind: 'ai', outputFields: Object.keys(s.output ?? {}) });
+			} else if ((s.step === 'createRecord' || s.step === 'updateRecord') && s.id) {
+				accPriors.push({ id: s.id, kind: 'record', recordType: s.recordType });
+			}
+		}
+	}
+
+	const addScreen = () => {
+		const takenIds = new Set(allScreens.map((s) => s.id));
+		const fresh = newScreen(takenIds, allScreens.length);
+		const nextIdx = items.length;
+		onChange([...items, { kind: 'screen', screen: fresh }]);
+		setExpandedIdx(nextIdx);
+	};
+
+	const addAutomatedStep = (kind: StepKind) => {
+		const stepCtx: StepContext = {
+			recordTypes,
+			primaryRecordType,
+			actionInputs: accInputs,
+			priorSteps: accPriors,
+			isBulk,
+			depth: 0,
+		};
+		const nextIdx = items.length;
+		onChange([...items, { kind: 'step', step: makeStarterStep(kind, stepCtx) }]);
+		setExpandedIdx(nextIdx);
+	};
+
+	let screenCounter = 0;
+
+	return (
+		<Stack gap={0}>
+			{items.map((item, i) => {
+				const placementWarning = placementErrors.get(i);
+				if (item.kind === 'screen') {
+					const sIdx = screenCounter++;
+					const screen = item.screen;
+					const priorStepRefs = runningPriors[i].flatMap((p) => {
+						if (p.kind === 'ai') {
+							return p.outputFields?.length
+								? p.outputFields.map((f) => ({ label: `${p.id}.${f}`, ref: `steps.${p.id}.${f}` }))
+								: [{ label: `${p.id}.text`, ref: `steps.${p.id}.text` }];
+						}
+						return [];
+					});
+					const expanded = expandedIdx === i;
+					const branchCount = screen.branches?.length ?? 0;
+
+					return (
+						<div key={`screen-${i}-${screen.id}`}>
+							{i > 0 && <FlowConnector />}
+							<Paper
+								withBorder
+								p="sm"
+								radius="md"
+								style={{
+									borderColor: expanded
+										? 'color-mix(in srgb, var(--mantine-color-violet-6) 45%, var(--mantine-color-default-border))'
+										: undefined,
+									background: 'var(--mantine-color-body)',
+								}}
+							>
+								<Stack gap="xs">
+									<Group justify="space-between" align="center" wrap="nowrap" gap="xs">
+										<UnstyledButton
+											onClick={() => setExpandedIdx((cur) => (cur === i ? null : i))}
+											style={{ flex: 1, minWidth: 0 }}
+										>
+											<Group gap="xs" wrap="nowrap" align="center">
+												{expanded ? (
+													<IconChevronDown size={14} color="var(--mantine-color-dimmed)" style={{ flexShrink: 0 }} />
+												) : (
+													<IconChevronRight size={14} color="var(--mantine-color-dimmed)" style={{ flexShrink: 0 }} />
+												)}
+												<Badge
+													size="xs"
+													variant="light"
+													color="violet"
+													leftSection={<IconForms size={13} />}
+													style={{ flexShrink: 0 }}
+												>
+													{i + 1}. Screen
+												</Badge>
+												<Text size="xs" fw={600} style={{ flexShrink: 0 }}>
+													{screen.title}
+												</Text>
+												{!expanded && (
+													<Text size="xs" c="dimmed" truncate>
+														· {summarizeScreen(screen)}
+													</Text>
+												)}
+												{branchCount > 0 && (
+													<Badge
+														size="xs"
+														variant="light"
+														color="grape"
+														leftSection={<IconGitBranch size={10} />}
+														style={{ flexShrink: 0 }}
+													>
+														{branchCount} {branchCount === 1 ? 'branch' : 'branches'}
+													</Badge>
+												)}
+											</Group>
+										</UnstyledButton>
+										<StepActions
+											index={i}
+											total={items.length}
+											canDelete
+											onMove={(delta) => {
+												onChange(moveItem(items, i, delta));
+												setExpandedIdx((cur) => (cur === i ? i + delta : cur));
+											}}
+											onRemove={() => {
+												onChange(items.filter((_, idx) => idx !== i));
+												setExpandedIdx(null);
+											}}
+										/>
+									</Group>
+
+									<Collapse expanded={expanded}>
+										<div style={{ borderTop: '1px solid var(--mantine-color-default-border)', paddingTop: 10 }}>
+											<ScreenStepInlineEditor
+												screen={screen}
+												screenIndex={sIdx}
+												totalScreens={allScreens.length}
+												otherScreens={allScreens.filter((s) => s.id !== screen.id)}
+												inputsSoFar={[...runningInputs[i], ...screen.inputs]}
+												priorInputs={runningInputs[i]}
+												priorStepRefs={priorStepRefs}
+												allInputNames={allInputNames}
+												primaryRecordType={primaryRecordType}
+												tables={tables}
+												onChange={(nextScreen) =>
+													onChange(items.map((x, idx) => (idx === i ? { kind: 'screen', screen: nextScreen } : x)))
+												}
+											/>
+										</div>
+									</Collapse>
+								</Stack>
+							</Paper>
+						</div>
+					);
+				}
+
+				const step = item.step;
+				const stepCtx: StepContext = {
+					recordTypes,
+					primaryRecordType,
+					actionInputs: runningInputs[i],
+					priorSteps: runningPriors[i],
+					isBulk,
+					depth: 0,
+				};
+				const canDeleteStep = totalAutomatedSteps > 1;
+
+				return (
+					<div key={`step-${i}-${step.step}`}>
+						{i > 0 && <FlowConnector />}
+						<Stack gap={4}>
+							{step.step === 'if' ? (
+								<IfForkCard
+									step={step}
+									index={i}
+									total={items.length}
+									ctx={stepCtx}
+									canDelete={canDeleteStep}
+									onChange={(next) => onChange(items.map((x, idx) => (idx === i ? { kind: 'step', step: next } : x)))}
+									onMove={(delta) => {
+										onChange(moveItem(items, i, delta));
+										setExpandedIdx(null);
+									}}
+									onRemove={() => {
+										onChange(items.filter((_, idx) => idx !== i));
+										setExpandedIdx(null);
+									}}
+								/>
+							) : (
+								<StepCard
+									step={step}
+									index={i}
+									total={items.length}
+									ctx={stepCtx}
+									expanded={expandedIdx === i || step.step === 'forEach'}
+									onToggleExpand={() => setExpandedIdx((cur) => (cur === i ? null : i))}
+									canDelete={canDeleteStep}
+									onChange={(next) => onChange(items.map((x, idx) => (idx === i ? { kind: 'step', step: next } : x)))}
+									onMove={(delta) => {
+										onChange(moveItem(items, i, delta));
+										setExpandedIdx((cur) => (cur === i ? i + delta : cur));
+									}}
+									onRemove={() => {
+										onChange(items.filter((_, idx) => idx !== i));
+										setExpandedIdx(null);
+									}}
+								/>
+							)}
+							{placementWarning && (
+								<Alert color="orange" variant="light" p="xs" icon={<IconAlertCircle size={14} />}>
+									<Text size="xs">{placementWarning}</Text>
+								</Alert>
+							)}
+						</Stack>
+					</div>
+				);
+			})}
+
+			<Group justify="center" mt={items.length > 0 ? 10 : 0}>
+				<Menu shadow="md" width={250} withinPortal>
+					<Menu.Target>
+						<Button size="xs" variant="light" radius="xl" leftSection={<IconPlus size={14} />}>
+							Add step
+						</Button>
+					</Menu.Target>
+					<Menu.Dropdown>
+						{isAction && (
+							<>
+								<Menu.Label>User interaction</Menu.Label>
+								<Menu.Item leftSection={<IconForms size={14} />} onClick={addScreen}>
+									Show a screen (ask user)
+								</Menu.Item>
+								<Menu.Divider />
+							</>
+						)}
+
+						<Menu.Label>Records</Menu.Label>
+						<Menu.Item leftSection={<IconEdit size={14} />} onClick={() => addAutomatedStep('updateRecord')}>
+							Update a record
+						</Menu.Item>
+						<Menu.Item leftSection={<IconPlus size={14} />} onClick={() => addAutomatedStep('createRecord')}>
+							Create a record
+						</Menu.Item>
+						<Menu.Item leftSection={<IconSearch size={14} />} onClick={() => addAutomatedStep('findRecords')}>
+							Find records
+						</Menu.Item>
+						<Menu.Item leftSection={<IconTrash size={14} />} onClick={() => addAutomatedStep('deleteRecord')}>
+							Delete a record
+						</Menu.Item>
+
+						<Menu.Divider />
+						<Menu.Label>Flow control</Menu.Label>
+						<Menu.Item leftSection={<IconGitBranch size={14} />} onClick={() => addAutomatedStep('if')}>
+							If / Otherwise branch
+						</Menu.Item>
+						<Menu.Item leftSection={<IconRepeat size={14} />} onClick={() => addAutomatedStep('forEach')}>
+							For each item (loop)
+						</Menu.Item>
+
+						<Menu.Divider />
+						<Menu.Label>AI</Menu.Label>
+						<Menu.Item leftSection={<IconSparkles size={14} />} onClick={() => addAutomatedStep('ai')}>
+							Ask AI (text, photo or PDF)
+						</Menu.Item>
+
+						<Menu.Divider />
+						<Menu.Label>People &amp; feedback</Menu.Label>
+						<Menu.Item leftSection={<IconBell size={14} />} onClick={() => addAutomatedStep('sendNotification')}>
+							Send a notification
+						</Menu.Item>
+						<Menu.Item leftSection={<IconMessage size={14} />} onClick={() => addAutomatedStep('respond')}>
+							Show a message
+						</Menu.Item>
+					</Menu.Dropdown>
+				</Menu>
+			</Group>
 		</Stack>
 	);
 }

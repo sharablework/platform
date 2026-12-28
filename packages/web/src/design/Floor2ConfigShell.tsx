@@ -118,24 +118,24 @@ export function Floor2IdentityBanner({
 				border: `1px solid color-mix(in srgb, ${meta.accentVar} 28%, var(--mantine-color-default-border))`,
 			}}
 		>
-			<Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
-				<Group align="flex-start" gap="sm" wrap="nowrap" style={{ flex: 1, minWidth: 220 }}>
-					<div
-						style={{
-							width: 36,
-							height: 36,
-							borderRadius: 10,
-							display: 'grid',
-							placeItems: 'center',
-							flexShrink: 0,
-							background: `color-mix(in srgb, ${meta.accentVar} 18%, var(--mantine-color-body))`,
-							color: `var(--mantine-color-${meta.mantineColor}-light-color)`,
-							border: `1px solid color-mix(in srgb, ${meta.accentVar} 30%, transparent)`,
-						}}
-					>
-						{meta.icon}
-					</div>
-					<Stack gap={2} style={{ minWidth: 0, flex: 1 }}>
+			<Group align="flex-start" gap="sm" wrap="nowrap">
+				<div
+					style={{
+						width: 36,
+						height: 36,
+						borderRadius: 10,
+						display: 'grid',
+						placeItems: 'center',
+						flexShrink: 0,
+						background: `color-mix(in srgb, ${meta.accentVar} 18%, var(--mantine-color-body))`,
+						color: `var(--mantine-color-${meta.mantineColor}-light-color)`,
+						border: `1px solid color-mix(in srgb, ${meta.accentVar} 30%, transparent)`,
+					}}
+				>
+					{meta.icon}
+				</div>
+				<Stack gap={6} style={{ minWidth: 0, flex: 1 }}>
+					<Stack gap={2}>
 						<Group gap={6} wrap="wrap" align="center">
 							<Text
 								size="xs"
@@ -154,16 +154,18 @@ export function Floor2IdentityBanner({
 						<Title order={4} lh={1.25}>
 							{title}
 						</Title>
-						<Text size="xs" c="dimmed" lh={1.45}>
-							{summary}
-						</Text>
+						{summary && (
+							<Text size="xs" c="dimmed" lh={1.45}>
+								{summary}
+							</Text>
+						)}
 					</Stack>
-				</Group>
-				{actions && (
-					<Group gap="xs" wrap="wrap" style={{ flexShrink: 0 }}>
-						{actions}
-					</Group>
-				)}
+					{actions && (
+						<Group gap="xs" wrap="wrap">
+							{actions}
+						</Group>
+					)}
+				</Stack>
 			</Group>
 		</Paper>
 	);

@@ -15,7 +15,7 @@ Prior to this redesign, Floor 2 configuration tools suffered from two core usabi
 
 ### 1. Distinct Type-Identity Banners (`Floor2IdentityBanner`)
 
-Every Floor 2 configuration tool opens with a color-tinted Golden Hour header banner (works cleanly in both light and dark modes via `color-mix`) and a matching archetype badge in `InspectWorld.tsx`:
+Every Floor 2 configuration tool opens with a color-tinted Golden Hour header banner (works cleanly in both light and dark modes via `color-mix`). Inside 3D Inspect, `InspectWorld.tsx` renders a slim 40px floor breadcrumb bar (`Floor 2 · Engine Room` + Back/Close) rather than repeating the block title/badge above the card, so the identity banner stands as the single unmistakable header.
 
 | Archetype | Accent Color | Eyebrow Label | Primary Files |
 |---|---|---|---|
@@ -32,8 +32,8 @@ Every Floor 2 configuration tool opens with a color-tinted Golden Hour header ba
 
 Pre-configured items open collapsed as scannable visual summaries so makers immediately grasp *what happens* before changing anything:
 
-- **Workflows:** Trigger card (`WHEN`) connected by a vertical `FlowConnector` spine to 1-line step cards, with **`IF` steps rendered as a side-by-side 2-column fork** (`✓ Yes — Then do` | `✕ No — Otherwise`).
-- **Action Buttons & Screen Flows:** Unified **3-Act Storyboard** (`1 · Button` → `2 · Ask User` → `3 · Run Steps`) with miniature dialog preview cards connected by visual branch arrows. Clicking a screen focuses only that screen below.
+- **Workflows & Action Buttons:** Single unified vertical flow spine (`WHEN` → interleaved collapsed 1-line `Screen` steps and automated `1..N` workflow steps), with **`IF` steps rendered as a side-by-side 2-column fork** (`✓ Yes — Then do` | `✕ No — Otherwise`). Mid-flow automated steps (`Ask AI`, `Find records`, `If`) live directly between the screens where they run; clicking any screen or automated step expands only that step inline with progressive disclosure.
+- **Dependencies Rail (`InspectWorld.tsx`):** The modal's right pane focuses exclusively on clickable `Used by` / `Uses` dependencies tagged with their architectural floor (`↑ Floor 1 · Screens`, `→ Floor 2 · Engine Room`, `↓ Floor 3 · Data Storage`, `↓ Floor 4 · External`) and block kind, with instant in-modal navigation and a `← Back` breadcrumb.
 - **Save Gates (Validation Rules):** Horizontal `IF [condition] ──⛔ Stop save──▶ [live error banner preview]` cards.
 - **Lifecycle & Approvals:** Interactive horizontal **Stage Track** (`● Start` ──▶ `Stage` ─[🛡 Approval]─▶ `■ Final`) with clickable transition arrows and compact 1-line rails showing only active gate pills.
 - **Live Calculators:** Clicking a Floor 2 `formula:*` node opens `DirectCalculatorPanel` directly on that Formula, Lookup, or Rollup with a live sample result evaluated against a real record from the app.
@@ -56,7 +56,8 @@ Pre-configured items open collapsed as scannable visual summaries so makers imme
   - `MoreOptionsRow` — progressive-disclosure chip strip for optional fields.
   - `FlowConnector` — vertical spine connector between sequential workflow steps.
 - **`packages/machine/src/InspectWorld.tsx`**
-  - `configArchetypeMeta` — surfaces distinct colored Floor 2 archetype chips directly inside the 3D Inspect configuration overlay header.
+  - Slim 40px floor breadcrumb modal top bar so Floor 2 editors' `Floor2IdentityBanner` cards stand as the single header without competing chrome.
+  - Dependencies-only right pane (`Used by` / `Uses`) with floor color, stack direction (`↑` / `→` / `↓`), block kind, and instant in-modal navigation + `← Back` history.
 - **`packages/web/src/design/BuildInspectHost.tsx`**
   - Removes the outer `Action button | Webhooks` tab wrapper on `action` / `automation` / `endpoint` blocks (surfacing Webhooks cleanly inside `AutomationEditor`).
   - Parses Floor 2 node IDs (`rule:<rt>:<idx>`, `lifecycle:<rt>:<idx>`, `formula:<rt>:<field>`) to deep-focus the exact clicked rule, lifecycle path, or `DirectCalculatorPanel`.

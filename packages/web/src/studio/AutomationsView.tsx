@@ -1,23 +1,10 @@
 /**
  * An app's automations, action buttons, and endpoints in the Studio & Floor 2 Engine Room (§2.1, §7.11, §9.3):
  * - Distinct type-identity banner (Action Button vs. Automatic Workflow vs. Web Endpoint).
- * - Action buttons use a unified 3-Act Storyboard (1. Button → 2. Ask User → 3. Run Steps) with zero nested tabs.
+ * - Single unified vertical workflow spine (`WHEN` → interleaved Screens & Automated Steps).
  * - Runs & logs and Webhooks live as quiet secondary toggles in the header.
  */
-import {
-	Alert,
-	Badge,
-	Button,
-	Code,
-	Collapse,
-	Group,
-	Loader,
-	Paper,
-	SimpleGrid,
-	Stack,
-	Text,
-	UnstyledButton,
-} from '@mantine/core';
+import { Alert, Badge, Button, Code, Collapse, Group, Loader, Paper, Stack, Text } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import {
 	describeWorkflowSteps,
@@ -29,21 +16,13 @@ import {
 } from '@sharablework/metadata';
 import { api } from '@sharablework/renderer';
 import { relativeTime } from '@sharablework/runtime';
-import {
-	IconArrowRight,
-	IconPlayerPlay,
-	IconSparkles,
-	IconTerminal2,
-	IconTrash,
-	IconWebhook,
-} from '@tabler/icons-react';
+import { IconPlayerPlay, IconSparkles, IconTerminal2, IconTrash, IconWebhook } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { type Floor2Archetype, Floor2IdentityBanner } from '../design/Floor2ConfigShell.tsx';
 import { problemText, useDefinition } from '../design/useDefinition.ts';
 import { useOptionalRuntimeEnv } from '../fields/RuntimeContext.tsx';
-import { ScreenFlowEditor } from './ScreenFlowEditor.tsx';
 import { WebhooksView } from './WebhooksView.tsx';
 import { WorkflowStepEditor } from './WorkflowStepEditor.tsx';
 
@@ -156,9 +135,12 @@ export function AutomationEditor({
 	const remove = useRemoveAutomation(ws, app);
 	const [confirmRemove, setConfirmRemove] = useState(false);
 	const [stepsError, setStepsError] = useState<string>();
-	const [screensError, setScreensError] = useState<string>();
-	const [activeAct, setActiveAct] = useState<'screens' | 'steps'>('steps');
 	const [activeDrawer, setActiveDrawer] = useState<'none' | 'runs' | 'webhooks'>('none');
+
+	useEffect(() => {
+		setActiveDrawer('none');
+		setStepsError(undefined);
+	}, [name]);
 
 	const tables = useMemo(() => (tablesQuery.data?.items ?? []).map((x) => x.definition), [tablesQuery.data]);
 	const recordTypes = useMemo(() => {
@@ -261,7 +243,7 @@ export function AutomationEditor({
 		</>
 	);
 
-	// TypeScript code automations (`fn.source`): clear type identity banner + Runs/logs + optional Webhooks.
+	// TypeScript code automations & web endpoints (`fn.source`): identity banner + quiet RunLogPanel / Webhooks.
 	if (!fn?.steps) {
 		return (
 			<Stack gap="sm">
@@ -273,16 +255,11 @@ export function AutomationEditor({
 					actions={secondaryActions}
 				/>
 				{activeDrawer === 'webhooks' ? (
-					<WebhooksView ws={ws} app={app} />
+					<Paper withBorder radius="md" p="sm">
+						<WebhooksView ws={ws} app={app} />
+					</Paper>
 				) : (
-					<>
-						<AutomationCard a={a} running={run.isPending} onRun={() => run.mutate(a.name)} />
-						<Text size="xs" c="dimmed">
-							{hasLive
-								? 'Schedules run from the live version. Run now uses your unpublished changes.'
-								: 'Schedules start once you publish. Run now uses your unpublished changes.'}
-						</Text>
-					</>
+					<RunLogPanel a={a} hasLive={hasLive} />
 				)}
 			</Stack>
 		);
@@ -296,31 +273,21 @@ export function AutomationEditor({
 				? recordTypes[fn.trigger.recordTypes[0]]
 				: undefined;
 
-	const screenCount = fn.screens?.length ?? 0;
-	const inputCount = fn.screens?.length
-		? fn.screens.reduce((n, s) => n + s.inputs.length, 0)
-		: (fn.inputs?.length ?? 0);
-	const branchCount = fn.screens?.reduce((n, s) => n + (s.branches?.length ?? 0), 0) ?? 0;
-	const stepCount = fn.steps.length;
+	const screenCount = fn.screens?.length ?? (fn.inputs?.length ? 1 : 0);
+	const midFlowStepCount = fn.screens?.reduce((n, s) => n + (s.steps?.length ?? 0), 0) ?? 0;
+	const automatedStepCount = midFlowStepCount + fn.steps.length;
 	const stepSummary = describeWorkflowSteps(fn.steps, (n) => recordTypes[n]?.label ?? n.replace(/_/g, ' '));
-
-	const askSummary =
-		screenCount > 0
-			? `${screenCount} ${screenCount === 1 ? 'screen' : 'screens'}${branchCount ? ` · ${branchCount} ${branchCount === 1 ? 'branch' : 'branches'}` : ''}`
-			: inputCount > 0
-				? `1 dialog · ${inputCount} ${inputCount === 1 ? 'question' : 'questions'}`
-				: 'No questions (runs right away)';
 
 	const bannerSummary = isAction ? (
 		<>
 			<b>Runs when someone clicks “{fn.label}”</b>
 			{primaryRt ? ` on ${primaryRt.pluralLabel}` : ''} —{' '}
-			{screenCount > 0 || inputCount > 0 ? `asks ${askSummary}, then ` : ''}runs {stepCount}{' '}
-			{stepCount === 1 ? 'step' : 'steps'}.
+			{screenCount > 0 ? `${screenCount} ${screenCount === 1 ? 'screen' : 'screens'}, ` : ''}
+			{automatedStepCount} {automatedStepCount === 1 ? 'step' : 'steps'}.
 		</>
 	) : (
 		<>
-			<b>{a.when}</b> — {stepSummary.length > 0 ? stepSummary.slice(0, 2).join(' → ') : `${stepCount} steps`}
+			<b>{a.when}</b> — {stepSummary.length > 0 ? stepSummary.slice(0, 2).join(' → ') : `${automatedStepCount} steps`}
 			{stepSummary.length > 2 ? ` (+${stepSummary.length - 2} more)` : ''}.
 		</>
 	);
@@ -336,14 +303,7 @@ export function AutomationEditor({
 
 			{/* Secondary panels (Runs & logs / Webhooks) open cleanly on demand instead of nested tabs */}
 			<Collapse expanded={activeDrawer === 'runs'}>
-				<Stack gap="xs">
-					<AutomationCard a={a} running={run.isPending} onRun={() => run.mutate(a.name)} />
-					<Text size="xs" c="dimmed">
-						{hasLive
-							? 'Schedules run from the live version. Run now uses your unpublished changes.'
-							: 'Schedules start once you publish. Run now uses your unpublished changes.'}
-					</Text>
-				</Stack>
+				<RunLogPanel a={a} hasLive={hasLive} />
 			</Collapse>
 
 			{showWebhooks && (
@@ -354,130 +314,20 @@ export function AutomationEditor({
 				</Collapse>
 			)}
 
-			{/* For Action Buttons: Unified 3-Act Storyboard Strip (Button → Ask User → Run Steps) */}
-			{isAction ? (
-				<>
-					<SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
-						<Paper withBorder radius="md" p="xs" bg="var(--mantine-color-default-hover)" style={{ opacity: 0.92 }}>
-							<Group justify="space-between" align="center" mb={2}>
-								<Text size="xs" fw={700} tt="uppercase" c="dimmed">
-									1 · Button
-								</Text>
-								<IconArrowRight size={13} color="var(--mantine-color-dimmed)" />
-							</Group>
-							<Text size="sm" fw={700} truncate>
-								“{fn.label}”
-							</Text>
-							<Text size="xs" c="dimmed" truncate>
-								{primaryRt ? `Shown on ${primaryRt.pluralLabel}` : 'App action button'}
-							</Text>
-						</Paper>
-
-						<UnstyledButton onClick={() => setActiveAct('screens')}>
-							<Paper
-								withBorder
-								radius="md"
-								p="xs"
-								h="100%"
-								style={{
-									borderColor: activeAct === 'screens' ? 'var(--mantine-color-sharable-6)' : undefined,
-									background:
-										activeAct === 'screens'
-											? 'color-mix(in srgb, var(--mantine-color-sharable-6) 8%, var(--mantine-color-body))'
-											: 'var(--mantine-color-body)',
-								}}
-							>
-								<Group justify="space-between" align="center" mb={2}>
-									<Text size="xs" fw={700} tt="uppercase" c={activeAct === 'screens' ? 'sharable' : 'dimmed'}>
-										2 · Ask User
-									</Text>
-									<IconArrowRight size={13} color="var(--mantine-color-dimmed)" />
-								</Group>
-								<Text size="sm" fw={700} truncate>
-									{askSummary}
-								</Text>
-								<Text size="xs" c="dimmed">
-									{activeAct === 'screens' ? 'Editing questions & screens' : 'Click to edit screens'}
-								</Text>
-							</Paper>
-						</UnstyledButton>
-
-						<UnstyledButton onClick={() => setActiveAct('steps')}>
-							<Paper
-								withBorder
-								radius="md"
-								p="xs"
-								h="100%"
-								style={{
-									borderColor: activeAct === 'steps' ? 'var(--mantine-color-sharable-6)' : undefined,
-									background:
-										activeAct === 'steps'
-											? 'color-mix(in srgb, var(--mantine-color-sharable-6) 8%, var(--mantine-color-body))'
-											: 'var(--mantine-color-body)',
-								}}
-							>
-								<Group justify="space-between" align="center" mb={2}>
-									<Text size="xs" fw={700} tt="uppercase" c={activeAct === 'steps' ? 'sharable' : 'dimmed'}>
-										3 · Run Steps
-									</Text>
-								</Group>
-								<Text size="sm" fw={700} truncate>
-									{stepCount} {stepCount === 1 ? 'step' : 'steps'}
-								</Text>
-								<Text size="xs" c="dimmed" truncate>
-									{activeAct === 'steps' ? 'Editing workflow steps' : stepSummary[0] || 'Click to edit steps'}
-								</Text>
-							</Paper>
-						</UnstyledButton>
-					</SimpleGrid>
-
-					{activeAct === 'screens' ? (
-						<ScreenFlowEditor
-							fn={fn}
-							tables={tables}
-							recordTypes={recordTypes}
-							saving={fnDef.saving}
-							error={screensError}
-							onSave={(patch) => {
-								setScreensError(undefined);
-								fnDef.save(patch as Partial<FunctionDef>, {
-									onSuccess: () => notifications.show({ color: 'teal', message: 'Screens & questions saved.' }),
-									onError: (e) => setScreensError(problemText(e)),
-								});
-							}}
-						/>
-					) : (
-						<WorkflowStepEditor
-							fn={fn}
-							recordTypes={recordTypes}
-							saving={fnDef.saving}
-							error={stepsError}
-							onSave={(patch) => {
-								setStepsError(undefined);
-								fnDef.save(patch as Partial<FunctionDef>, {
-									onSuccess: () => notifications.show({ color: 'teal', message: 'Workflow steps saved.' }),
-									onError: (e) => setStepsError(problemText(e)),
-								});
-							}}
-						/>
-					)}
-				</>
-			) : (
-				/* For Automatic / Scheduled Workflows & Web Endpoints: straight into the visual Flow Spine */
-				<WorkflowStepEditor
-					fn={fn}
-					recordTypes={recordTypes}
-					saving={fnDef.saving}
-					error={stepsError}
-					onSave={(patch) => {
-						setStepsError(undefined);
-						fnDef.save(patch as Partial<FunctionDef>, {
-							onSuccess: () => notifications.show({ color: 'teal', message: 'Workflow steps saved.' }),
-							onError: (e) => setStepsError(problemText(e)),
-						});
-					}}
-				/>
-			)}
+			<WorkflowStepEditor
+				fn={fn}
+				tables={tables}
+				recordTypes={recordTypes}
+				saving={fnDef.saving}
+				error={stepsError}
+				onSave={(patch) => {
+					setStepsError(undefined);
+					fnDef.save(patch as Partial<FunctionDef>, {
+						onSuccess: () => notifications.show({ color: 'teal', message: 'Workflow saved.' }),
+						onError: (e) => setStepsError(problemText(e)),
+					});
+				}}
+			/>
 		</Stack>
 	);
 }
@@ -529,6 +379,66 @@ export function AutomationsView({ ws, app, hasLive }: { ws: string; app: string;
 				/>
 			))}
 		</Stack>
+	);
+}
+
+/** Compact run-history & log panel shown inside AutomationEditor without duplicating the banner card. */
+function RunLogPanel({ a, hasLive }: { a: Automation; hasLive: boolean }) {
+	const [open, setOpen] = useState(false);
+	const last = a.lastRun;
+	return (
+		<Paper withBorder p="sm" radius="md">
+			<Stack gap="xs">
+				{last ? (
+					<>
+						<Group justify="space-between" align="center" wrap="wrap" gap="xs">
+							<Group gap={6}>
+								<Badge
+									size="sm"
+									variant="light"
+									color={last.status === 'succeeded' ? 'teal' : last.status === 'failed' ? 'red' : 'gray'}
+								>
+									{last.status === 'succeeded' ? 'Worked' : last.status === 'failed' ? 'Failed' : 'Running'}
+								</Badge>
+								<Text size="xs" c="dimmed">
+									{last.trigger === 'schedule' ? 'On schedule' : `Run by ${last.startedBy}`}
+									{last.draft ? ' (unpublished changes)' : ''} · {relativeTime(last.startedAt)}
+								</Text>
+							</Group>
+							<Button size="compact-xs" variant="subtle" onClick={() => setOpen((o) => !o)}>
+								{open ? 'Hide log' : 'Show log'}
+							</Button>
+						</Group>
+						{last.error && (
+							<Text size="xs" c="red">
+								{last.error}
+							</Text>
+						)}
+						<Collapse expanded={open}>
+							<Code block>
+								{[
+									...last.logs.map(
+										(l) => `${l.level.padEnd(5)} ${l.message}${l.data ? ` ${JSON.stringify(l.data)}` : ''}`,
+									),
+									last.output !== undefined ? `result ${JSON.stringify(last.output)}` : '',
+								]
+									.filter(Boolean)
+									.join('\n') || 'Nothing was logged.'}
+							</Code>
+						</Collapse>
+					</>
+				) : (
+					<Text size="xs" c="dimmed">
+						No runs yet. Click <b>Run now</b> above to test it against your unpublished changes.
+					</Text>
+				)}
+				<Text size="xs" c="dimmed">
+					{hasLive
+						? 'Schedules run from the live version. Run now uses your unpublished changes.'
+						: 'Schedules start once you publish. Run now uses your unpublished changes.'}
+				</Text>
+			</Stack>
+		</Paper>
 	);
 }
 

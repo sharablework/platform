@@ -334,7 +334,7 @@ export function LifecycleEditor({
 					archetype="lifecycle"
 					eyebrowSuffix={rt.pluralLabel}
 					title="Stage map & approvals"
-					summary={`Track how a ${rt.label.toLowerCase()} moves through stages with optional sign-off gates.`}
+					summary={`Track how ${/^[aeiou]/i.test(rt.label) ? 'an' : 'a'} ${rt.label.toLowerCase()} moves through stages with optional sign-off gates.`}
 				/>
 				<Paper withBorder radius="md" p="md">
 					<Stack gap="xs">
