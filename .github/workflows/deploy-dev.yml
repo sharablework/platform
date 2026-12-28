@@ -37,7 +37,7 @@ jobs:
     env:
       STACK: deploy/cells/dev
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: opentofu/setup-opentofu@v1
         with:
           tofu_version: 1.11.x
@@ -89,7 +89,7 @@ jobs:
       id-token: write
       packages: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: aws-actions/configure-aws-credentials@v5
         with:
           role-to-assume: ${{ vars.AWS_RELEASE_ROLE }}
