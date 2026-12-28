@@ -70,12 +70,6 @@ const SECTION_GROUPS: { title: string; items: SectionSummary[] }[] = [
 				icon: IconUsers,
 			},
 			{
-				slug: 'sign-in',
-				label: 'Sign-in',
-				description: 'Single sign-on (SSO) and directory provisioning.',
-				icon: IconKey,
-			},
-			{
 				slug: 'billing',
 				label: 'Billing',
 				description: 'Plan tier, 14-day trial, usage limits, invoices, and add-ons.',
@@ -86,6 +80,12 @@ const SECTION_GROUPS: { title: string; items: SectionSummary[] }[] = [
 	{
 		title: 'Security & governance',
 		items: [
+			{
+				slug: 'sign-in',
+				label: 'Sign-in',
+				description: 'Single sign-on (SSO) and directory provisioning.',
+				icon: IconKey,
+			},
 			{
 				slug: 'secrets',
 				label: 'Secrets',
@@ -251,38 +251,29 @@ export function AdminOverviewPage({
 							WORKSPACE &amp; TEAM
 						</text>
 						<a href={`${root}/members`} onClick={go(`${root}/members`)} className="sharable-arch-node">
-							<rect x="576" y="44" width="83" height="52" rx="8" className="sharable-arch-card" />
-							<text x="586" y="66" className="sharable-arch-title-sm">
+							<rect x="576" y="44" width="112" height="52" rx="8" className="sharable-arch-card" />
+							<text x="588" y="66" className="sharable-arch-title-sm">
 								Members
 							</text>
-							<text x="586" y="82" className="sharable-arch-sub-sm">
+							<text x="588" y="82" className="sharable-arch-sub-sm">
 								Roles
 							</text>
 						</a>
-						<a href={`${root}/sign-in`} onClick={go(`${root}/sign-in`)} className="sharable-arch-node">
-							<rect x="667" y="44" width="83" height="52" rx="8" className="sharable-arch-card" />
-							<text x="677" y="66" className="sharable-arch-title-sm">
-								Sign-in
-							</text>
-							<text x="677" y="82" className="sharable-arch-sub-sm">
-								SSO &amp; SCIM
-							</text>
-						</a>
 						<a href={`${root}/appearance`} onClick={go(`${root}/appearance`)} className="sharable-arch-node">
-							<rect x="758" y="44" width="83" height="52" rx="8" className="sharable-arch-card" />
-							<text x="768" y="66" className="sharable-arch-title-sm">
+							<rect x="698" y="44" width="112" height="52" rx="8" className="sharable-arch-card" />
+							<text x="710" y="66" className="sharable-arch-title-sm">
 								Appearance
 							</text>
-							<text x="768" y="82" className="sharable-arch-sub-sm">
+							<text x="710" y="82" className="sharable-arch-sub-sm">
 								Theme
 							</text>
 						</a>
 						<a href={`${root}/billing`} onClick={go(`${root}/billing`)} className="sharable-arch-node">
-							<rect x="849" y="44" width="83" height="52" rx="8" className="sharable-arch-card" />
-							<text x="859" y="66" className="sharable-arch-title-sm">
+							<rect x="820" y="44" width="112" height="52" rx="8" className="sharable-arch-card" />
+							<text x="832" y="66" className="sharable-arch-title-sm">
 								Billing
 							</text>
-							<text x="859" y="82" className="sharable-arch-sub-sm">
+							<text x="832" y="82" className="sharable-arch-sub-sm">
 								Plan &amp; trial
 							</text>
 						</a>
@@ -445,42 +436,52 @@ export function AdminOverviewPage({
 							SECURITY &amp; GOVERNANCE — PROTECTS EVERY LAYER
 						</text>
 
+						<a href={`${root}/sign-in`} onClick={go(`${root}/sign-in`)} className="sharable-arch-node">
+							<rect x="30" y="392" width="170" height="54" rx="8" className="sharable-arch-card" />
+							<text x="42" y="414" className="sharable-arch-title-sm">
+								Sign-in
+							</text>
+							<text x="42" y="431" className="sharable-arch-sub-sm">
+								SSO &amp; SCIM
+							</text>
+						</a>
+
 						<a href={`${root}/secrets`} onClick={go(`${root}/secrets`)} className="sharable-arch-node">
-							<rect x="30" y="392" width="214" height="54" rx="8" className="sharable-arch-card" />
-							<text x="44" y="414" className="sharable-arch-title-sm">
+							<rect x="212" y="392" width="170" height="54" rx="8" className="sharable-arch-card" />
+							<text x="224" y="414" className="sharable-arch-title-sm">
 								Secrets
 							</text>
-							<text x="44" y="431" className="sharable-arch-sub-sm">
+							<text x="224" y="431" className="sharable-arch-sub-sm">
 								Encrypted keys &amp; tokens
 							</text>
 						</a>
 
 						<a href={`${root}/data-rules`} onClick={go(`${root}/data-rules`)} className="sharable-arch-node">
-							<rect x="258" y="392" width="214" height="54" rx="8" className="sharable-arch-card" />
-							<text x="272" y="414" className="sharable-arch-title-sm">
+							<rect x="394" y="392" width="170" height="54" rx="8" className="sharable-arch-card" />
+							<text x="406" y="414" className="sharable-arch-title-sm">
 								Data rules
 							</text>
-							<text x="272" y="431" className="sharable-arch-sub-sm">
+							<text x="406" y="431" className="sharable-arch-sub-sm">
 								Classification &amp; guardrails
 							</text>
 						</a>
 
 						<a href={`${root}/data-map`} onClick={go(`${root}/data-map`)} className="sharable-arch-node">
-							<rect x="486" y="392" width="214" height="54" rx="8" className="sharable-arch-card" />
-							<text x="500" y="414" className="sharable-arch-title-sm">
+							<rect x="576" y="392" width="170" height="54" rx="8" className="sharable-arch-card" />
+							<text x="588" y="414" className="sharable-arch-title-sm">
 								Data map
 							</text>
-							<text x="500" y="431" className="sharable-arch-sub-sm">
+							<text x="588" y="431" className="sharable-arch-sub-sm">
 								Where sensitive data lives
 							</text>
 						</a>
 
 						<a href={`${root}/privacy`} onClick={go(`${root}/privacy`)} className="sharable-arch-node">
-							<rect x="714" y="392" width="216" height="54" rx="8" className="sharable-arch-card" />
-							<text x="728" y="414" className="sharable-arch-title-sm">
+							<rect x="758" y="392" width="172" height="54" rx="8" className="sharable-arch-card" />
+							<text x="770" y="414" className="sharable-arch-title-sm">
 								Privacy requests
 							</text>
-							<text x="728" y="431" className="sharable-arch-sub-sm">
+							<text x="770" y="431" className="sharable-arch-sub-sm">
 								Export &amp; erasure
 							</text>
 						</a>

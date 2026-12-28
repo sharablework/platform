@@ -114,13 +114,13 @@ const NAV_GROUPS: { title: string; items: NavItemDef[] }[] = [
 		items: [
 			{ slug: 'appearance', label: 'Appearance', icon: IconPalette },
 			{ slug: 'members', label: 'Members', icon: IconUsers },
-			{ slug: 'sign-in', label: 'Sign-in', icon: IconKey },
 			{ slug: 'billing', label: 'Billing', icon: IconCreditCard },
 		],
 	},
 	{
 		title: 'Security & governance',
 		items: [
+			{ slug: 'sign-in', label: 'Sign-in', icon: IconKey },
 			{ slug: 'secrets', label: 'Secrets', icon: IconLock },
 			{ slug: 'data-rules', label: 'Data rules', icon: IconShieldLock },
 			{ slug: 'data-map', label: 'Data map', icon: IconMap2 },
