@@ -16,7 +16,6 @@ import {
 	IconPlugConnected,
 	IconShieldLock,
 	IconTable,
-	IconTableShare,
 	IconUserShield,
 	IconUsers,
 } from '@tabler/icons-react';
@@ -52,12 +51,6 @@ const SECTION_GROUPS: { title: string; items: SectionSummary[] }[] = [
 				label: 'Library',
 				description: 'Reusable tables, data types, and data flows shared across multiple apps.',
 				icon: IconBooks,
-			},
-			{
-				slug: 'shared-tables',
-				label: 'Shared tables',
-				description: 'Tables shared between this workspace and others.',
-				icon: IconTableShare,
 			},
 		],
 	},
@@ -314,38 +307,31 @@ export function AdminOverviewPage({
 
 						{/* Column 1: External Sources */}
 						<a href={`${root}/connections`} onClick={go(`${root}/connections`)} className="sharable-arch-node">
-							<rect x="30" y="174" width="206" height="62" rx="8" className="sharable-arch-card" />
-							<text x="44" y="197" className="sharable-arch-title">
+							<rect x="30" y="174" width="206" height="136" rx="8" className="sharable-arch-card" />
+							<text x="46" y="200" className="sharable-arch-title">
 								Connections
 							</text>
-							<text x="44" y="214" className="sharable-arch-sub">
+							<text x="46" y="218" className="sharable-arch-sub">
 								Salesforce, Sheets, SQL &amp; more
+							</text>
+							<text x="46" y="234" className="sharable-arch-sub">
+								Live &amp; synced external data
 							</text>
 							{connectionCount !== undefined && (
 								<g>
 									<rect
-										x="164"
-										y="182"
-										width="62"
-										height="20"
-										rx="10"
+										x="46"
+										y="272"
+										width="76"
+										height="22"
+										rx="11"
 										className="sharable-arch-pill sharable-arch-pill-mint"
 									/>
-									<text x="195" y="195.5" textAnchor="middle" className="sharable-arch-pill-text">
+									<text x="84" y="287" textAnchor="middle" className="sharable-arch-pill-text">
 										{connectionCount} active
 									</text>
 								</g>
 							)}
-						</a>
-
-						<a href={`${root}/shared-tables`} onClick={go(`${root}/shared-tables`)} className="sharable-arch-node">
-							<rect x="30" y="250" width="206" height="60" rx="8" className="sharable-arch-card" />
-							<text x="44" y="273" className="sharable-arch-title">
-								Shared tables
-							</text>
-							<text x="44" y="290" className="sharable-arch-sub">
-								Cross-workspace table shares
-							</text>
 						</a>
 
 						{/* Column 2: Core Tables (One Data Plane hub) */}
@@ -415,21 +401,9 @@ export function AdminOverviewPage({
 
 						{/* Orthogonal flow wires inside Data Plane */}
 						{/* Connections → Tables (live or synced via streams) */}
-						<line x1="236" y1="205" x2="314" y2="205" className="sharable-arch-wire" markerEnd="url(#arch-arrow)" />
-						<text x="275" y="197" textAnchor="middle" className="sharable-arch-wire-label">
+						<line x1="236" y1="242" x2="314" y2="242" className="sharable-arch-wire" markerEnd="url(#arch-arrow)" />
+						<text x="275" y="234" textAnchor="middle" className="sharable-arch-wire-label">
 							live or synced
-						</text>
-						{/* Shared tables → Tables */}
-						<line
-							x1="236"
-							y1="280"
-							x2="314"
-							y2="280"
-							className="sharable-arch-wire sharable-arch-wire-dashed"
-							markerEnd="url(#arch-arrow)"
-						/>
-						<text x="275" y="272" textAnchor="middle" className="sharable-arch-wire-label">
-							live read
 						</text>
 						{/* Tables → Library (share to Library) */}
 						<line

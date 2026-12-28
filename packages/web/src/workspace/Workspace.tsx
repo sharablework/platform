@@ -43,7 +43,6 @@ import {
 	IconSearch,
 	IconShieldLock,
 	IconTable,
-	IconTableShare,
 	IconUserShield,
 	IconUsers,
 } from '@tabler/icons-react';
@@ -79,9 +78,6 @@ const AssetPage = lazy(() => import('../studio/LibraryPage.tsx').then((m) => ({ 
 const MembersPage = lazy(() => import('../studio/MembersPage.tsx').then((m) => ({ default: m.MembersPage })));
 const PrivacyPage = lazy(() => import('../studio/PrivacyPage.tsx').then((m) => ({ default: m.PrivacyPage })));
 const SecretsPage = lazy(() => import('../studio/SecretsPage.tsx').then((m) => ({ default: m.SecretsPage })));
-const SharedTablesPage = lazy(() =>
-	import('../studio/SharedTablesPage.tsx').then((m) => ({ default: m.SharedTablesPage })),
-);
 const SsoPage = lazy(() => import('../studio/SsoPage.tsx').then((m) => ({ default: m.SsoPage })));
 const TelemetryHealthPage = lazy(() =>
 	import('../studio/TelemetryHealthPage.tsx').then((m) => ({ default: m.TelemetryHealthPage })),
@@ -111,7 +107,6 @@ const NAV_GROUPS: { title: string; items: NavItemDef[] }[] = [
 				matches: (rel) => rel.startsWith('/connections') || rel.startsWith('/admin-requests'),
 			},
 			{ slug: 'library', label: 'Library', icon: IconBooks },
-			{ slug: 'shared-tables', label: 'Shared tables', icon: IconTableShare },
 		],
 	},
 	{
@@ -299,7 +294,6 @@ export function Workspace() {
 									<Route path="data-flows" element={<Navigate to={`${root}/library`} replace />} />
 									<Route path="data-rules" element={<DataRulesPage ws={ws} />} />
 									<Route path="secrets" element={<SecretsPage ws={ws} />} />
-									<Route path="shared-tables" element={<SharedTablesPage ws={ws} />} />
 									<Route path="privacy" element={<PrivacyPage ws={ws} />} />
 									<Route path="health" element={<TelemetryHealthPage ws={ws} />} />
 									<Route path="appearance" element={<AppearancePage ws={ws} />} />

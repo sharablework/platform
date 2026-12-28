@@ -1,7 +1,7 @@
 /**
  * Complete app deletion: read-only preflight dependency analysis (`planDelete`) and three-phase permanent deletion
  * (`deleteApp`) that protects shared Library assets, cross-app references (draft and live), reverse references from
- * other tables/pipelines, cross-workspace table shares, and legally held records.
+ * other tables/pipelines, and legally held records.
  */
 import type { Db, Tx } from '@sharablework/database';
 import {
@@ -621,31 +621,7 @@ export class AppDeleteService {
 				}
 			}
 
-			// 2e. Active cross-workspace table shares (`table_shares` where `revoked_at is null`).
-			const activeShares = await tx
-				.selectFrom('table_shares')
-				.select(['record_type', 'target_workspace_id'])
-				.where('workspace_id', '=', wsId)
-				.where('revoked_at', 'is', null)
-				.execute();
-			if (activeShares.length) {
-				const targetIds = [...new Set(activeShares.map((s) => s.target_workspace_id))];
-				const targetWs = await tx
-					.selectFrom('workspaces')
-					.select(['id', 'name'])
-					.where('id', 'in', targetIds)
-					.execute();
-				const targetNameById = new Map(targetWs.map((w) => [w.id, w.name]));
-				for (const share of activeShares) {
-					const rtKey = assetKey('recordType', share.record_type);
-					if (candidates.has(rtKey) || reasons.has(rtKey)) {
-						const wsName = targetNameById.get(share.target_workspace_id) ?? 'another workspace';
-						protect(rtKey, `Shared with workspace ${wsName}`);
-					}
-				}
-			}
-
-			// 2f. Builder-requested kept tables (`keepTables`).
+			// 2e. Builder-requested kept tables (`keepTables`).
 			const keepSet = new Set((opts.keepTables ?? []).map((t) => t.trim()).filter(Boolean));
 			for (const tName of keepSet) {
 				const tKey = assetKey('table', tName);

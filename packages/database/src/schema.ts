@@ -445,19 +445,6 @@ export interface SecretsTable {
 	updated_at: Generated<Timestamp>;
 }
 
-export interface TableSharesTable {
-	workspace_id: string;
-	id: string;
-	record_type: string;
-	target_workspace_id: string;
-	/** Member ids in the other workspace who may see it; null for everyone there. */
-	members: Json<string[] | null>;
-	can_change: Generated<boolean>;
-	created_by: string;
-	created_at: Timestamp;
-	revoked_at: NullableTimestamp;
-}
-
 export interface ApiKeysTable {
 	workspace_id: string;
 	id: string;
@@ -985,7 +972,6 @@ export interface Database {
 	streams: StreamsTable;
 	admin_requests: AdminRequestsTable;
 	secrets: SecretsTable;
-	table_shares: TableSharesTable;
 	api_keys: ApiKeysTable;
 	webhooks: WebhooksTable;
 	webhook_deliveries: WebhookDeliveriesTable;

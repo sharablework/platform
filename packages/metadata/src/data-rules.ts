@@ -17,7 +17,7 @@ export const RuleData = z
 	.refine((d) => d.level || d.labels?.length, { message: 'Say which data the rule is about.' });
 export type RuleData = z.infer<typeof RuleData>;
 
-export const RULE_WHERE = ['anywhere', 'app', 'ai', 'api', 'export', 'codeWithNetwork', 'share'] as const;
+export const RULE_WHERE = ['anywhere', 'app', 'ai', 'api', 'export', 'codeWithNetwork'] as const;
 export const RULE_WHO = ['everyone', 'guests', 'outside'] as const;
 export const SHAPE_RULE_EFFECTS = ['hide', 'maskPartial', 'maskFull', 'maskHash', 'record'] as const;
 export type ShapeRuleEffect = (typeof SHAPE_RULE_EFFECTS)[number];
@@ -57,7 +57,6 @@ const WHERE_CEL: Record<ShapeRule['where'], string | undefined> = {
 	api: "channel == 'api'",
 	export: "channel == 'export'",
 	codeWithNetwork: "channel == 'function' && code != null && size(code.capabilities.network) > 0",
-	share: "channel == 'share'",
 };
 const WHO_CEL: Record<ShapeRule['who'], string | undefined> = {
 	everyone: undefined,
@@ -214,7 +213,6 @@ export const WHERE_WORDS: Record<ShapeRule['where'], string> = {
 	api: 'in the data API',
 	export: 'in exports',
 	codeWithNetwork: 'for code that calls other services',
-	share: 'in other workspaces',
 };
 export const WHO_WORDS: Record<ShapeRule['who'], string> = {
 	everyone: 'for everyone',

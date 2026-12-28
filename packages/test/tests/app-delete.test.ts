@@ -1,8 +1,8 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: assertions read response bodies freely
 /**
  * Complete app deletion: preflight dependency plan (`delete-plan`) and permanent deletion (`DELETE /apps/:app`),
- * covering shared Library tables, cross-app draft & live references, reverse references/pipelines, cross-workspace
- * table shares, `keepTables`, legal hold blockers, co-builder permissions, external domain detach, MCP tools, and CLI.
+ * covering shared Library tables, cross-app draft & live references, reverse references/pipelines, `keepTables`,
+ * legal hold blockers, co-builder permissions, external domain detach, MCP tools, and CLI.
  */
 import { Api, deleteApp as cliDeleteApp, planDeleteApp as cliPlanDeleteApp } from '@sharablework/cli';
 import { createLocalDomains } from '@sharablework/platform-local';
@@ -412,39 +412,6 @@ describe('complete app deletion', () => {
 		expect(await env.server.core.functions.tick(new Date())).toBe(0);
 
 		await ok(owner.request('DELETE', admin('/apps/pipe-consumer'), { confirm: 'pipe-consumer' }));
-	});
-
-	it('protects tables actively shared with another workspace via table_shares', async () => {
-		const partner = await signUp(env, 'partner@example.com', 'Pat Partner');
-		const partnerWs = (await partner.request('GET', '/api/me')).body.workspaces[0].slug;
-
-		await createSimpleTable(owner, 'partner_feed');
-		await createSimpleApp(owner, 'share-app', 'Share App', ['partner_feed']);
-		await ok(
-			owner.request('POST', admin('/shares'), {
-				recordType: 'partner_feed',
-				workspace: partnerWs,
-			}),
-		);
-
-		const plan = await ok(owner.request('GET', admin('/apps/share-app/delete-plan')));
-		expect(plan.willDelete.tables).toEqual([]);
-		expect(plan.willKeep).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({
-					kind: 'recordType',
-					name: 'partner_feed',
-					reasons: expect.arrayContaining([expect.stringMatching(/Shared with workspace/i)]),
-				}),
-				expect.objectContaining({
-					kind: 'table',
-					name: 'partner_feed',
-				}),
-			]),
-		);
-
-		await ok(owner.request('DELETE', admin('/apps/share-app'), { confirm: 'share-app' }));
-		expect((await owner.request('GET', admin('/tables/partner_feed'))).status).toBe(200);
 	});
 
 	it('supports builder keepTables opt-out and blocks deletion when a table has records under legal hold', async () => {

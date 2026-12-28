@@ -28,7 +28,6 @@ import type { ConnectorHandle, Host } from '@sharablework/platform';
 import { audit } from './audit.ts';
 import type { FunctionsService } from './functions/service.ts';
 import { guardedFetch, type SecretsService } from './secrets.ts';
-import { SHARE_CONNECTOR_PREFIX, type SharesService } from './shares.ts';
 
 export interface ConnectionSummary {
 	id: string;
@@ -65,8 +64,6 @@ export class ConnectionsService {
 	secrets?: SecretsService;
 	/** Runs connectors in code, in the functions' sandbox (set by core). */
 	code?: Pick<FunctionsService, 'connectorInvoke'>;
-	/** Tables other workspaces share with this one (§13.4; set by core). */
-	shares?: Pick<SharesService, 'handle'>;
 	/** Optional structural telemetry callback when an OAuth connect flow starts (set by core). */
 	onConnectStart?: (workspaceId: string) => void;
 	/** What each connector's code declares, by its source. */
@@ -312,7 +309,6 @@ export class ConnectionsService {
 			name: r.name,
 			connector: r.connector,
 			connectorLabel:
-				(r.connector.startsWith(SHARE_CONNECTOR_PREFIX) ? 'Shared table' : undefined) ??
 				this.host.connectors?.get(r.connector)?.connector.manifest.label ??
 				own.handles.get(r.connector)?.connector.manifest.label ??
 				r.connector,
@@ -661,30 +657,6 @@ export class ConnectionsService {
 		);
 	}
 
-	/**
-	 * Connect to a table another workspace shares with this one (§13.4): one connection for the whole workspace,
-	 * named after it. Its credential only says which share; access is checked on every call.
-	 */
-	async connectShare(
-		p: Principal,
-		connector: string,
-		credential: Credential,
-		from: string,
-		label: string,
-	): Promise<string> {
-		if (!p.memberId) throw new ProblemError('forbidden', 'Sign in to add a shared table.');
-		const id = await this.save(
-			{ workspace_id: p.workspaceId, environment: p.environment, member_id: p.memberId, connector },
-			credential,
-			from,
-			label,
-		);
-		await this.db
-			.writeAs(p)
-			.run((tx) => tx.updateTable('connections').set({ mode: 'shared' }).where('id', '=', id).execute());
-		return (await this.list(p)).find((c) => c.id === id)?.name ?? connector;
-	}
-
 	/** Disconnect: the owner, or a workspace admin. Tables that use it say so instead of failing silently. */
 	async remove(p: Principal, id: string): Promise<void> {
 		await this.db.writeAs(p).run(async (tx) => {
@@ -791,12 +763,6 @@ export class ConnectionsService {
 		p: Principal,
 		row: { id: string; connector: string; credential: string; status: string; label: string; refresh_failures: number },
 	): Promise<ConnectionCall> {
-		if (row.connector.startsWith(SHARE_CONNECTOR_PREFIX)) {
-			// A table another workspace shares: no credential, and every call checks the share again.
-			if (!this.shares) throw new ProblemError('unavailable', 'Shared tables are off on this server.');
-			const handle = await this.shares.handle(p, row.connector.slice(SHARE_CONNECTOR_PREFIX.length));
-			return { handle, ctx: { credential: {}, fetch: handle.fetch }, connectionId: row.id };
-		}
 		const handle = await this.resolve(p.workspaceId, p.environment, row.connector);
 		const label = handle.connector.manifest.label;
 		if (row.status === 'needs_reconnect')

@@ -172,13 +172,6 @@ export function accessFor(
 }
 
 function accessOf(p: Principal, recordType: string, app?: AppDef, audience?: Audience, list = true): EffectiveAccess {
-	if (p.share) {
-		// Another workspace, through a table share (§13.4): only the shared data type, and changes only if allowed.
-		if (app || p.share.recordType !== recordType)
-			throw new ProblemError('notFound', `There is no data type '${recordType}' here.`);
-		const c = p.share.canChange;
-		return { operations: { create: c, read: true, update: c, delete: c } };
-	}
 	if (!app) {
 		// Outside an app (Studio data grid, admin API): builders work on the data directly.
 		if (!canBuild(p)) throw new ProblemError('forbidden', 'Only builders can open tables directly.');
@@ -249,7 +242,7 @@ export function withRecordGrants(
 	table: TableDef,
 	access: EffectiveAccess,
 ): EffectiveAccess {
-	if (p.previewAs || p.apiKey || p.share) return access;
+	if (p.previewAs || p.apiKey) return access;
 	const g = GRANTS.get(p);
 	const mine = g && g.app === app.id ? g.byType.get(rt.name) : undefined;
 	if (!mine || !recordGrantsAllowed(rt, table)) return access;

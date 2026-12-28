@@ -41,7 +41,6 @@ import {
 	ProblemError,
 	principalRef,
 	principalVars,
-	type QueryDef,
 	type RecordTypeDef,
 	type RecordTypeField,
 	type ResolvedField,
@@ -726,8 +725,8 @@ export class RecordsService {
 	 */
 	async aggregate(
 		p: RecordPrincipal,
-		/** A saved query by name, or one made up on the spot (a shared table's summaries, §13.4). */
-		queryRef: string | QueryDef,
+		/** A saved query by name. */
+		queryName: string,
 		opts: CallOptions & {
 			params?: Record<string, unknown>;
 			/**
@@ -739,9 +738,8 @@ export class RecordsService {
 	): Promise<QueryResult> {
 		return this.db.asMember(p).run(async (tx) => {
 			const snap = await this.snapshot(tx, p, opts);
-			const queryName = typeof queryRef === 'string' ? queryRef : queryRef.name;
-			const query = typeof queryRef === 'string' ? snap.query(queryRef) : queryRef;
-			const scope = typeof queryRef === 'string' ? snap.meta.get(`query:${queryName}`)?.scope : undefined;
+			const query = snap.query(queryName);
+			const scope = snap.meta.get(`query:${queryName}`)?.scope;
 			const app = opts.app ? snap.requireApp(opts.app) : undefined;
 			if (!query || (app && scope && scope !== 'workspace' && scope !== app.id))
 				throw new ProblemError('notFound', `There is no query '${queryName}'.`);
@@ -2428,8 +2426,6 @@ function surfaceWords(surface: string, p: Principal): string {
 			return 'From a data flow';
 		case 'export':
 			return 'For an export';
-		case 'share':
-			return 'From another workspace';
 		default:
 			return name.startsWith('form:') ? 'Sent from a form' : 'From the app';
 	}

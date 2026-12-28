@@ -154,7 +154,7 @@ Merging to `main` deploys the dev cell on AWS: OpenTofu applies the infrastructu
 | `platform` | Host ports: jobs, blobs, secrets, events, mail, models, connectors, functions, builds, domains, long runs |
 | `platform-local` | The local and test hosts: Postgres job queue, files, in-memory email outbox, child-process functions, local domains and long runs |
 | `platform-cloud` | The AWS host: Bedrock, S3, KMS, SES (when configured), Lambda, CodeBuild, CloudFront tenants, Fargate long runs (`SHARABLE_HOST=cloud`) |
-| `core` | Workspaces, definitions and the change log, the records data plane, record trails and the machine model, versions and shared assets, sharing with people (access list, invitations, record grants, access requests, notifications), connections and catalog, streams, pipelines, functions and hooks, governance, table shares, events, exports, privacy, identity (SSO, SCIM), organisations, site domains |
+| `core` | Workspaces, definitions and the change log, the records data plane, record trails and the machine model, versions and shared assets, sharing with people (access list, invitations, record grants, access requests, notifications), connections and catalog, streams, pipelines, functions and hooks, governance, events, exports, privacy, identity (SSO, SCIM), organisations, site domains |
 | `api` | Hono: Better Auth (password, magic link, email OTP, SSO), Admin API, per-app Data API with OpenAPI, invitations, access requests, notifications, SCIM, Builder MCP and App MCP, problem+json errors |
 | `connector-sdk` | The connector contract, HTTP server & client (`connectorRoutes`, `httpConnector`), REST and code connector runtimes, and the contract test kit (`@sharablework/connector-sdk`, Apache-2.0) |
 | `extension-sdk` | What customer code imports: `defineFunction`, UI components and renderers, `defineConnector`, the test host (`@sharablework/extension-sdk`, Apache-2.0) |
@@ -191,7 +191,7 @@ Merging to `main` deploys the dev cell on AWS: OpenTofu applies the infrastructu
 - Also on an app's Data API: `GET _queries/:query`, `POST _actions/:name`, `fn/:name` (web endpoints), `_exports`; data
   API keys (`Authorization: Bearer swk_...`) and `Sharable-Contract: <major>` for the previous contract.
 - `/api/scim/v2/Users` (SCIM 2.0, with a workspace's SCIM token) and `/api/sites/resolve` (site domains).
-- More of the Admin API: connections and catalog, table shares, organisations, webhooks, API keys, domains, privacy, data
+- More of the Admin API: connections and catalog, organisations, webhooks, API keys, domains, privacy, data
   rules, secrets, SSO and SCIM tokens, GitHub.
 
 Authenticate with the session cookie (web) or `Authorization: Bearer <token>` (the `set-auth-token` header of

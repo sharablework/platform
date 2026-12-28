@@ -83,8 +83,6 @@ describe('MCP tool registry', () => {
 				'delete_app',
 				'delete_group',
 				'clear_sample_rows',
-				'share_table',
-				'stop_sharing_table',
 				'deprecate_asset',
 				'rollback',
 				'publish',

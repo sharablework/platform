@@ -1250,43 +1250,6 @@ export function createApp(
 	});
 	// Single sign-on and SCIM tokens (§11.1), admins.
 	identityAdminRoutes(admin, core, auth, urls, billing.enabled);
-	// Table shares (§13.4): this workspace's shares to others, the ones others made to it, and using one here.
-	admin.get('/shares', async (c) => {
-		const p = c.get('principal');
-		return c.json({
-			outgoing: canBuild(p) ? await core.shares.list(p) : [],
-			incoming: await core.shares.incoming(p),
-		});
-	});
-	admin.post('/shares', async (c) => {
-		const body = await jsonBody(c);
-		return c.json(
-			await core.shares.create(c.get('principal'), {
-				recordType: String(body.recordType ?? ''),
-				workspace: String(body.workspace ?? ''),
-				...(Array.isArray(body.people) ? { people: body.people.map(String) } : {}),
-				canChange: body.canChange === true,
-			}),
-			201,
-		);
-	});
-	admin.delete('/shares/:id', async (c) => {
-		await core.shares.revoke(c.get('principal'), c.req.param('id'));
-		return c.body(null, 204);
-	});
-	admin.post('/shares/:id/use', async (c) => {
-		const p = c.get('principal');
-		const used = await core.shares.use(p, c.req.param('id'));
-		const body = await jsonBody(c);
-		// Adding the table too is the usual next step; `install: false` only connects.
-		if (body.install === false) return c.json(used, 201);
-		const installed = await core.catalog.install(
-			p,
-			{ connection: used.connection, object: used.object, storage: 'live' },
-			{ origin: 'studio' },
-		);
-		return c.json({ ...used, ...installed }, 201);
-	});
 	// Admin setup requests (§10.9): ask the admin to approve a system, the admin's page, and closing them.
 	const withMessage = (r: { system: string; path: string; note?: string }, from: string, ws: string) => {
 		const url = `${urls.web}/w/${ws}${r.path}`;

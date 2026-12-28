@@ -3,7 +3,7 @@
 export const WORKSPACE_ROLES = ['owner', 'admin', 'builder', 'member', 'guest'] as const;
 export type WorkspaceRole = (typeof WORKSPACE_ROLES)[number];
 
-export type Channel = 'ui' | 'api' | 'mcp' | 'ai' | 'function' | 'pipeline' | 'export' | 'share';
+export type Channel = 'ui' | 'api' | 'mcp' | 'ai' | 'function' | 'pipeline' | 'export';
 export type Origin = 'studio' | 'builder-mcp' | 'assistant' | 'cli' | 'github' | 'system' | 'sync';
 
 export interface Principal {
@@ -30,21 +30,8 @@ export interface Principal {
 	 * previewing are still the builder's own.
 	 */
 	previewAs?: PreviewAs;
-	/**
-	 * Reading or changing a table another workspace shared (§13.4): set by core on a principal of the owner
-	 * workspace, never from a request. It may do what the share allows, through the shared data type only.
-	 */
-	share?: TableShareGrant;
 	/** Calling with a data API key (§14.2): only its app's data API, and only reads when it is read-only. */
 	apiKey?: { id: string; app: string; readOnly: boolean };
-}
-
-export interface TableShareGrant {
-	id: string;
-	recordType: string;
-	canChange: boolean;
-	/** The workspace reading it, and who there. */
-	from: { workspaceId: string; memberId?: string };
 }
 
 export interface PreviewAs {
@@ -70,7 +57,6 @@ export function isAdmin(p: Principal): boolean {
 /** A stable string for audit and history: who did it. */
 export function principalRef(p: Principal): string {
 	if (p.functionId) return `function:${p.functionId}`;
-	if (p.share) return `share:${p.share.id}`;
 	if (p.memberId) return `member:${p.memberId}`;
 	if (p.externalUserId) return `external:${p.externalUserId}`;
 	return p.actor === 'public' ? 'public' : 'system';

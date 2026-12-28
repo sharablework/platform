@@ -70,7 +70,6 @@ const WHERE = [
 	{ value: 'api', label: 'in the data API' },
 	{ value: 'export', label: 'in exports' },
 	{ value: 'codeWithNetwork', label: 'for code that calls other services' },
-	{ value: 'share', label: 'in other workspaces' },
 ];
 const WHO = [
 	{ value: 'everyone', label: 'for everyone' },

@@ -1215,7 +1215,7 @@ interface AppTheme {
 3. **Floor 3 — Data Storage** ("where records live"): native tables, live/synced table storage (with stored row counts), and data flows.
 4. **Floor 4 — External Systems** ("connected apps & databases"): shown automatically beneath Floor 3 whenever the app connects to external systems (Salesforce, Snowflake, Google Sheets, Airtable, custom connectors).
 
-Only real captured write transactions appear as curved port-to-port flow lines passing through each block, and clicking any flow line or dot plays that transaction step-by-step across Floors 1 → 2 → 3 (→ 4). Clicking any block zooms into its configuration editor in place. At the workspace level, **Admin Overview** (`/w/:ws/workspace`) provides a matching flat architectural map linking Connections, Shared Tables, Tables, Library, Team, and Governance (data flows live inside each app's 3D Inspect view and enter the Library when shared; see ADR 0003).
+Only real captured write transactions appear as curved port-to-port flow lines passing through each block, and clicking any flow line or dot plays that transaction step-by-step across Floors 1 → 2 → 3 (→ 4). Clicking any block zooms into its configuration editor in place. At the workspace level, **Admin Overview** (`/w/:ws/workspace`) provides a matching flat architectural map linking Connections, Tables, Library, Team, and Governance (data flows live inside each app's 3D Inspect view and enter the Library when shared; see ADR 0003).
 
 #### 7.11.1 Underlying machine layers and blocks
 
@@ -1224,7 +1224,7 @@ Layers from the bottom up, in the order a record travels in reverse:
 | Layer | Blocks | Notes |
 |---|---|---|
 | **Storage** ("Where data lives") | Sharable storage; each connection (Salesforce, Snowflake…) | A synced table's stream arrives from the side, from its connection |
-| **Tables** ("What data exists") | Each table the app uses; data flows (pipelines) as blocks that feed a table | A table shared from another workspace (§13.4) carries a link to its owner's machine |
+| **Tables** ("What data exists") | Each table the app uses; data flows (pipelines) as blocks that feed a table | |
 | **Data types and rules** ("How data is used") | Each data type, with its rules, formulas and roles as parts inside it; each data rule (policy) that applies | Data rules are the workspace's: they show with a workspace mark |
 | **Logic** ("What runs by itself") | Each automation, button (action), web endpoint and custom block | Outbound webhooks and events leave from here |
 | **Views and pages** ("How people see it") | Each list, form and detail view, summary (query), page and dashboard | |
@@ -1915,7 +1915,7 @@ interface Proposal {
 | Code | `upsert_function`, `upsert_component`, `write_files` (batch), `run_checks`, `run_function` (preview only, §8.3), `list_function_runs`, `list_secrets` |
 | App & sharing | `create_app`, `validate_app`, `diff_draft`, `preview_url`, `show_preview` (renders a draft page or view as an MCP App widget), `set_audience`, `share_app`, `list_app_people`, `evaluate_audience`, `publish`, `rollback` |
 | Shared assets & orgs | `list_assets`, `get_asset`, `get_dependents`, `share_asset`, `use_asset`, `fork_asset`, `rebase_fork`, `set_asset_editors`, `request_change`, `list_change_requests`, `accept_change_request`, `decline_change_request`, `preview_asset_change`, `publish_asset`, `deprecate_asset`, `list_upgrades`, `plan_upgrade`, `apply_upgrade`, `set_update_policy`, `list_org_library`, `bring_in_org_asset`, `offer_to_org` |
-| Data pipelines & table shares | `create_pipeline`, `list_pipelines`, `run_stream`, `run_pipeline`, `list_runs`, `share_table`, `list_table_shares`, `use_shared_table`, `stop_sharing_table` |
+| Data pipelines | `create_pipeline`, `list_pipelines`, `run_stream`, `run_pipeline`, `list_runs` |
 | Export | `export_package` |
 | Guide | `get_builder_guide({ reference? })` |
 
@@ -2316,7 +2316,7 @@ audience:                                  # §12.4 — caps, never blocks
   | Variable | Type | Available in |
   |---|---|---|
   | `field` | `{ name, type, classification: { level, labels } }` | shaping rules |
-  | `channel` | `'ui' \| 'api' \| 'mcp' \| 'ai' \| 'function' \| 'pipeline' \| 'export' \| 'share'` | shaping rules |
+  | `channel` | `'ui' \| 'api' \| 'mcp' \| 'ai' \| 'function' \| 'pipeline' \| 'export'` | shaping rules |
   | `principal` | `{ workspaceRole, appRoles, actor, external }`; `workspaceRole` is `null` for external users and anonymous visitors | shaping rules |
   | `operation` | `'read' \| 'create' \| 'update' \| 'delete'` | shaping rules |
   | `code` | `{ capabilities }` of the calling function or component, or `null` | shaping rules |
@@ -2516,7 +2516,6 @@ All sharing follows the same rule as publishing: policies shape and cap, and nob
 
 | Mechanism | What it does |
 |---|---|
-| Table share | The table owner shares a table, through a record type so its scope and masking apply, with another workspace. Audience-style caps apply: a table that reads `restricted` data can only be shared with named members of the other workspace |
 | App audience | `private`, `members`, `workspace`, `authenticated` (including invited external users) or `public`, per §12.4 |
 | Sharing with people | The Share action on an app, record, view or dashboard: an access-list entry, an invite email and a link to the exact screen; record grants for one record a row filter would hide (§11.6) |
 | Data API keys | Scoped keys per app, limited to the effective API audience |

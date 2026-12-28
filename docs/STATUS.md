@@ -140,10 +140,6 @@ and functions (`sharable_app`, `sharable_ws()`), OAuth scope (`sharable`), API k
 
 ### Phase 6 in more detail
 
-- **Table shares.** A builder shares a data type with another workspace (Studio → Shared tables, or `share_table`).
-  The other workspace adds it as a live table. Reads run in the owning workspace, so its scope and its data rules for
-  "people outside the workspace" and "in other workspaces" apply. Restricted data can only be shared with named
-  people. Stopping a share stops reads at once; a share can't be shared on.
 - **Data API keys.** Per app, acting as the person who made the key; optionally read-only; shown once. A key reaches
   only that app's data API, and always counts as the data API for data rules (app → Data API block on the Surfaces
   layer; `/api-keys` redirects there).
@@ -219,7 +215,7 @@ These pass their tests against fakes or stand-ins; their first real run is still
 - **Phase 8 leftovers:** the machine has no phone layout (it shows on desktop widths); the assistant doesn't open a
   trail itself when a maker asks why something happened in Build with AI (Claude does, with the builder tools); roles
   show in a data type's summary rather than as separate parts on Floor 2 (rules and formulas now appear as physical
-  gates and calculators); a table shared from another workspace doesn't link to its owner's machine.
+  gates and calculators).
 - **Phase 9 leftovers & auth:** no Google or Microsoft OAuth sign-in yet (sign-in supports email link, 6-digit code,
   password and company SSO); no account settings page for invited people to add a password; `test:real` isn't wired
   into `.github/workflows/ci.yml` yet.
@@ -231,7 +227,6 @@ These pass their tests against fakes or stand-ins; their first real run is still
 - **Organisation library:** no leaving an organisation, removing a workspace or withdrawing a building block.
 - **Contract versions:** on an older contract, actions and web endpoints run the current code; only data reads and
   writes are served from the old version.
-- **Table shares** are live only (no copied shares), and links arrive as the linked record's title.
 - **Customer code** can't use npm packages; connectors in code sign in with an API key or nothing, not OAuth.
 - **Site domains** serve public apps only, under the app's own path (`/w/…/a/…`) rather than at the domain's root.
 - **Long runs** can't be cancelled by a person, and their output is capped at about 200 KB.
