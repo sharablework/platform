@@ -84,7 +84,15 @@ function SharedApp() {
 		if (needsSignIn) toSignIn();
 	}, [needsSignIn]);
 	useEffect(() => {
-		if (runtime) document.title = runtime.app.name;
+		if (!runtime) return;
+		document.title = runtime.app.name;
+		const logo = runtime.app.theme?.logo ?? runtime.brand?.logo;
+		if (!logo || !/^(?:https?:\/\/|\/|data:image\/)/.test(logo)) return;
+		for (const existing of document.head.querySelectorAll('link[rel="icon"]')) existing.remove();
+		const link = document.createElement('link');
+		link.rel = 'icon';
+		link.href = logo;
+		document.head.append(link);
 	}, [runtime]);
 	if (q.isPending || needsSignIn) return <AppLoading />;
 	if (q.error || !runtime || !source) return <AppProblem title="This app can't open" message={q.error?.message} />;
