@@ -31,11 +31,13 @@ import { loadFont } from '@sharablework/ui/fonts';
 import {
 	IconActivity,
 	IconArrowLeft,
+	IconArrowsShuffle,
 	IconBooks,
 	IconCreditCard,
 	IconKey,
 	IconLayoutDashboard,
 	IconLock,
+	IconMail,
 	IconMap2,
 	IconPalette,
 	IconPlugConnected,
@@ -53,6 +55,7 @@ import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } fr
 import { RuntimeProvider } from '../fields/RuntimeContext.tsx';
 import { readAdminAppOrigin } from '../nav-trail.ts';
 import { useMe } from '../session.tsx';
+import { OwnershipSelector, ScopeBadge } from '../studio/AssetScopeControls.tsx';
 import { type Envelope, errorMessage, TablePage } from '../studio/TableEditor.tsx';
 import {
 	type BreadcrumbItem,
@@ -71,6 +74,16 @@ const AdminRequestPage = lazy(() =>
 );
 const ConnectionsPage = lazy(() =>
 	import('../studio/ConnectionsPage.tsx').then((m) => ({ default: m.ConnectionsPage })),
+);
+const CommunicationsPage = lazy(() =>
+	import('../studio/CommunicationsPage.tsx').then((m) => ({ default: m.CommunicationsPage })),
+);
+const WorkspaceCommunicationsFlowPage = lazy(() =>
+	import('../studio/CommunicationsPage.tsx').then((m) => ({ default: m.WorkspaceCommunicationsFlowPage })),
+);
+const PipelinesPage = lazy(() => import('../studio/PipelinesPage.tsx').then((m) => ({ default: m.PipelinesPage })));
+const WorkspaceDataFlowPage = lazy(() =>
+	import('../studio/PipelinesPage.tsx').then((m) => ({ default: m.WorkspaceDataFlowPage })),
 );
 const DataMapPage = lazy(() => import('../studio/DataMapPage.tsx').then((m) => ({ default: m.DataMapPage })));
 const DataRulesPage = lazy(() => import('../studio/DataRulesPage.tsx').then((m) => ({ default: m.DataRulesPage })));
@@ -103,6 +116,18 @@ const NAV_GROUPS: { title: string; items: NavItemDef[] }[] = [
 				label: WORDS.table.many,
 				icon: IconTable,
 				matches: (rel) => rel === '/tables' || rel.startsWith('/t/') || rel.startsWith('/r/'),
+			},
+			{
+				slug: 'data-flows',
+				label: 'Data flows',
+				icon: IconArrowsShuffle,
+				matches: (rel) => rel.startsWith('/data-flows'),
+			},
+			{
+				slug: 'communications',
+				label: 'Communications',
+				icon: IconMail,
+				matches: (rel) => rel.startsWith('/communications'),
 			},
 			{
 				slug: 'connections',
@@ -296,7 +321,10 @@ export function Workspace() {
 									<Route path="library/:asset" element={<AssetPage ws={ws} />} />
 									<Route path="connections" element={<ConnectionsPage ws={ws} />} />
 									<Route path="admin-requests/:id" element={<AdminRequestPage ws={ws} />} />
-									<Route path="data-flows" element={<Navigate to={`${root}/library`} replace />} />
+									<Route path="data-flows" element={<PipelinesPage ws={ws} />} />
+									<Route path="data-flows/:name" element={<WorkspaceDataFlowPage ws={ws} />} />
+									<Route path="communications" element={<CommunicationsPage ws={ws} />} />
+									<Route path="communications/:name" element={<WorkspaceCommunicationsFlowPage ws={ws} />} />
 									<Route path="data-rules" element={<DataRulesPage ws={ws} />} />
 									<Route path="secrets" element={<SecretsPage ws={ws} />} />
 									<Route path="shared-tables" element={<SharedTablesPage ws={ws} />} />
@@ -382,6 +410,7 @@ function TablesPage({ ws, items }: { ws: string; items: Envelope<TableDef>[] }) 
 								<Table.Th>Table</Table.Th>
 								<Table.Th>Fields</Table.Th>
 								<Table.Th>Source</Table.Th>
+								<Table.Th>Scope</Table.Th>
 								<Table.Th w={100} />
 							</Table.Tr>
 						</Table.Thead>
@@ -411,6 +440,9 @@ function TablesPage({ ws, items }: { ws: string; items: Envelope<TableDef>[] }) 
 											>
 												{storage === 'live' ? 'Live connection' : storage === 'synced' ? 'Synced' : 'Sharable'}
 											</Badge>
+										</Table.Td>
+										<Table.Td>
+											<ScopeBadge ws={ws} shared={t.shared} ownerApp={t.ownerApp} />
 										</Table.Td>
 										<Table.Td ta="right">
 											<Button size="xs" variant="light" component={Link} to={`/w/${ws}/workspace/t/${t.name}`}>
@@ -480,24 +512,42 @@ function NewTableModal({ ws, opened, onClose }: { ws: string; opened: boolean; o
 	const navigate = useNavigate();
 	const [label, setLabel] = useState('');
 	const [plural, setPlural] = useState('');
+	const [ownership, setOwnership] = useState<'independent' | 'app'>('independent');
+	const [appSlug, setAppSlug] = useState<string | null>(null);
+	const [share, setShare] = useState(true);
 	const create = useMutation({
-		mutationFn: () => {
+		mutationFn: async () => {
 			const name = toApiName(label);
-			return api.put<{ name: string }>(`/api/admin/v1/w/${ws}/tables/${name}`, {
+			const created = await api.put<{ name: string }>(`/api/admin/v1/w/${ws}/tables/${name}`, {
 				label: label.trim(),
 				pluralLabel: plural.trim() || `${label.trim()}s`,
 				fields: [{ label: 'Name', type: 'text', required: true }],
 			});
+			if (ownership === 'app' && appSlug) {
+				await api.post(`/api/admin/v1/w/${ws}/apps/${appSlug}/assets`, { asset: `recordType:${created.name}` });
+			}
+			if (share) {
+				await api.post(`/api/admin/v1/w/${ws}/assets/recordType:${created.name}/share`);
+			}
+			return created;
 		},
 		onSuccess: async (r) => {
+			notifications.show({
+				color: 'teal',
+				message: share ? `Created "${label.trim()}" and shared it to the Library.` : `Created table "${label.trim()}".`,
+			});
 			await qc.invalidateQueries({ queryKey: [`draft:${ws}`] });
 			onClose();
 			setLabel('');
 			setPlural('');
+			setOwnership('independent');
+			setAppSlug(null);
+			setShare(true);
 			navigate(`/w/${ws}/workspace/t/${r.name}`);
 		},
 		onError: (e) => notifications.show({ color: 'red', title: "Couldn't create the table", message: errorMessage(e) }),
 	});
+	const canSubmit = label.trim().length > 0 && (ownership === 'independent' || Boolean(appSlug));
 	return (
 		<Modal opened={opened} onClose={onClose} title="New table">
 			<Stack>
@@ -515,13 +565,26 @@ function NewTableModal({ ws, opened, onClose }: { ws: string; opened: boolean; o
 					onChange={(e) => setPlural(e.currentTarget.value)}
 				/>
 				<Text size="xs" c="dimmed">
-					It starts with a Name field. Add more once it's created.
+					It starts with a Name field. Add more once it&apos;s created.
 				</Text>
+				<OwnershipSelector
+					ws={ws}
+					ownership={ownership}
+					onOwnershipChange={(v) => {
+						setOwnership(v);
+						setShare(v === 'independent');
+					}}
+					appSlug={appSlug}
+					onAppSlugChange={setAppSlug}
+					share={share}
+					onShareChange={setShare}
+					noun="table"
+				/>
 				<Group justify="flex-end">
 					<Button variant="default" onClick={onClose}>
 						Cancel
 					</Button>
-					<Button disabled={!label.trim()} loading={create.isPending} onClick={() => create.mutate()}>
+					<Button disabled={!canSubmit} loading={create.isPending} onClick={() => create.mutate()}>
 						Create table
 					</Button>
 				</Group>

@@ -1377,12 +1377,68 @@ export function createApp(
 	admin.get('/pipelines', async (c) =>
 		c.json({ items: await core.pipelines.list(c.get('principal'), { app: c.req.query('app') || undefined }) }),
 	);
+	admin.post('/pipelines/communications', async (c) => {
+		const raw = await jsonBody(c);
+		const p = c.get('principal');
+		const o = origin(c);
+		const shareMode = raw.share === 'output' || raw.share === 'flow' || raw.share === 'full' ? raw.share : undefined;
+		if (raw.share !== undefined && raw.share !== false && !shareMode) {
+			throw new ProblemError(
+				'validation',
+				`'${String(raw.share)}' is not a valid sharing mode. Use 'output', 'flow', or 'full'.`,
+			);
+		}
+		const created = await core.pipelines.createCommunicationsFlow(
+			p,
+			{
+				...(typeof raw.app === 'string' && raw.app.trim() ? { app: raw.app.trim() } : {}),
+				...(typeof raw.name === 'string' && raw.name.trim() ? { name: raw.name.trim() } : {}),
+				...(typeof raw.label === 'string' && raw.label.trim() ? { label: raw.label.trim() } : {}),
+				...(typeof raw.output === 'string' && raw.output.trim() ? { output: raw.output.trim() } : {}),
+				...(Array.isArray(raw.emailTables) ? { emailTables: raw.emailTables.map(String) } : {}),
+				...(Array.isArray(raw.transcriptTables) ? { transcriptTables: raw.transcriptTables.map(String) } : {}),
+				...(Array.isArray(raw.internalDomains) ? { internalDomains: raw.internalDomains.map(String) } : {}),
+				...(raw.rules && typeof raw.rules === 'object' ? { rules: raw.rules as never } : {}),
+				...(Array.isArray(raw.attachTo) ? { attachTo: raw.attachTo as never } : {}),
+				...(typeof raw.scaffoldConnectionsPage === 'boolean'
+					? { scaffoldConnectionsPage: raw.scaffoldConnectionsPage }
+					: {}),
+			},
+			{ origin: o },
+		);
+		let shared: Awaited<ReturnType<typeof core.versions.shareAsset>> | undefined;
+		if (shareMode) {
+			shared = await core.versions.shareAsset(p, `pipeline:${created.pipeline}`, { origin: o, mode: shareMode });
+		}
+		return c.json({ ...created, ...(shared ? { shared } : {}) }, 201);
+	});
 	admin.put('/pipelines/:name', async (c) => {
 		const raw = await jsonBody(c);
+		const p = c.get('principal');
+		const o = origin(c);
 		const app = typeof raw.app === 'string' && raw.app.trim() ? raw.app.trim() : undefined;
-		const { app: _a, ...body } = raw;
-		return c.json(await core.pipelines.save(c.get('principal'), c.req.param('name'), body, { origin: origin(c), app }));
+		const shareMode = raw.share === 'output' || raw.share === 'flow' || raw.share === 'full' ? raw.share : undefined;
+		if (raw.share !== undefined && raw.share !== false && !shareMode) {
+			throw new ProblemError(
+				'validation',
+				`'${String(raw.share)}' is not a valid sharing mode. Use 'output', 'flow', or 'full'.`,
+			);
+		}
+		const { app: _a, share: _s, ...body } = raw;
+		const saved = await core.pipelines.save(p, c.req.param('name'), body, { origin: o, app });
+		let shared: Awaited<ReturnType<typeof core.versions.shareAsset>> | undefined;
+		if (shareMode) {
+			shared = await core.versions.shareAsset(p, `pipeline:${saved.pipeline}`, { origin: o, mode: shareMode });
+		}
+		return c.json({ ...saved, ...(shared ? { shared } : {}) });
 	});
+	admin.delete('/pipelines/:name', async (c) =>
+		c.json(
+			await core.pipelines.remove(c.get('principal'), c.req.param('name'), {
+				origin: origin(c),
+			}),
+		),
+	);
 	admin.get('/pipelines/:name/runs', async (c) =>
 		c.json(await core.pipelines.status(c.get('principal'), c.req.param('name'))),
 	);

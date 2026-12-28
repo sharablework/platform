@@ -70,7 +70,7 @@ import {
 	contractMajor,
 	nextContractVersion,
 } from './contract.ts';
-import { canEditAsset, type DefinitionsService } from './definitions.ts';
+import { canEditAsset, type DefinitionsService, notAssetEditor } from './definitions.ts';
 import { evaluateApp, sharedPages } from './governance.ts';
 import {
 	type AssetKey,
@@ -260,6 +260,45 @@ export function authoredOf(
 export const PIPELINE_SHARE_MODES = ['output', 'flow', 'full'] as const;
 export type PipelineShareMode = (typeof PIPELINE_SHARE_MODES)[number];
 export type PipelineShareStatus = 'private' | PipelineShareMode;
+
+export const UNSHARE_MODES = ['private', 'output', 'flow'] as const;
+export type UnshareMode = (typeof UNSHARE_MODES)[number];
+
+export interface UnshareBlocker {
+	kind: 'app' | 'asset' | 'org';
+	ref: string;
+	label: string;
+	reason: string;
+	/** For app blockers: whether the app references the asset in its draft, live version, or both. */
+	where?: 'draft' | 'live' | 'both';
+}
+
+export interface UnsharePlan {
+	asset: string;
+	canUnshare: boolean;
+	mode?: UnshareMode;
+	/** Assets that will be unshared together atomically. */
+	bundle: string[];
+	/** Single owning app receiving private ownership, or null when unsharing to standalone (`scope = null`). */
+	targetApp: { slug: string; name: string } | null;
+	/** Dependencies blocking unsharing (empty when `canUnshare` is true). */
+	blockers: UnshareBlocker[];
+	/** All unarchived apps currently referencing the asset (draft or live). */
+	dependentApps: { slug: string; name: string; where: 'draft' | 'live' | 'both' }[];
+}
+
+export interface UnshareResult {
+	unshared: string[];
+	targetApp: { slug: string; name: string } | null;
+	mode?: UnshareMode;
+}
+
+const SHARE_STATUS_RANK: Record<PipelineShareStatus, number> = {
+	private: 0,
+	output: 1,
+	flow: 2,
+	full: 3,
+};
 
 /**
  * Current Library sharing state of a data flow:
@@ -1938,11 +1977,25 @@ export class VersionsService {
 			const ownerApp = ownerScope ? [...draft.apps.values()].find((a) => a.id === ownerScope) : undefined;
 			const owner = ownerApp?.owner || m.owner || firstUnshared?.owner || p.memberId || null;
 			const shared: { asset: string; version: string }[] = [];
+			const versionByKey = new Map<AssetKey, string>();
 			for (const k of sortByKind(keys)) {
 				const mm = draft.meta.get(k) as StoredDefinition;
+				// If this asset was previously shared and later unshared, bump cleanly above its highest
+				// historical version in `asset_versions` so immutable history (and app rollbacks) stay intact.
+				const prior = await tx
+					.selectFrom('asset_versions')
+					.select('version')
+					.where('definition_id', '=', mm.id)
+					.execute();
+				prior.sort((a, b) => compareVersions(b.version, a.version));
+				const nextVersion = prior[0] ? bump(prior[0].version, 'major') : '1.0.0';
+				versionByKey.set(k, nextVersion);
 				const deps = dependenciesOf(draft, mm.kind, mm.name)
 					.filter((d) => keys.includes(d) || draft.meta.get(d)?.scope === 'workspace')
-					.map((d) => ({ asset: d, range: keys.includes(d) ? '^1' : caret(draft.meta.get(d)?.latest ?? '1.0.0') }));
+					.map((d) => ({
+						asset: d,
+						range: caret(versionByKey.get(d) ?? draft.meta.get(d)?.latest ?? '1.0.0'),
+					}));
 				await this.commitAssetVersion(
 					tx,
 					p,
@@ -1951,7 +2004,7 @@ export class VersionsService {
 						id: mm.id,
 						kind: mm.kind,
 						name: mm.name,
-						version: '1.0.0',
+						version: nextVersion,
 						body: mm.body,
 						hash: contentHash(mm.body),
 						level: 'major',
@@ -1960,8 +2013,12 @@ export class VersionsService {
 					},
 					opts,
 				);
-				await tx.updateTable('definitions').set({ scope: 'workspace', owner }).where('id', '=', mm.id).execute();
-				shared.push({ asset: k, version: '1.0.0' });
+				await tx
+					.updateTable('definitions')
+					.set({ scope: 'workspace', owner, deprecated: null })
+					.where('id', '=', mm.id)
+					.execute();
+				shared.push({ asset: k, version: nextVersion });
 			}
 			// Apps that listed the asset as their own now use the shared version.
 			for (const app of draft.apps.values()) {
@@ -1971,7 +2028,7 @@ export class VersionsService {
 				const addedUses = own
 					.map((a) => parseAssetRef(a).key)
 					.filter((k) => !existingUses.has(k))
-					.map((k) => ({ asset: k, range: '^1' }));
+					.map((k) => ({ asset: k, range: caret(versionByKey.get(k) ?? '1.0.0') }));
 				const next = {
 					...app,
 					assets: app.assets.filter((a) => !own.includes(a)),
@@ -1994,8 +2051,564 @@ export class VersionsService {
 				targetId: m.id,
 				detail: { shared, ...(mode ? { mode } : {}) },
 			});
+			this.definitions.onChange?.(p.workspaceId, kind);
 			return { shared, owner, ...(mode ? { mode } : {}) };
 		});
+	}
+
+	/**
+	 * Read-only preflight for unsharing a workspace Library asset: computes the exact unshare bundle, target
+	 * ownership (single owning app or standalone), and any dependencies (other draft or published apps, other
+	 * shared Library assets, or Organisation Library links) that would break if unshared.
+	 */
+	async unsharePlan(
+		p: Principal,
+		ref: string,
+		opts: { targetApp?: string; mode?: UnshareMode } = {},
+	): Promise<UnsharePlan> {
+		if (!canBuild(p)) throw new ProblemError('forbidden', 'Only builders can unshare assets.');
+		return this.db.asMember(p).run(async (tx) => {
+			const draft = await Snapshot.load(tx);
+			return (await this.computeUnsharePlan(tx, p, draft, ref, opts, false)).plan;
+		});
+	}
+
+	/**
+	 * Remove a shared asset from the workspace Library and return it either to its sole owning app (`app.uses` →
+	 * `app.assets`, `scope = app.id`) or to standalone workspace draft (`scope = null` when no app uses it).
+	 *
+	 * Refuses with a structured validation error if any other app (draft or published), another shared Library
+	 * asset, or an Organisation Library publication depends on it. Historical `asset_versions` rows are kept so
+	 * earlier `app_versions` rollbacks stay intact; re-sharing later bumps cleanly to the next major version.
+	 */
+	async unshareAsset(
+		p: Principal,
+		ref: string,
+		opts: PublishOptions & { targetApp?: string; mode?: UnshareMode } = {},
+	): Promise<UnshareResult> {
+		if (!canBuild(p)) throw new ProblemError('forbidden', 'Only builders can unshare assets.');
+		const result = await this.db.writeAs(p).run(async (tx) => {
+			const draft = await Snapshot.load(tx);
+			const { key, kind, name, plan, targetAppDef } = await this.computeUnsharePlan(tx, p, draft, ref, opts, true);
+			if (!plan.canUnshare) {
+				throw validationProblem(
+					plan.blockers.map((b) => ({ path: b.ref, code: 'in_use', message: b.reason })),
+					`Cannot unshare '${name}' because other apps or shared assets depend on it.`,
+				);
+			}
+			const nextScope = targetAppDef?.id ?? null;
+			const bundleKeys = plan.bundle as AssetKey[];
+			const bundleIds: string[] = [];
+			for (const k of bundleKeys) {
+				const mm = draft.meta.get(k);
+				if (!mm) continue;
+				bundleIds.push(mm.id);
+				await tx
+					.updateTable('definitions')
+					.set({ scope: nextScope, latest: null, deprecated: null })
+					.where('id', '=', mm.id)
+					.execute();
+			}
+
+			// Return unshared assets from `targetApp.uses` back to `targetApp.assets`.
+			if (targetAppDef) {
+				const bundleSet = new Set<string>(bundleKeys);
+				const nextUses = targetAppDef.uses.filter((u) => !bundleSet.has(parseAssetRef(u.asset).key));
+				const existingAssets = new Set(targetAppDef.assets.map((a) => parseAssetRef(a).key));
+				const toAdd: string[] = [];
+				const addAsset = (k: AssetKey) => {
+					if (existingAssets.has(k)) return;
+					existingAssets.add(k);
+					toAdd.push(k);
+				};
+				// Re-attach every asset that was explicitly in `targetApp.uses`, plus the primary asset (and output recordType for pipelines).
+				for (const u of targetAppDef.uses) {
+					const uk = parseAssetRef(u.asset).key;
+					if (bundleSet.has(uk)) addAsset(uk);
+				}
+				if (kind === 'pipeline' && bundleSet.has(key)) {
+					addAsset(key);
+					const pl = draft.pipelines.get(name);
+					if (pl) {
+						const outRtKey = assetKey('recordType', pl.output);
+						if (bundleSet.has(outRtKey)) addAsset(outRtKey);
+					}
+				} else if (kind === 'table') {
+					const defaultRtKey = assetKey('recordType', name);
+					if (bundleSet.has(defaultRtKey)) addAsset(defaultRtKey);
+					else if (bundleSet.has(key)) addAsset(key);
+				} else if (bundleSet.has(key)) {
+					addAsset(key);
+				}
+				const nextAssets = [...targetAppDef.assets, ...toAdd];
+				const usesChanged = nextUses.length !== targetAppDef.uses.length;
+				const assetsChanged = toAdd.length > 0;
+				if (usesChanged || assetsChanged) {
+					const nextApp: AppDef = { ...targetAppDef, assets: nextAssets, uses: nextUses };
+					const row = await tx
+						.selectFrom('definitions')
+						.select(['revision'])
+						.where('id', '=', targetAppDef.id)
+						.executeTakeFirstOrThrow();
+					await tx
+						.updateTable('definitions')
+						.set({
+							body: JSON.stringify(nextApp) as never,
+							revision: row.revision + 1,
+							updated_by: principalRef(p),
+						})
+						.where('id', '=', targetAppDef.id)
+						.execute();
+					await tx
+						.insertInto('definition_changes')
+						.values({
+							workspace_id: p.workspaceId,
+							id: newId('chg'),
+							principal: principalRef(p),
+							origin: opts.origin ?? 'studio',
+							host: opts.host ?? null,
+							model: opts.model ?? null,
+							definition_id: targetAppDef.id,
+							kind: 'app',
+							name: targetAppDef.slug,
+							summary: `Returned ${name} to ${targetAppDef.name} (unshared from Library)`,
+							patch: JSON.stringify([
+								{ op: 'replace', path: '/assets', value: nextAssets },
+								{ op: 'replace', path: '/uses', value: nextUses },
+							]) as never,
+							revision: row.revision + 1,
+						})
+						.execute();
+				}
+				// Dismiss any open upgrade notices for this app on the unshared keys.
+				if (bundleKeys.length) {
+					await tx
+						.updateTable('upgrade_notices')
+						.set({ status: 'dismissed', updated_at: new Date() })
+						.where('consumer_app', '=', targetAppDef.id)
+						.where('asset', 'in', bundleKeys)
+						.where('status', '=', 'open')
+						.execute();
+				}
+			}
+
+			// Decline any open change requests on unshared assets so no dangling requests remain.
+			if (bundleIds.length) {
+				await tx
+					.updateTable('change_requests')
+					.set({
+						status: 'declined',
+						decided_at: new Date(),
+						decided_by: principalRef(p),
+						decision_note: 'Asset was unshared from the Library.',
+					})
+					.where('definition_id', 'in', bundleIds)
+					.where('status', '=', 'open')
+					.execute();
+			}
+
+			const m = draft.meta.get(key) as StoredDefinition;
+			await audit(tx, p, {
+				action: 'asset.unshare',
+				targetKind: kind,
+				targetId: m.id,
+				detail: {
+					unshared: plan.bundle,
+					targetApp: plan.targetApp?.slug ?? null,
+					...(plan.mode ? { mode: plan.mode } : {}),
+				},
+			});
+			return {
+				unshared: plan.bundle,
+				targetApp: plan.targetApp,
+				...(plan.mode ? { mode: plan.mode } : {}),
+			};
+		});
+		this.definitions.onChange?.(p.workspaceId, parseAssetRef(ref).kind);
+		return result;
+	}
+
+	private async computeUnsharePlan(
+		tx: Tx,
+		p: Principal,
+		draft: Snapshot,
+		ref: string,
+		opts: { targetApp?: string; mode?: UnshareMode },
+		enforceEdit: boolean,
+	): Promise<{
+		key: AssetKey;
+		kind: DefinitionKind;
+		name: string;
+		plan: UnsharePlan;
+		targetAppDef: AppDef | null;
+	}> {
+		const { key, kind, name } = parseAssetRef(ref);
+		const m = draft.meta.get(key);
+		if (!m) throw new ProblemError('notFound', `There is no ${KIND_WORDS[kind]} '${name}'.`);
+		if (kind === 'app') throw new ProblemError('validation', 'Apps are not shared assets.');
+		if (opts.mode !== undefined && !UNSHARE_MODES.includes(opts.mode)) {
+			throw new ProblemError(
+				'validation',
+				`'${String(opts.mode)}' is not a valid unshare mode. Use 'private', 'output', or 'flow'.`,
+			);
+		}
+		if (opts.mode !== undefined && kind !== 'pipeline') {
+			throw new ProblemError('validation', "Unshare 'mode' only applies to data flows (pipeline:<name>).");
+		}
+
+		let targetMode: UnshareMode | undefined;
+		const requiredKeys = new Set<AssetKey>();
+		const optionalCompanionKeys = new Set<AssetKey>();
+		let downgradeFlowOnlySources = false;
+
+		if (kind === 'pipeline') {
+			const pl = draft.pipelines.get(name);
+			if (!pl) throw new ProblemError('notFound', `There is no data flow '${name}'.`);
+			const status = pipelineShareStatus(draft, name);
+			if (status === 'private') throw new ProblemError('validation', `'${name}' is not shared in the Library.`);
+			targetMode = opts.mode ?? 'private';
+			if (SHARE_STATUS_RANK[targetMode] >= SHARE_STATUS_RANK[status]) {
+				throw new ProblemError(
+					'validation',
+					`'${name}' is currently shared as '${status}' and cannot be unshared to '${targetMode}'.`,
+				);
+			}
+			const outTableKey = assetKey('table', pl.output);
+			const outRtKey = assetKey('recordType', pl.output);
+			const isShared = (k: AssetKey) => draft.meta.get(k)?.scope === 'workspace';
+			if (targetMode === 'private') {
+				if (isShared(key)) requiredKeys.add(key);
+				if (isShared(outRtKey)) requiredKeys.add(outRtKey);
+				if (isShared(outTableKey)) requiredKeys.add(outTableKey);
+				for (const st of pl.steps) {
+					if (st.step === 'function') {
+						const fnKey = assetKey('function', st.function);
+						if (isShared(fnKey)) optionalCompanionKeys.add(fnKey);
+					}
+				}
+				if (status === 'full') {
+					for (const s of pl.sources) {
+						const stKey = assetKey('table', s.table);
+						const srtKey = assetKey('recordType', s.table);
+						if (isShared(stKey)) optionalCompanionKeys.add(stKey);
+						if (isShared(srtKey)) optionalCompanionKeys.add(srtKey);
+					}
+				}
+			} else if (targetMode === 'flow') {
+				// Downgrade `full` → `flow`: unshare raw source tables (and their default recordTypes) while keeping flow + output shared.
+				downgradeFlowOnlySources = true;
+				for (const s of pl.sources) {
+					const stKey = assetKey('table', s.table);
+					const srtKey = assetKey('recordType', s.table);
+					if (isShared(stKey)) requiredKeys.add(stKey);
+					if (isShared(srtKey)) requiredKeys.add(srtKey);
+				}
+			} else {
+				// Downgrade `flow` or `full` → `output`: unshare the pipeline itself, keeping output table/recordType shared.
+				if (isShared(key)) requiredKeys.add(key);
+				for (const st of pl.steps) {
+					if (st.step === 'function') {
+						const fnKey = assetKey('function', st.function);
+						if (isShared(fnKey)) optionalCompanionKeys.add(fnKey);
+					}
+				}
+				if (status === 'full') {
+					for (const s of pl.sources) {
+						const stKey = assetKey('table', s.table);
+						const srtKey = assetKey('recordType', s.table);
+						if (isShared(stKey)) optionalCompanionKeys.add(stKey);
+						if (isShared(srtKey)) optionalCompanionKeys.add(srtKey);
+					}
+				}
+			}
+		} else {
+			if (m.scope !== 'workspace') throw new ProblemError('validation', `'${name}' is not shared in the Library.`);
+			requiredKeys.add(key);
+			if (kind === 'recordType') {
+				const rt = draft.recordType(name);
+				if (rt) {
+					const tKey = assetKey('table', rt.table);
+					if (draft.meta.get(tKey)?.scope === 'workspace') {
+						// Default recordType for a table unshares as an atomic pair with its table so
+						// dependencies on either `table:<name>` or `recordType:<name>` are validated together.
+						if (rt.table === name) requiredKeys.add(tKey);
+						else optionalCompanionKeys.add(tKey);
+					}
+				}
+			} else if (kind === 'table') {
+				const defaultRt = draft.recordType(name);
+				const defaultRtKey = assetKey('recordType', name);
+				if (defaultRt?.table === name && draft.meta.get(defaultRtKey)?.scope === 'workspace') {
+					requiredKeys.add(defaultRtKey);
+				}
+			}
+		}
+
+		if (!requiredKeys.size) {
+			throw new ProblemError('validation', `'${name}' is not shared in the Library.`);
+		}
+
+		// Permission check for required keys.
+		for (const k of requiredKeys) {
+			const mm = draft.meta.get(k);
+			if (!mm) continue;
+			if (mm.owner?.startsWith('org:')) {
+				// Handled cleanly as an org blocker below (or forbidden on mutation).
+				continue;
+			}
+			if (enforceEdit && !canEditAsset(p, mm)) {
+				throw notAssetEditor(mm.kind, mm.name, mm.owner);
+			}
+		}
+
+		// Load all live unarchived app versions and organisation library links once.
+		const defById = new Map<string, AssetKey>();
+		for (const [k, meta] of draft.meta) defById.set(meta.id, k as AssetKey);
+
+		const [liveRows, orgPublished, orgImported] = await Promise.all([
+			tx
+				.selectFrom('app_live')
+				.innerJoin('app_versions', (j) =>
+					j
+						.onRef('app_versions.workspace_id', '=', 'app_live.workspace_id')
+						.onRef('app_versions.id', '=', 'app_live.version_id'),
+				)
+				.innerJoin('definitions', (j) =>
+					j
+						.onRef('definitions.workspace_id', '=', 'app_live.workspace_id')
+						.onRef('definitions.id', '=', 'app_live.app_id'),
+				)
+				.select(['app_live.app_id', 'app_versions.app', 'app_versions.lock'])
+				.where('definitions.archived_at', 'is', null)
+				.execute(),
+			// `org_assets` spans workspaces and its RLS policy only allows system reads.
+			this.db
+				.systemRead('unshare-org-assets')
+				.run((stx) =>
+					stx.selectFrom('org_assets').select('definition_id').where('workspace_id', '=', p.workspaceId).execute(),
+				),
+			tx.selectFrom('org_imports').select('definition_id').execute(),
+		]);
+
+		const orgPublishedKeys = new Set<AssetKey>();
+		const orgImportedKeys = new Set<AssetKey>();
+		for (const r of orgPublished) {
+			const k = defById.get(r.definition_id);
+			if (k) orgPublishedKeys.add(k);
+		}
+		for (const r of orgImported) {
+			const k = defById.get(r.definition_id);
+			if (k) orgImportedKeys.add(k);
+		}
+
+		const labelOf = (k: AssetKey): string => {
+			const { kind: kk, name: nn } = splitKey(k);
+			const def = draft.authored(kk, nn) as { label?: string; pluralLabel?: string } | undefined;
+			return def?.pluralLabel ?? def?.label ?? nn;
+		};
+
+		// Precompute each unarchived app's draft asset closure.
+		const draftGraphs = new Map<string, Set<AssetKey>>();
+		for (const app of draft.apps.values()) {
+			const g = appGraph(draft, app);
+			const set = new Set<AssetKey>([
+				...g.local,
+				...g.shared,
+				...g.foreign.map((f) => f.key),
+				...app.uses.map((u) => parseAssetRef(u.asset).key),
+			]);
+			draftGraphs.set(app.id, set);
+		}
+
+		// When downgrading a pipeline `full → flow`, check if an app uses the source tables *directly*
+		// (outside of merely traversing the pipeline itself, which works fine in `flow` mode).
+		const appDirectlyUses = (app: AppDef, keys: Set<AssetKey>): boolean => {
+			if (app.uses.some((u) => keys.has(parseAssetRef(u.asset).key))) return true;
+			if (app.assets.some((a) => keys.has(parseAssetRef(a).key))) return true;
+			const set = draftGraphs.get(app.id);
+			if (!set) return false;
+			for (const reached of set) {
+				if (reached === key) continue; // skip the pipeline itself
+				if (keys.has(reached)) continue;
+				const rm = draft.meta.get(reached);
+				if (!rm || rm.kind === 'app') continue;
+				for (const d of dependenciesOf(draft, rm.kind, rm.name)) {
+					if (keys.has(d)) return true;
+				}
+			}
+			return false;
+		};
+
+		const appsUsingKeys = (keys: Set<AssetKey>, directOnly = false) => {
+			const out = new Map<string, { app: AppDef; draft: boolean; live: boolean }>();
+			const touch = (app: AppDef, field: 'draft' | 'live') => {
+				const cur = out.get(app.id) ?? { app, draft: false, live: false };
+				cur[field] = true;
+				out.set(app.id, cur);
+			};
+			for (const app of draft.apps.values()) {
+				const hit = directOnly ? appDirectlyUses(app, keys) : [...keys].some((k) => draftGraphs.get(app.id)?.has(k));
+				if (hit) touch(app, 'draft');
+			}
+			for (const row of liveRows) {
+				const liveApp = [...draft.apps.values()].find((a) => a.id === row.app_id) ?? (row.app as unknown as AppDef);
+				const lock = row.lock as Lock;
+				const hit = Object.entries(lock).some(([lk, entry]) => {
+					const resolved = defById.get(entry.id) ?? (lk as AssetKey);
+					return keys.has(resolved);
+				});
+				if (hit) {
+					// During a `full → flow` downgrade, a consumer app's old lock may have pinned source tables
+					// transitively through the pipeline; only count it if the app also directly uses them.
+					if (directOnly && !appDirectlyUses(liveApp, keys)) continue;
+					touch(liveApp, 'live');
+				}
+			}
+			return out;
+		};
+
+		const requiredApps = appsUsingKeys(requiredKeys, downgradeFlowOnlySources);
+		let targetAppDef: AppDef | null = null;
+		if (opts.targetApp) {
+			targetAppDef = draft.requireApp(opts.targetApp);
+		} else if (requiredApps.size === 1) {
+			targetAppDef = [...requiredApps.values()][0].app;
+		}
+
+		const blockers: UnshareBlocker[] = [];
+		const addBlocker = (b: UnshareBlocker) => {
+			if (!blockers.some((x) => x.kind === b.kind && x.ref === b.ref && x.reason === b.reason)) blockers.push(b);
+		};
+
+		// 1. Organisation Library blockers & edit permission blockers.
+		for (const k of requiredKeys) {
+			const mm = draft.meta.get(k);
+			if (!mm) continue;
+			if (mm.owner?.startsWith('org:') || orgImportedKeys.has(k)) {
+				addBlocker({
+					kind: 'org',
+					ref: k,
+					label: labelOf(k),
+					reason: `'${labelOf(k)}' was imported from your organisation library and is owned by another workspace.`,
+				});
+			} else if (orgPublishedKeys.has(k)) {
+				addBlocker({
+					kind: 'org',
+					ref: k,
+					label: labelOf(k),
+					reason: `'${labelOf(k)}' is offered in your organisation library. Remove it from the organisation library first.`,
+				});
+			}
+		}
+
+		// 2. Dependent app blockers (draft and/or live).
+		const whereLabel = (w: 'draft' | 'live' | 'both') =>
+			w === 'both' ? 'published and draft' : w === 'live' ? 'published' : 'draft';
+		const dependentApps: UnsharePlan['dependentApps'] = [];
+		for (const entry of requiredApps.values()) {
+			const where: 'draft' | 'live' | 'both' = entry.draft && entry.live ? 'both' : entry.live ? 'live' : 'draft';
+			dependentApps.push({ slug: entry.app.slug, name: entry.app.name, where });
+			const isTarget = targetAppDef && entry.app.id === targetAppDef.id;
+			if (!isTarget) {
+				addBlocker({
+					kind: 'app',
+					ref: `app:${entry.app.slug}`,
+					label: entry.app.name,
+					where,
+					reason: `Used by app "${entry.app.name}" (${whereLabel(where)}). Remove it from "${entry.app.name}" before unsharing.`,
+				});
+			}
+		}
+		dependentApps.sort((a, b) => a.name.localeCompare(b.name));
+
+		// 3. Other workspace-shared Library asset blockers (reverse dependencies).
+		const sharedAssetBlockersFor = (
+			keysToCheck: Set<AssetKey>,
+			excludeSet: Set<AssetKey>,
+			ignoreOwnPipelineSources: boolean,
+		) => {
+			const out: UnshareBlocker[] = [];
+			for (const [otherKey, otherMeta] of draft.meta) {
+				if (otherMeta.scope !== 'workspace') continue;
+				if (excludeSet.has(otherKey as AssetKey)) continue;
+				if (otherMeta.kind === 'app') continue;
+				if (otherMeta.kind === 'pipeline') {
+					const pl = draft.pipelines.get(otherMeta.name);
+					if (pl && keysToCheck.has(assetKey('table', pl.output))) {
+						const otherLabel = labelOf(otherKey as AssetKey);
+						out.push({
+							kind: 'asset',
+							ref: otherKey,
+							label: otherLabel,
+							reason: `Produced by shared data flow "${otherLabel}". Unshare the data flow instead.`,
+						});
+						continue;
+					}
+				}
+				const deps = dependenciesOf(draft, otherMeta.kind, otherMeta.name);
+				for (const d of deps) {
+					if (!keysToCheck.has(d)) continue;
+					// In `flow` mode, a shared pipeline is explicitly allowed to read private source tables.
+					if (ignoreOwnPipelineSources && otherKey === key && otherMeta.kind === 'pipeline') {
+						const pl = draft.pipelines.get(otherMeta.name);
+						if (pl?.sources.some((s) => assetKey('table', s.table) === d)) continue;
+					}
+					const otherLabel = labelOf(otherKey as AssetKey);
+					out.push({
+						kind: 'asset',
+						ref: otherKey,
+						label: otherLabel,
+						reason: `Shared ${KIND_WORDS[otherMeta.kind]} "${otherLabel}" depends on '${labelOf(d)}'.`,
+					});
+					break;
+				}
+			}
+			return out;
+		};
+
+		for (const b of sharedAssetBlockersFor(requiredKeys, requiredKeys, downgradeFlowOnlySources)) {
+			addBlocker(b);
+		}
+
+		// 4. Include optional companion keys in the unshare bundle only when they have zero blockers.
+		const bundle = new Set<AssetKey>(requiredKeys);
+		for (const optKey of optionalCompanionKeys) {
+			if (bundle.has(optKey)) continue;
+			const om = draft.meta.get(optKey);
+			if (om?.scope !== 'workspace') continue;
+			if (!canEditAsset(p, om)) continue;
+			if (orgPublishedKeys.has(optKey) || orgImportedKeys.has(optKey)) continue;
+			const optSet = new Set<AssetKey>([optKey]);
+			const optApps = appsUsingKeys(optSet, false);
+			const otherAppUses = [...optApps.values()].some((e) => !targetAppDef || e.app.id !== targetAppDef.id);
+			if (otherAppUses) continue;
+			const tentativeBundle = new Set<AssetKey>([...bundle, optKey]);
+			if (sharedAssetBlockersFor(optSet, tentativeBundle, false).length > 0) continue;
+			bundle.add(optKey);
+		}
+
+		const canUnshare =
+			blockers.length === 0 &&
+			[...requiredKeys].every((k) => {
+				const mm = draft.meta.get(k);
+				return mm ? canEditAsset(p, mm) : true;
+			});
+
+		return {
+			key,
+			kind,
+			name,
+			targetAppDef,
+			plan: {
+				asset: key,
+				canUnshare,
+				...(targetMode ? { mode: targetMode } : {}),
+				bundle: sortByKind([...bundle]),
+				targetApp: targetAppDef ? { slug: targetAppDef.slug, name: targetAppDef.name } : null,
+				blockers,
+				dependentApps,
+			},
+		};
 	}
 
 	/**

@@ -101,6 +101,14 @@ export function versionRoutes(admin: Hono<Env>, core: Core): void {
 			}),
 		);
 	});
+	admin.post('/apps/:app/assets', async (c) => {
+		const body = await jsonBody(c);
+		return c.json(
+			await core.definitions.attachToApp(c.get('principal'), c.req.param('app'), String(body.asset ?? ''), {
+				origin: origin(c),
+			}),
+		);
+	});
 	admin.post('/apps/:app/uses', async (c) => {
 		const body = await jsonBody(c);
 		return c.json(
@@ -145,6 +153,60 @@ export function versionRoutes(admin: Hono<Env>, core: Core): void {
 		return c.json(
 			await core.versions.shareAsset(c.get('principal'), c.req.param('asset'), { origin: origin(c), mode }),
 			201,
+		);
+	});
+	admin.get('/assets/:asset/unshare-plan', async (c) => {
+		const rawMode = c.req.query('mode');
+		let mode: 'private' | 'output' | 'flow' | undefined;
+		if (rawMode !== undefined && rawMode !== '') {
+			if (rawMode !== 'private' && rawMode !== 'output' && rawMode !== 'flow') {
+				throw new ProblemError(
+					'validation',
+					`'${rawMode}' is not a valid unshare mode. Use 'private', 'output', or 'flow'.`,
+				);
+			}
+			mode = rawMode;
+		}
+		const targetApp = c.req.query('targetApp')?.trim() || undefined;
+		return c.json(
+			await core.versions.unsharePlan(c.get('principal'), c.req.param('asset'), {
+				...(targetApp ? { targetApp } : {}),
+				...(mode ? { mode } : {}),
+			}),
+		);
+	});
+	admin.post('/assets/:asset/unshare', async (c) => {
+		let mode: 'private' | 'output' | 'flow' | undefined;
+		let targetApp: string | undefined;
+		const raw = await c.req.text();
+		if (raw.trim()) {
+			let body: Record<string, unknown>;
+			try {
+				body = JSON.parse(raw) as Record<string, unknown>;
+			} catch {
+				throw new ProblemError('validation', 'Request body must be valid JSON.');
+			}
+			if (body.mode !== undefined) {
+				if (body.mode !== 'private' && body.mode !== 'output' && body.mode !== 'flow') {
+					throw new ProblemError(
+						'validation',
+						`'${String(body.mode)}' is not a valid unshare mode. Use 'private', 'output', or 'flow'.`,
+					);
+				}
+				mode = body.mode;
+			}
+			if (typeof body.targetApp === 'string' && body.targetApp.trim()) {
+				targetApp = body.targetApp.trim();
+			}
+		}
+		return c.json(
+			await core.versions.unshareAsset(c.get('principal'), c.req.param('asset'), {
+				origin: origin(c),
+				host: c.req.header('sharable-host'),
+				model: c.req.header('sharable-model'),
+				...(targetApp ? { targetApp } : {}),
+				...(mode ? { mode } : {}),
+			}),
 		);
 	});
 	admin.get('/assets/:asset/preview', async (c) =>

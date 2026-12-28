@@ -17,6 +17,7 @@ import {
 	matchesFilter,
 	newId,
 	type PipelineDef,
+	type PipelineStep,
 	type Principal,
 	ProblemError,
 	parseCron,
@@ -55,15 +56,50 @@ export interface PipelineRunSummary {
 	error?: string;
 }
 
+export type PipelineChannel = 'standard' | 'email' | 'transcription' | 'communications';
+
+export interface CommunicationsFlowInput {
+	/** Optional owning app slug. Omit to create an independent workspace flow (ready to share to the Library). */
+	app?: string;
+	name?: string;
+	label?: string;
+	output?: string;
+	emailTables?: string[];
+	transcriptTables?: string[];
+	internalDomains?: string[];
+	rules?: {
+		skipDrafts?: boolean;
+		skipAutomated?: boolean;
+		skipInternalOnly?: boolean;
+		skipShortMinutes?: number;
+		skipInternalTitles?: boolean;
+		excludeDomains?: string[];
+		includeDomains?: string[];
+		excludeEmails?: string[];
+		mode?: 'live' | 'shadow';
+	};
+	attachTo?: {
+		table: string;
+		targetFields?: string[];
+		matchBy?: ('email' | 'domain')[];
+		sectionLabel?: string;
+		viewMode?: 'feed' | 'table';
+		addDetailSection?: boolean;
+	}[];
+	scaffoldConnectionsPage?: boolean;
+}
+
 export interface PipelineSummary {
 	name: string;
 	label: string;
 	kind?: 'standard' | 'communications';
+	/** Classified channel: `'standard'`, `'email'`, `'transcription'`, or `'communications'` (both). */
+	channel: PipelineChannel;
 	description?: string;
 	output: string;
 	outputLabel: string;
 	sources: string[];
-	sourceTables: { name: string; label: string; shared: boolean }[];
+	sourceTables: { name: string; label: string; shared: boolean; connector?: string }[];
 	attachedTargets?: { table: string; label: string; column: string; fields: string[] }[];
 	steps: string[];
 	refresh: string;
@@ -519,13 +555,276 @@ export class PipelinesService {
 		};
 	}
 
+	/**
+	 * Scaffold a complete communications data flow (`kind: 'communications'`) over installed Gmail (`emails`) and/or
+	 * Google Meet (`meeting_notes`) synced tables. Can belong to an app (`input.app`) or be created independently
+	 * (omit `input.app`) so an admin can share it in the Library for all future apps.
+	 */
+	async createCommunicationsFlow(
+		p: Principal,
+		a: CommunicationsFlowInput,
+		opts: WriteOptions = {},
+	): Promise<{
+		pipeline: string;
+		output: string;
+		columns: string[];
+		app?: string;
+		channel: 'email' | 'transcription' | 'communications';
+		attachments: Awaited<ReturnType<PipelinesService['attachTarget']>>[];
+		connectionsPage?: string;
+	}> {
+		if (!canBuild(p)) throw new ProblemError('forbidden', 'Only builders can create communications flows.');
+		const emailTables = a.emailTables ?? [];
+		const transcriptTables = a.transcriptTables ?? [];
+		if (!emailTables.length && !transcriptTables.length) {
+			throw new ProblemError(
+				'validation',
+				'Pass at least one installed synced table in `emailTables` or `transcriptTables`.',
+			);
+		}
+		if (a.attachTo?.length && !a.app) {
+			throw new ProblemError(
+				'validation',
+				'Attaching communications to target tables requires an `app`. Omit `attachTo` when creating an independent flow.',
+			);
+		}
+		const channel: 'email' | 'transcription' | 'communications' =
+			emailTables.length && transcriptTables.length ? 'communications' : emailTables.length ? 'email' : 'transcription';
+		const name =
+			a.name?.trim() ||
+			(channel === 'email'
+				? 'emails_flow'
+				: channel === 'transcription'
+					? 'transcriptions_flow'
+					: 'communications_flow');
+		const label =
+			a.label?.trim() ||
+			(channel === 'email' ? 'Emails' : channel === 'transcription' ? 'Transcriptions' : 'Communications');
+		const output =
+			a.output?.trim() ||
+			(channel === 'email' ? 'clean_emails' : channel === 'transcription' ? 'transcriptions' : 'communications');
+
+		const snap = await this.definitions.snapshot(p);
+		const mapAvailable = (tableName: string, pairs: [string, string][]) => {
+			const t = snap.table(tableName);
+			if (!t) throw new ProblemError('notFound', `There is no table '${tableName}'.`);
+			const have = new Set(t.fields.map((f) => f.name));
+			return pairs.filter(([from]) => have.has(from)).map(([from, to]) => ({ from, to }));
+		};
+		const sources = [
+			...emailTables.map((table) => ({
+				table,
+				columns: mapAvailable(table, [
+					['message_id', 'external_key'],
+					['subject', 'title'],
+					['sent_at', 'occurred_at'],
+					['snippet', 'snippet'],
+					['body', 'content'],
+					['direction', 'channel'],
+					['from_email', 'from_email'],
+					['participant_emails', 'participant_emails'],
+					['participant_domains', 'participant_domains'],
+					['mailbox', 'mailbox'],
+					['signals', 'signals'],
+				]),
+			})),
+			...transcriptTables.map((table) => ({
+				table,
+				columns: mapAvailable(table, [
+					['calendar_event_id', 'external_key'],
+					['title', 'title'],
+					['meeting_at', 'occurred_at'],
+					['snippet', 'snippet'],
+					['summary', 'content'],
+					['action_items', 'action_items'],
+					['transcript', 'raw_transcript'],
+					['organizer_email', 'from_email'],
+					['participant_emails', 'participant_emails'],
+					['participant_domains', 'participant_domains'],
+					['source_doc_url', 'source_url'],
+					['duration_minutes', 'duration_minutes'],
+					['mailbox', 'mailbox'],
+					['signals', 'signals'],
+				]),
+			})),
+		];
+		const colSet = new Set(sources.flatMap((s) => s.columns.map((c) => c.to)));
+		const steps: PipelineStep[] = [];
+		if (colSet.has('external_key')) {
+			steps.push({ step: 'dedupe', keys: ['external_key'], keep: 'mostComplete' });
+		}
+		if (colSet.has('participant_emails')) {
+			steps.push({
+				step: 'ingestPolicy',
+				channel,
+				fields: {
+					...(colSet.has('from_email') ? { from: 'from_email' } : {}),
+					participants: 'participant_emails',
+					...(colSet.has('participant_domains') ? { domains: 'participant_domains' } : {}),
+					...(colSet.has('title') ? { subject: 'title' } : {}),
+					...(colSet.has('duration_minutes') ? { durationMinutes: 'duration_minutes' } : {}),
+					...(colSet.has('signals') ? { signals: 'signals' } : {}),
+					...(colSet.has('channel') ? { kind: 'channel' } : {}),
+				},
+				...(a.internalDomains?.length ? { internalDomains: a.internalDomains } : {}),
+				rules: {
+					skipDrafts: true,
+					skipAutomated: true,
+					skipInternalOnly: Boolean(a.internalDomains?.length),
+					mode: 'live',
+					...(a.rules ?? {}),
+				},
+				extractDomainsTo: 'matched_domains',
+			});
+		}
+		const description =
+			channel === 'email'
+				? 'Ingests and filters emails into one clean timeline.'
+				: channel === 'transcription'
+					? 'Ingests and filters meeting summary notes and transcriptions into one clean timeline.'
+					: 'Ingests and filters emails and meeting summary notes into one clean timeline.';
+		const saved = await this.save(
+			p,
+			name,
+			{
+				label,
+				kind: 'communications',
+				description,
+				output,
+				sources,
+				steps,
+				refresh: { afterSources: true },
+			},
+			{ ...opts, ...(a.app ? { app: a.app } : {}) },
+		);
+
+		// Configure default `feed` + `table` list view for the communications output record type.
+		const afterSave = await this.definitions.snapshot(p);
+		if (afterSave.recordType(output)) {
+			const dateField = colSet.has('occurred_at') ? 'occurred_at' : undefined;
+			await this.definitions.put(
+				p,
+				'view',
+				`${output}_list`,
+				{
+					kind: 'list',
+					label,
+					recordType: output,
+					modes: dateField ? ['feed', 'table', 'cards'] : ['table', 'cards'],
+					defaultMode: dateField ? 'feed' : 'table',
+					columns: ['title', 'from_email', 'occurred_at', 'matched_domains']
+						.filter((c) => colSet.has(c) || c === 'matched_domains')
+						.map((field) => ({ field })),
+					...(dateField
+						? {
+								sort: [{ field: dateField, direction: 'desc' }],
+								feed: {
+									dateField,
+									...(colSet.has('channel') ? { kindField: 'channel' } : {}),
+									...(colSet.has('snippet') ? { bodyField: 'snippet' } : {}),
+									...(colSet.has('from_email') ? { actorField: 'from_email' } : {}),
+									metaFields: ['matched_domains'],
+								},
+							}
+						: {}),
+				},
+				{ ...opts, summary: `Configured chronological timeline view for ${label}` },
+			);
+		}
+
+		const attachments: Awaited<ReturnType<PipelinesService['attachTarget']>>[] = [];
+		if (a.app) {
+			for (const target of a.attachTo ?? []) {
+				attachments.push(
+					await this.attachTarget(
+						p,
+						{
+							app: a.app,
+							pipeline: name,
+							targetTable: target.table,
+							targetFields: target.targetFields,
+							matchBy: target.matchBy,
+							ignoreDomains: a.internalDomains,
+							sectionLabel: target.sectionLabel,
+							viewMode: target.viewMode,
+							addDetailSection: target.addDetailSection,
+						},
+						opts,
+					),
+				);
+			}
+		}
+
+		// Encourage & scaffold a standard Connections page for published users when associated with an app.
+		let connectionsPage: string | undefined;
+		if (a.app && a.scaffoldConnectionsPage !== false) {
+			const latest = await this.definitions.snapshot(p);
+			const appDef = latest.requireApp(a.app);
+			const pageName = `${a.app.replace(/-/g, '_')}_connections`;
+			if (!latest.page(pageName)) {
+				await this.definitions.put(
+					p,
+					'page',
+					pageName,
+					{
+						label: 'Connections',
+						path: '/connections',
+						kind: 'app',
+						layout: {
+							columns: 12,
+							rows: [
+								{
+									cells: [
+										{
+											span: 12,
+											block: {
+												kind: 'connections',
+												title: 'Your connected accounts',
+												description: 'Connect your email and meeting notes so communications sync automatically.',
+											},
+										},
+									],
+								},
+							],
+						},
+					},
+					{ ...opts, summary: `Created standard Connections page for ${appDef.name}` },
+				);
+				const pageKey = `page:${pageName}`;
+				const nextAssets = appDef.assets.includes(pageKey) ? appDef.assets : [...appDef.assets, pageKey];
+				const hasNav = appDef.navigation.some((n) => n.kind === 'page' && n.page === pageName);
+				const nextNav = hasNav
+					? appDef.navigation
+					: [...appDef.navigation, { kind: 'page' as const, page: pageName, label: 'Connections', icon: 'plug' }];
+				await this.definitions.put(
+					p,
+					'app',
+					appDef.slug,
+					{ assets: nextAssets, navigation: nextNav },
+					{ ...opts, summary: `Added Connections page to ${appDef.name}` },
+				);
+			}
+			connectionsPage = pageName;
+		}
+
+		return {
+			...saved,
+			channel,
+			attachments,
+			...(connectionsPage ? { connectionsPage } : {}),
+		};
+	}
+
 	// ---------------------------------------------------------------------------------------------
 	// For people
 	// ---------------------------------------------------------------------------------------------
 
 	async list(p: Principal, opts: { app?: string } = {}): Promise<PipelineSummary[]> {
-		const snap = await this.definitions.snapshot(p);
-		const last = await this.lastRuns(p);
+		const [snap, last, connByName] = await Promise.all([
+			this.definitions.snapshot(p),
+			this.lastRuns(p),
+			this.connectionSlugs(p),
+		]);
 		let flows = [...snap.pipelines.values()];
 		if (opts.app) {
 			const app = snap.requireApp(opts.app);
@@ -545,11 +844,11 @@ export class PipelinesService {
 				);
 			});
 		}
-		return flows.map((d) => this.summary(d, snap, last.get(d.id)));
+		return flows.map((d) => this.summary(d, snap, last.get(d.id), connByName));
 	}
 
 	async status(p: Principal, name: string, limit = 10): Promise<PipelineSummary & { runs: PipelineRunSummary[] }> {
-		const snap = await this.definitions.snapshot(p);
+		const [snap, connByName] = await Promise.all([this.definitions.snapshot(p), this.connectionSlugs(p)]);
 		const def = snap.pipelines.get(name);
 		if (!def) throw new ProblemError('notFound', `There is no data flow '${name}'.`);
 		const runs = await this.db
@@ -565,7 +864,7 @@ export class PipelinesService {
 					.execute(),
 			);
 		const out = runs.map(runSummary);
-		return { ...this.summary(def, snap, out[0]), runs: out };
+		return { ...this.summary(def, snap, out[0], connByName), runs: out };
 	}
 
 	/** Run now (builders). Returns once the run is queued. */
@@ -577,7 +876,36 @@ export class PipelinesService {
 		return { queued: true };
 	}
 
-	private summary(d: PipelineDef, snap: Snapshot, lastRun?: PipelineRunSummary): PipelineSummary {
+	private async connectionSlugs(p: Principal): Promise<Map<string, string>> {
+		const rows = await this.db
+			.asMember(p)
+			.run((tx) =>
+				tx.selectFrom('connections').select(['name', 'connector']).where('status', '<>', 'retired').execute(),
+			);
+		return new Map(rows.map((r) => [r.name, r.connector]));
+	}
+
+	private classifyChannel(
+		d: PipelineDef,
+		sourceTables: { name: string; label: string; shared: boolean; connector?: string }[],
+	): PipelineChannel {
+		const policy = (d.steps ?? []).find((st) => st.step === 'ingestPolicy');
+		if (policy && policy.step === 'ingestPolicy') return policy.channel;
+		const connectors = new Set(sourceTables.map((s) => s.connector).filter((c): c is string => Boolean(c)));
+		const hasEmail = connectors.has('google-gmail');
+		const hasMeet = connectors.has('google-meet');
+		if (hasEmail && hasMeet) return 'communications';
+		if (hasEmail) return 'email';
+		if (hasMeet) return 'transcription';
+		return d.kind === 'communications' ? 'communications' : 'standard';
+	}
+
+	private summary(
+		d: PipelineDef,
+		snap: Snapshot,
+		lastRun?: PipelineRunSummary,
+		connByName?: Map<string, string>,
+	): PipelineSummary {
 		const refresh = [
 			(d.refresh?.afterSources ?? true) ? 'shortly after its sources change' : '',
 			d.refresh?.schedule ? cronWords(d.refresh.schedule.cron).toLowerCase() : '',
@@ -587,16 +915,18 @@ export class PipelinesService {
 		const meta = snap.meta.get(plKey);
 		const apps = [...snap.apps.values()];
 		const ownerAppDef =
-			(meta?.scope && meta.scope !== 'workspace' ? apps.find((a) => a.id === meta.scope) : undefined) ??
-			apps.find((a) => a.assets.includes(plKey)) ??
-			apps.find((a) => {
-				const outMeta = snap.meta.get(`table:${d.output}`);
-				return (
-					(outMeta?.scope && outMeta.scope === a.id) ||
-					a.assets.includes(`recordType:${d.output}`) ||
-					a.assets.includes(d.output)
-				);
-			});
+			meta?.scope === 'workspace'
+				? undefined
+				: ((meta?.scope ? apps.find((a) => a.id === meta.scope) : undefined) ??
+					apps.find((a) => a.assets.includes(plKey)) ??
+					apps.find((a) => {
+						const outMeta = snap.meta.get(`table:${d.output}`);
+						return (
+							(outMeta?.scope && outMeta.scope === a.id) ||
+							a.assets.includes(`recordType:${d.output}`) ||
+							a.assets.includes(d.output)
+						);
+					}));
 		const usedBy = apps
 			.filter((a) => {
 				if (a.assets.includes(plKey) || a.uses.some((u) => u.asset === plKey)) return true;
@@ -620,19 +950,28 @@ export class PipelinesService {
 					fields,
 				};
 			});
+		const sourceTables = d.sources.map((s) => {
+			const tbl = snap.table(s.table);
+			const connName = tbl?.connection?.connection;
+			const connector = connName ? (connByName?.get(connName) ?? connName.replace(/_\d+$/, '')) : undefined;
+			return {
+				name: s.table,
+				label: tbl?.pluralLabel ?? s.table,
+				shared: snap.meta.get(`table:${s.table}`)?.scope === 'workspace',
+				...(connector ? { connector } : {}),
+			};
+		});
+		const channel = this.classifyChannel(d, sourceTables);
 		return {
 			name: d.name,
 			label: d.label,
 			...(d.kind ? { kind: d.kind } : {}),
+			channel,
 			...(d.description ? { description: d.description } : {}),
 			output: d.output,
 			outputLabel: snap.table(d.output)?.pluralLabel ?? d.output,
 			sources: d.sources.map((s) => snap.table(s.table)?.pluralLabel ?? s.table),
-			sourceTables: d.sources.map((s) => ({
-				name: s.table,
-				label: snap.table(s.table)?.pluralLabel ?? s.table,
-				shared: snap.meta.get(`table:${s.table}`)?.scope === 'workspace',
-			})),
+			sourceTables,
 			...(attachedTargets.length ? { attachedTargets } : {}),
 			steps: (d.steps ?? []).map((s) => STEP_WORDS[s.step]),
 			refresh: `Runs ${refresh.join(', ')}`.replace(/, ([^,]*)$/, ' and $1'),
