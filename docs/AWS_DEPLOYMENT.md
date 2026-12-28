@@ -490,6 +490,7 @@ The Slack integration (`packages/slack`) mounts embedded at `/api/slack/*` when 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `SHARABLE_MODEL` | `deepseek.v3.2` | Bedrock model ID (`anthropic.*` uses Mantle SDK; `off` disables assistant) |
+| `SHARABLE_VISION_MODEL` | `amazon.nova-lite-v1:0` | Multimodal Bedrock Converse model ID for image/PDF attachments (`off` uses `SHARABLE_MODEL`) |
 | `SHARABLE_JOBS` | Postgres (`pg-boss`) | Set `memory` to disable Postgres job queue (not recommended in multi-task cloud) |
 | `SHARABLE_RATE_LIMIT_PER_MINUTE` | `600` | Per-task signed-in rate limit |
 | `SHARABLE_ANONYMOUS_RATE_LIMIT_PER_MINUTE` | `60` | Per-task unauthenticated per-IP rate limit |

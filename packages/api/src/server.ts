@@ -162,7 +162,11 @@ export function hostFromEnv(
 	const model = env.SHARABLE_MODEL;
 	const models =
 		model && model !== 'off'
-			? createBedrockModels({ region: env.AWS_REGION ?? env.AWS_DEFAULT_REGION, model })
+			? createBedrockModels({
+					region: env.AWS_REGION ?? env.AWS_DEFAULT_REGION,
+					model,
+					...(env.SHARABLE_VISION_MODEL ? { visionModel: env.SHARABLE_VISION_MODEL } : {}),
+				})
 			: undefined;
 	const localMode = resolveTelemetryModeFromEnv(env, 'local');
 	const baseTelemetry =

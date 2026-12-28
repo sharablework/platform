@@ -102,6 +102,7 @@ module "api" {
   cpu                        = var.api_cpu
   memory                     = var.api_memory
   model                      = var.model
+  vision_model               = var.vision_model
   enable_functions           = var.enable_functions
   enable_builds              = var.enable_builds
   enable_long_runs           = var.enable_long_runs

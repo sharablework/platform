@@ -119,6 +119,12 @@ variable "model" {
   default     = ""
 }
 
+variable "vision_model" {
+  description = "Bedrock Converse model id for image/PDF attachments; empty for the platform default (Amazon Nova Lite), `off` to use `model`."
+  type        = string
+  default     = ""
+}
+
 variable "enable_functions" {
   description = "Run app automations (customer code) on Lambda, in these private subnets, reaching only the API (spec §9.7)."
   type        = bool
@@ -419,11 +425,16 @@ resource "aws_iam_role" "task" {
 # through the Converse API, which needs the two invoke actions on that model. A Claude model id (`anthropic.*`) goes
 # through the Mantle endpoint instead, which authorises inference with one action of its own.
 locals {
-  # Keep the default in step with BEDROCK_DEFAULT_MODEL in packages/platform-cloud.
+  # Keep defaults in step with BEDROCK_DEFAULT_MODEL and BEDROCK_DEFAULT_VISION_MODEL in packages/platform-cloud.
   model_id        = var.model == "" ? "deepseek.v3.2" : var.model
+  vision_model_id = var.vision_model == "" ? "amazon.nova-lite-v1:0" : var.vision_model
   claude_model    = startswith(local.model_id, "anthropic.")
+  converse_models = local.claude_model || local.model_id == "off" ? [] : distinct(compact([
+    local.model_id,
+    local.vision_model_id == "off" ? "" : local.vision_model_id,
+  ]))
   model_actions   = local.claude_model ? tolist(["bedrock-mantle:CreateInference"]) : tolist(["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"])
-  model_resources = local.claude_model ? tolist(["*"]) : tolist(["arn:${local.partition}:bedrock:${local.region}::foundation-model/${local.model_id}"])
+  model_resources = local.claude_model ? tolist(["*"]) : [for id in local.converse_models : "arn:${local.partition}:bedrock:${local.region}::foundation-model/${id}"]
 }
 
 data "aws_iam_policy_document" "task" {
@@ -437,10 +448,13 @@ data "aws_iam_policy_document" "task" {
     actions   = ["kms:Encrypt", "kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
     resources = [var.kms_key_arn]
   }
-  statement {
-    sid       = "Models"
-    actions   = local.model_actions
-    resources = local.model_resources
+  dynamic "statement" {
+    for_each = length(local.model_resources) > 0 ? [1] : []
+    content {
+      sid       = "Models"
+      actions   = local.model_actions
+      resources = local.model_resources
+    }
   }
   # `aws ecs execute-command` for operators.
   statement {
@@ -733,7 +747,10 @@ locals {
     { name = "SHARABLE_WEB_URL", value = var.public_url },
     { name = "SHARABLE_CLIENT_IP_HEADER", value = var.client_ip_header },
   ]
-  model_environment  = var.model == "" ? [] : [{ name = "SHARABLE_MODEL", value = var.model }]
+  model_environment = concat(
+    var.model == "" ? [] : [{ name = "SHARABLE_MODEL", value = var.model }],
+    var.vision_model == "" ? [] : [{ name = "SHARABLE_VISION_MODEL", value = var.vision_model }],
+  )
   builds_environment = var.enable_builds ? [{ name = "SHARABLE_BUILDS_PROJECT", value = local.builds_project }] : []
   functions_environment = var.enable_functions ? [
     { name = "SHARABLE_FUNCTION_ROLE_ARN", value = aws_iam_role.function[0].arn },

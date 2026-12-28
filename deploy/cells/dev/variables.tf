@@ -67,6 +67,12 @@ variable "model" {
   default     = ""
 }
 
+variable "vision_model" {
+  description = "Bedrock Converse model id for image/PDF attachments; empty for Amazon Nova Lite, `off` to use `model`."
+  type        = string
+  default     = ""
+}
+
 variable "enable_functions" {
   description = "Run app automations on Lambda (§9.7). Needs the bootstrap applied first (workload boundary); see deploy/README.md."
   type        = bool
