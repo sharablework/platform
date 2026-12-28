@@ -33,7 +33,6 @@ import {
 	type ResolvedField,
 } from '@sharablework/metadata';
 import {
-	IconArrowRight,
 	IconChevronDown,
 	IconChevronUp,
 	IconGitBranch,
@@ -130,8 +129,9 @@ export function RulesPanel({
 			{rules.length === 0 && !draft && (
 				<Paper withBorder radius="md" p="md">
 					<Text size="sm" c="dimmed">
-						No save checks yet. Click <b>Add check</b> to stop people from saving a {rt.label.toLowerCase()} when
-						something is missing or out of range.
+						No save checks yet. Click <b>Add check</b> to stop people from saving{' '}
+						{/^[aeiou]/i.test(rt.label) ? 'an' : 'a'} {rt.label.toLowerCase()} when something is missing or out of
+						range.
 					</Text>
 				</Paper>
 			)}
@@ -236,65 +236,55 @@ export function RulesPanel({
 				</Paper>
 			)}
 
-			<Divider />
-			<Paper withBorder radius="md" p="sm">
-				<Stack gap="xs">
-					<Group justify="space-between" align="center" wrap="nowrap" gap="xs">
-						<Group gap={6} wrap="nowrap">
-							<IconGitBranch size={15} color="var(--mantine-color-teal-6)" />
-							<Text size="sm" fw={600}>
-								Lifecycle &amp; approvals
-							</Text>
-							{def.lifecycle && (
-								<Badge size="xs" variant="light" color="teal">
-									{def.lifecycle.transitions.length} {def.lifecycle.transitions.length === 1 ? 'path' : 'paths'}
-								</Badge>
+			{!onOpenLifecycle && (
+				<>
+					<Divider />
+					<Paper withBorder radius="md" p="sm">
+						<Stack gap="xs">
+							<Group justify="space-between" align="center" wrap="nowrap" gap="xs">
+								<Group gap={6} wrap="nowrap">
+									<IconGitBranch size={15} color="var(--mantine-color-teal-6)" />
+									<Text size="sm" fw={600}>
+										Lifecycle &amp; approvals
+									</Text>
+									{def.lifecycle && (
+										<Badge size="xs" variant="light" color="teal">
+											{def.lifecycle.transitions.length} {def.lifecycle.transitions.length === 1 ? 'path' : 'paths'}
+										</Badge>
+									)}
+								</Group>
+								<Button
+									size="xs"
+									variant="light"
+									color="teal"
+									rightSection={lifecycleOpen ? <IconChevronUp size={13} /> : <IconChevronDown size={13} />}
+									onClick={() => setLifecycleOpen((o) => !o)}
+								>
+									{lifecycleOpen ? 'Hide editor' : def.lifecycle ? 'Edit lifecycle' : 'Set up lifecycle'}
+								</Button>
+							</Group>
+							{lifecycleSummary.length > 0 ? (
+								<Group gap={6} wrap="wrap">
+									{lifecycleSummary.map((line, i) => (
+										<Badge key={`${i}-${line}`} size="xs" variant="light" color="gray">
+											{line}
+										</Badge>
+									))}
+								</Group>
+							) : (
+								<Text size="xs" c="dimmed">
+									Control allowed stage transitions, required fields per step, and approval gates for{' '}
+									{rt.pluralLabel.toLowerCase()}.
+								</Text>
 							)}
-						</Group>
-						{onOpenLifecycle ? (
-							<Button
-								size="xs"
-								variant="light"
-								color="teal"
-								rightSection={<IconArrowRight size={13} />}
-								onClick={onOpenLifecycle}
-							>
-								{def.lifecycle ? 'Open stage map' : 'Set up lifecycle'}
-							</Button>
-						) : (
-							<Button
-								size="xs"
-								variant="light"
-								color="teal"
-								rightSection={lifecycleOpen ? <IconChevronUp size={13} /> : <IconChevronDown size={13} />}
-								onClick={() => setLifecycleOpen((o) => !o)}
-							>
-								{lifecycleOpen ? 'Hide editor' : def.lifecycle ? 'Edit lifecycle' : 'Set up lifecycle'}
-							</Button>
-						)}
-					</Group>
-					{lifecycleSummary.length > 0 ? (
-						<Group gap={6} wrap="wrap">
-							{lifecycleSummary.map((line, i) => (
-								<Badge key={`${i}-${line}`} size="xs" variant="light" color="gray">
-									{line}
-								</Badge>
-							))}
-						</Group>
-					) : (
-						<Text size="xs" c="dimmed">
-							Control allowed stage transitions, required fields per step, and approval gates for{' '}
-							{rt.pluralLabel.toLowerCase()}.
-						</Text>
-					)}
-					{!onOpenLifecycle && (
-						<Collapse expanded={lifecycleOpen}>
-							<Divider my="xs" />
-							<LifecycleEditor ws={ws} app={app} recordType={recordType} />
-						</Collapse>
-					)}
-				</Stack>
-			</Paper>
+							<Collapse expanded={lifecycleOpen}>
+								<Divider my="xs" />
+								<LifecycleEditor ws={ws} app={app} recordType={recordType} />
+							</Collapse>
+						</Stack>
+					</Paper>
+				</>
+			)}
 		</Stack>
 	);
 }

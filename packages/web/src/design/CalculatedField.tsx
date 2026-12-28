@@ -606,55 +606,36 @@ export function DirectCalculatorPanel({
 				}
 			/>
 
-			{/* Visual Live Equation / Bridge / Funnel Bar with Real Sample Record */}
-			<Paper
-				withBorder
-				radius="md"
-				p="sm"
-				style={{
-					borderColor: 'color-mix(in srgb, var(--mantine-color-yellow-6) 35%, var(--mantine-color-default-border))',
-					background: 'color-mix(in srgb, var(--mantine-color-yellow-6) 6%, var(--mantine-color-body))',
-				}}
-			>
-				<Stack gap="xs">
-					<Group gap="xs" wrap="wrap" align="center" justify="space-between">
-						<Group gap="xs" wrap="wrap" align="center">
-							<Badge size="sm" variant="light" color="yellow">
-								{kindLabel}
-							</Badge>
-							<Text size="sm" fw={600}>
-								{visualSummary}
-							</Text>
-							{sampleRow && (
-								<>
-									<IconArrowRight size={14} color="var(--mantine-color-dimmed)" />
-									<Badge size="md" variant="light" color="teal">
-										<FieldValue field={resolvedField} value={sampleRow[resolvedField.name]} />
-									</Badge>
-								</>
-							)}
-						</Group>
-						{rows.length > 1 && (
-							<Button
-								size="compact-xs"
-								variant="subtle"
-								color="gray"
-								onClick={() => setSampleIdx((i) => (i + 1) % rows.length)}
-							>
-								Try another record
-							</Button>
-						)}
-					</Group>
+			{/* Compact Live Sample Preview Bar (without duplicating the identity banner above) */}
+			<Paper withBorder radius="md" p="xs" bg="var(--mantine-color-default-hover)">
+				<Group gap="xs" wrap="wrap" align="center" justify="space-between">
 					{sampleRow ? (
-						<Text size="xs" c="dimmed">
-							Live value on <b>“{sampleLabel}”</b>
-						</Text>
+						<Group gap="xs" wrap="wrap" align="center">
+							<Text size="xs" c="dimmed">
+								Live preview on <b>“{sampleLabel}”</b>
+							</Text>
+							<IconArrowRight size={13} color="var(--mantine-color-dimmed)" />
+							<Badge size="md" variant="light" color="teal">
+								<FieldValue field={resolvedField} value={sampleRow[resolvedField.name]} />
+							</Badge>
+						</Group>
 					) : (
 						<Text size="xs" c="dimmed">
-							Add a {rt.label.toLowerCase()} in the preview to see live sample results here.
+							Add {/^[aeiou]/i.test(rt.label) ? 'an' : 'a'} {rt.label.toLowerCase()} in the preview to see live sample
+							results here.
 						</Text>
 					)}
-				</Stack>
+					{rows.length > 1 && (
+						<Button
+							size="compact-xs"
+							variant="subtle"
+							color="gray"
+							onClick={() => setSampleIdx((i) => (i + 1) % rows.length)}
+						>
+							Try another record
+						</Button>
+					)}
+				</Group>
 			</Paper>
 
 			<Paper withBorder radius="md" p="sm">

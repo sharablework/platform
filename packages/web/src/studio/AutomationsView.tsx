@@ -243,7 +243,7 @@ export function AutomationEditor({
 		</>
 	);
 
-	// TypeScript code automations (`fn.source`): clear type identity banner + Runs/logs + optional Webhooks.
+	// TypeScript code automations & web endpoints (`fn.source`): identity banner + quiet RunLogPanel / Webhooks.
 	if (!fn?.steps) {
 		return (
 			<Stack gap="sm">
@@ -255,16 +255,11 @@ export function AutomationEditor({
 					actions={secondaryActions}
 				/>
 				{activeDrawer === 'webhooks' ? (
-					<WebhooksView ws={ws} app={app} />
+					<Paper withBorder radius="md" p="sm">
+						<WebhooksView ws={ws} app={app} />
+					</Paper>
 				) : (
-					<>
-						<AutomationCard a={a} running={run.isPending} onRun={() => run.mutate(a.name)} />
-						<Text size="xs" c="dimmed">
-							{hasLive
-								? 'Schedules run from the live version. Run now uses your unpublished changes.'
-								: 'Schedules start once you publish. Run now uses your unpublished changes.'}
-						</Text>
-					</>
+					<RunLogPanel a={a} hasLive={hasLive} />
 				)}
 			</Stack>
 		);
@@ -308,14 +303,7 @@ export function AutomationEditor({
 
 			{/* Secondary panels (Runs & logs / Webhooks) open cleanly on demand instead of nested tabs */}
 			<Collapse expanded={activeDrawer === 'runs'}>
-				<Stack gap="xs">
-					<AutomationCard a={a} running={run.isPending} onRun={() => run.mutate(a.name)} />
-					<Text size="xs" c="dimmed">
-						{hasLive
-							? 'Schedules run from the live version. Run now uses your unpublished changes.'
-							: 'Schedules start once you publish. Run now uses your unpublished changes.'}
-					</Text>
-				</Stack>
+				<RunLogPanel a={a} hasLive={hasLive} />
 			</Collapse>
 
 			{showWebhooks && (
@@ -391,6 +379,66 @@ export function AutomationsView({ ws, app, hasLive }: { ws: string; app: string;
 				/>
 			))}
 		</Stack>
+	);
+}
+
+/** Compact run-history & log panel shown inside AutomationEditor without duplicating the banner card. */
+function RunLogPanel({ a, hasLive }: { a: Automation; hasLive: boolean }) {
+	const [open, setOpen] = useState(false);
+	const last = a.lastRun;
+	return (
+		<Paper withBorder p="sm" radius="md">
+			<Stack gap="xs">
+				{last ? (
+					<>
+						<Group justify="space-between" align="center" wrap="wrap" gap="xs">
+							<Group gap={6}>
+								<Badge
+									size="sm"
+									variant="light"
+									color={last.status === 'succeeded' ? 'teal' : last.status === 'failed' ? 'red' : 'gray'}
+								>
+									{last.status === 'succeeded' ? 'Worked' : last.status === 'failed' ? 'Failed' : 'Running'}
+								</Badge>
+								<Text size="xs" c="dimmed">
+									{last.trigger === 'schedule' ? 'On schedule' : `Run by ${last.startedBy}`}
+									{last.draft ? ' (unpublished changes)' : ''} · {relativeTime(last.startedAt)}
+								</Text>
+							</Group>
+							<Button size="compact-xs" variant="subtle" onClick={() => setOpen((o) => !o)}>
+								{open ? 'Hide log' : 'Show log'}
+							</Button>
+						</Group>
+						{last.error && (
+							<Text size="xs" c="red">
+								{last.error}
+							</Text>
+						)}
+						<Collapse expanded={open}>
+							<Code block>
+								{[
+									...last.logs.map(
+										(l) => `${l.level.padEnd(5)} ${l.message}${l.data ? ` ${JSON.stringify(l.data)}` : ''}`,
+									),
+									last.output !== undefined ? `result ${JSON.stringify(last.output)}` : '',
+								]
+									.filter(Boolean)
+									.join('\n') || 'Nothing was logged.'}
+							</Code>
+						</Collapse>
+					</>
+				) : (
+					<Text size="xs" c="dimmed">
+						No runs yet. Click <b>Run now</b> above to test it against your unpublished changes.
+					</Text>
+				)}
+				<Text size="xs" c="dimmed">
+					{hasLive
+						? 'Schedules run from the live version. Run now uses your unpublished changes.'
+						: 'Schedules start once you publish. Run now uses your unpublished changes.'}
+				</Text>
+			</Stack>
+		</Paper>
 	);
 }
 
