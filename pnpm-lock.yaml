@@ -268,6 +268,12 @@ importers:
       '@sharablework/connector-airtable':
         specifier: ^0.1.0
         version: 0.1.0
+      '@sharablework/connector-google-gmail':
+        specifier: workspace:*
+        version: link:../connector-google-gmail
+      '@sharablework/connector-google-meet':
+        specifier: workspace:*
+        version: link:../connector-google-meet
       '@sharablework/connector-google-sheets':
         specifier: ^0.1.0
         version: 0.1.0
@@ -334,6 +340,24 @@ importers:
         version: 8.23.1
 
   packages/cli: {}
+
+  packages/connector-google-gmail:
+    dependencies:
+      '@sharablework/connector-sdk':
+        specifier: workspace:*
+        version: link:../connector-sdk
+      '@sharablework/metadata':
+        specifier: workspace:*
+        version: link:../metadata
+
+  packages/connector-google-meet:
+    dependencies:
+      '@sharablework/connector-sdk':
+        specifier: workspace:*
+        version: link:../connector-sdk
+      '@sharablework/metadata':
+        specifier: workspace:*
+        version: link:../metadata
 
   packages/connector-sdk:
     dependencies:

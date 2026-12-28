@@ -23,7 +23,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useParams } from 'react-router';
 import { AccessRequestProvider } from '../actions/access-request-ctx.tsx';
-import { CopyLinkButton } from '../actions/CopyLink.tsx';
 import { makeEnv, type RuntimeEnv, RuntimeProvider, useRuntimeEnv } from '../env.tsx';
 import { ListView } from '../list/ListView.tsx';
 import { undoLast } from '../mutations.ts';
@@ -42,6 +41,7 @@ const loadPeek = () => import('../record/Peek.tsx');
 const loadShare = () => import('../actions/Share.tsx');
 const loadNotifications = () => import('../actions/Notifications.tsx');
 const loadOverlays = () => import('./ShellOverlays.tsx');
+const loadConnections = () => import('../page/ConnectionsBlock.tsx');
 const PageView = lazy(() => loadPage().then((m) => ({ default: m.PageView })));
 const DetailView = lazy(() => loadDetail().then((m) => ({ default: m.DetailView })));
 const FormView = lazy(() => loadForm().then((m) => ({ default: m.FormView })));
@@ -50,6 +50,8 @@ const ShareLinkButton = lazy(() => loadShare().then((m) => ({ default: m.ShareLi
 const NotificationsButton = lazy(() => loadNotifications().then((m) => ({ default: m.NotificationsButton })));
 const Search = lazy(() => loadOverlays().then((m) => ({ default: m.Search })));
 const Shortcuts = lazy(() => loadOverlays().then((m) => ({ default: m.Shortcuts })));
+const ConnectionsBlock = lazy(() => loadConnections().then((m) => ({ default: m.ConnectionsBlock })));
+const UserConnectionsBanner = lazy(() => loadConnections().then((m) => ({ default: m.UserConnectionsBanner })));
 // Design mode's draggable menu (§7.8): only builders editing the preview load it.
 const DesignNavList = lazy(() => import('./DesignNavList.tsx'));
 
@@ -518,7 +520,7 @@ function Shell({ runtime, root }: { runtime: AppRuntime; root: string }) {
 						<Kbd className="max-sm:hidden">⌘K</Kbd>
 					</button>
 					<div className="flex shrink-0 items-center md:ml-auto">
-						<Suspense fallback={<CopyLinkButton />}>
+						<Suspense fallback={null}>
 							<ShareLinkButton />
 						</Suspense>
 						<Suspense fallback={null}>
@@ -536,11 +538,37 @@ function Shell({ runtime, root }: { runtime: AppRuntime; root: string }) {
 							getNavDir() > 0 ? 'animate-from-right' : getNavDir() < 0 ? 'animate-from-left' : 'animate-enter',
 						)}
 					>
+						{runtime.userConnections &&
+							!runtime.userConnections.preview &&
+							runtime.userConnections.unconnected.length > 0 &&
+							!location.pathname.endsWith('/_connections') &&
+							!(runtime.userConnections.page && location.pathname.endsWith(`/pg/${runtime.userConnections.page}`)) && (
+								<Suspense fallback={null}>
+									<UserConnectionsBanner
+										appName={runtime.app.name}
+										count={runtime.userConnections.unconnected.length}
+										to={
+											runtime.userConnections.page
+												? `${root}/pg/${runtime.userConnections.page}`
+												: `${root}/_connections`
+										}
+									/>
+								</Suspense>
+							)}
 						<Suspense fallback={<RouteLoading />}>
 							<Routes>
 								<Route index element={home ? <Navigate to={home} replace /> : <NothingYet />} />
 								<Route path="v/:view" element={<ViewRoute />} />
 								<Route path="pg/:page" element={<PageRoute />} />
+								<Route
+									path="_connections"
+									element={
+										<div className="mx-auto max-w-3xl space-y-4">
+											<h1 className="ui-title">Connections</h1>
+											<ConnectionsBlock />
+										</div>
+									}
+								/>
 								<Route path="r/:rt/new" element={<RecordRoute kind="new" />} />
 								<Route path="r/:rt/:id" element={<RecordRoute kind="detail" />} />
 								<Route path="r/:rt/:id/edit" element={<RecordRoute kind="edit" />} />

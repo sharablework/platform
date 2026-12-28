@@ -23,6 +23,7 @@ export type ConnectOptionField =
 			name: string;
 			kind: 'boolean';
 			label: string;
+			help?: string;
 			default?: boolean;
 			placement?: 'inline' | 'advanced';
 	  }
@@ -30,6 +31,7 @@ export type ConnectOptionField =
 			name: string;
 			kind: 'domain';
 			label: string;
+			help?: string;
 			required?: boolean;
 			prefix?: string;
 			suffix?: string;
@@ -44,6 +46,7 @@ export type ConnectOptionField =
 			name: string;
 			kind: 'select';
 			label: string;
+			help?: string;
 			required?: boolean;
 			options: { value: string; label: string }[];
 			default?: string;
@@ -53,6 +56,7 @@ export type ConnectOptionField =
 			name: string;
 			kind: 'text' | 'url';
 			label: string;
+			help?: string;
 			required?: boolean;
 			placeholder?: string;
 			placement?: 'inline' | 'advanced';

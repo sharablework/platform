@@ -163,8 +163,19 @@ export class StreamsService {
 			await this.tick(this.now());
 		});
 		host.jobs.handle(STREAM_RUN_JOB, async (payload) => {
-			const p = payload as { workspaceId: string; environment: string; tableId: string; trigger: string; by: string };
-			await this.run(p.workspaceId, p.environment, p.tableId, { trigger: p.trigger, startedBy: p.by });
+			const p = payload as {
+				workspaceId: string;
+				environment: string;
+				tableId: string;
+				connection?: string;
+				trigger: string;
+				by: string;
+			};
+			await this.run(p.workspaceId, p.environment, p.tableId, {
+				trigger: p.trigger,
+				startedBy: p.by,
+				...(p.connection ? { connection: p.connection } : {}),
+			});
 		});
 	}
 
@@ -198,7 +209,7 @@ export class StreamsService {
 			if (!tables.length) return [];
 			const conns = await tx
 				.selectFrom('connections')
-				.select(['workspace_id', 'environment', 'name', 'status'])
+				.select(['workspace_id', 'environment', 'name', 'connector', 'status'])
 				.where('status', '<>', 'retired')
 				.where(
 					'workspace_id',
@@ -215,15 +226,23 @@ export class StreamsService {
 					tables.map((t) => t.ws),
 				)
 				.execute();
-			const key = (ws: string, env: string, id: string) => `${ws}|${env}|${id}`;
-			const byKey = new Map(streams.map((s) => [key(s.workspace_id, s.environment, s.table_id), s]));
-			const out: { workspaceId: string; environment: string; tableId: string }[] = [];
+			const key = (ws: string, env: string, id: string, connName: string) => `${ws}|${env}|${id}|${connName}`;
+			const byKey = new Map(streams.map((s) => [key(s.workspace_id, s.environment, s.table_id, s.connection), s]));
+			const out: { workspaceId: string; environment: string; tableId: string; connection: string }[] = [];
 			for (const t of tables) {
 				const table = t.body as unknown as TableDef;
 				const connName = table.connection?.connection;
 				if (!connName) continue;
-				for (const c of conns.filter((x) => x.workspace_id === t.ws && x.name === connName)) {
-					const k = key(t.ws, c.environment, table.id);
+				const isPerUser = table.connection?.userConnection === 'perUser';
+				const connectorSlug =
+					conns.find((x) => x.workspace_id === t.ws && x.name === connName)?.connector ?? connName.replace(/_\d+$/, '');
+				const matchingConns = conns.filter((x) => {
+					if (x.workspace_id !== t.ws) return false;
+					if (isPerUser && x.environment === 'production') return x.connector === connectorSlug;
+					return x.name === connName;
+				});
+				for (const c of matchingConns) {
+					const k = key(t.ws, c.environment, table.id, c.name);
 					const s = byKey.get(k);
 					const schedule = table.sync?.schedule;
 					if (!s) {
@@ -233,14 +252,14 @@ export class StreamsService {
 								workspace_id: t.ws,
 								environment: c.environment,
 								table_id: table.id,
-								connection: connName,
+								connection: c.name,
 								cursor: null,
 								paused_for: null,
 								next_run_at: now,
 							})
 							.onConflict((oc) => oc.doNothing())
 							.execute();
-						out.push({ workspaceId: t.ws, environment: c.environment, tableId: table.id });
+						out.push({ workspaceId: t.ws, environment: c.environment, tableId: table.id, connection: c.name });
 						continue;
 					}
 					if (s.status === 'paused') continue;
@@ -252,8 +271,9 @@ export class StreamsService {
 							.where('workspace_id', '=', s.workspace_id)
 							.where('environment', '=', s.environment)
 							.where('table_id', '=', s.table_id)
+							.where('connection', '=', s.connection)
 							.execute();
-						out.push({ workspaceId: t.ws, environment: c.environment, tableId: table.id });
+						out.push({ workspaceId: t.ws, environment: c.environment, tableId: table.id, connection: c.name });
 						continue;
 					}
 					if (c.status !== 'active') continue;
@@ -268,20 +288,29 @@ export class StreamsService {
 								})()
 							: false;
 					const timeDue = schedule && s.next_run_at && new Date(s.next_run_at).getTime() <= now.getTime();
-					if (cronDue || timeDue) out.push({ workspaceId: t.ws, environment: c.environment, tableId: table.id });
+					if (cronDue || timeDue)
+						out.push({ workspaceId: t.ws, environment: c.environment, tableId: table.id, connection: c.name });
 				}
 			}
 			return out;
 		});
-		for (const d of due) await this.dispatch(d.workspaceId, d.environment, d.tableId, 'scheduled', 'Schedule');
+		for (const d of due)
+			await this.dispatch(d.workspaceId, d.environment, d.tableId, 'scheduled', 'Schedule', d.connection);
 		return due.length;
 	}
 
-	private dispatch(workspaceId: string, environment: string, tableId: string, trigger: string, by: string) {
+	private dispatch(
+		workspaceId: string,
+		environment: string,
+		tableId: string,
+		trigger: string,
+		by: string,
+		connection?: string,
+	) {
 		return this.host.jobs.dispatch(
 			STREAM_RUN_JOB,
-			{ workspaceId, environment, tableId, trigger, by },
-			{ singletonKey: `stream:${workspaceId}:${environment}:${tableId}` },
+			{ workspaceId, environment, tableId, ...(connection ? { connection } : {}), trigger, by },
+			{ singletonKey: `stream:${workspaceId}:${environment}:${tableId}:${connection ?? 'default'}` },
 		);
 	}
 
@@ -365,7 +394,13 @@ export class StreamsService {
 	}
 
 	/** Make the stream if it isn't there yet; optionally take it out of a pause. */
-	private async ensure(workspaceId: string, environment: string, table: TableDef, opts: { resume?: boolean } = {}) {
+	private async ensure(
+		workspaceId: string,
+		environment: string,
+		table: TableDef,
+		opts: { resume?: boolean; connection?: string } = {},
+	) {
+		const connName = opts.connection ?? (table.connection?.connection as string);
 		await this.db.systemWrite('stream-ensure').run(async (tx) => {
 			await tx
 				.insertInto('streams')
@@ -373,7 +408,7 @@ export class StreamsService {
 					workspace_id: workspaceId,
 					environment,
 					table_id: table.id,
-					connection: table.connection?.connection as string,
+					connection: connName,
 					cursor: null,
 					paused_for: null,
 					next_run_at: this.now(),
@@ -387,6 +422,7 @@ export class StreamsService {
 					.where('workspace_id', '=', workspaceId)
 					.where('environment', '=', environment)
 					.where('table_id', '=', table.id)
+					.where('connection', '=', connName)
 					.where('status', 'in', ['auto_paused', 'paused'])
 					.execute();
 		});
@@ -395,8 +431,60 @@ export class StreamsService {
 	/** Start syncing a table that has just become synced: its stream, and a first full read in the background. */
 	async started(p: Principal, tableName: string): Promise<void> {
 		const table = await this.syncedTable(p, tableName);
-		await this.ensure(p.workspaceId, p.environment, table, { resume: true });
-		await this.dispatch(p.workspaceId, p.environment, table.id, 'manual', p.displayName ?? 'Someone');
+		const connName = table.connection?.connection as string;
+		await this.ensure(p.workspaceId, p.environment, table, { resume: true, connection: connName });
+		await this.dispatch(p.workspaceId, p.environment, table.id, 'manual', p.displayName ?? 'Someone', connName);
+	}
+
+	/** Start syncing every `perUser` synced table matching `connector` for a newly connected user connection. */
+	async startedForConnection(p: Principal, connector: string, connectionName: string): Promise<{ queued: string[] }> {
+		const snap = await this.definitions.snapshot(p);
+		const conns = await this.connections.list(p);
+		const queued: string[] = [];
+		for (const name of snap.tableNames()) {
+			const table = snap.table(name);
+			if (table?.storage !== 'synced' || !table.connection) continue;
+			const tableConn = conns.find((c) => c.name === table.connection?.connection);
+			const tableConnector = tableConn?.connector ?? table.connection.connection.replace(/_\d+$/, '');
+			if (tableConnector !== connector) continue;
+			if (table.connection.userConnection !== 'perUser' && table.connection.connection !== connectionName) continue;
+			await this.ensure(p.workspaceId, p.environment, table, { resume: true, connection: connectionName });
+			await this.dispatch(p.workspaceId, p.environment, table.id, 'manual', p.displayName ?? 'Someone', connectionName);
+			queued.push(table.name);
+		}
+		return { queued };
+	}
+
+	/** Compact stream status for one user's connection (used by published-app `/_connections`). */
+	async statusForConnection(
+		p: Principal,
+		connectionName: string,
+	): Promise<{ status: StreamStatus; state: string; lastSuccessAt: string | null; tables: number }> {
+		return this.db.asMember(p).run(async (tx) => {
+			const rows = await tx.selectFrom('streams').selectAll().where('connection', '=', connectionName).execute();
+			if (!rows.length) {
+				return { status: 'healthy', state: 'Waiting for first sync', lastSuccessAt: null, tables: 0 };
+			}
+			const failing = rows.find((r) => r.status === 'auto_paused' || r.status === 'failing');
+			const degraded = rows.find((r) => r.status === 'degraded');
+			const status = (failing?.status ?? degraded?.status ?? 'healthy') as StreamStatus;
+			const latest = rows
+				.map((r) => (r.last_success_at ? new Date(r.last_success_at).toISOString() : null))
+				.filter((x): x is string => Boolean(x))
+				.sort()
+				.pop();
+			const state =
+				status === 'auto_paused'
+					? 'Paused — reconnect to resume'
+					: status === 'failing'
+						? 'Last sync failed — retrying soon'
+						: status === 'degraded'
+							? 'Synced with some warnings'
+							: latest
+								? 'Up to date'
+								: 'Syncing soon';
+			return { status, state, lastSuccessAt: latest ?? null, tables: rows.length };
+		});
 	}
 
 	// ---------------------------------------------------------------------------------------------
@@ -408,7 +496,7 @@ export class StreamsService {
 		workspaceId: string,
 		environment: string,
 		tableId: string,
-		opts: { trigger: string; startedBy: string; full?: boolean },
+		opts: { trigger: string; startedBy: string; full?: boolean; connection?: string },
 	): Promise<RunSummary | null> {
 		const p = syncPrincipal(workspaceId, environment);
 		const snap = await this.definitions.snapshot(p);
@@ -417,9 +505,15 @@ export class StreamsService {
 			.map((n) => snap.table(n))
 			.find((t): t is TableDef => t?.id === tableId);
 		if (table?.storage !== 'synced' || !table.connection) return null;
+		const connName = opts.connection ?? table.connection.connection;
 		const startedAt = this.now();
 		const setup = await this.db.writeAs(p).run(async (tx) => {
-			const stream = await tx.selectFrom('streams').selectAll().where('table_id', '=', tableId).executeTakeFirst();
+			const stream = await tx
+				.selectFrom('streams')
+				.selectAll()
+				.where('table_id', '=', tableId)
+				.where('connection', '=', connName)
+				.executeTakeFirst();
 			const busy = await tx
 				.selectFrom('runs')
 				.select(['id', 'started_at'])
@@ -472,11 +566,12 @@ export class StreamsService {
 						workspace_id: workspaceId,
 						environment,
 						table_id: tableId,
-						connection: table.connection?.connection as string,
+						connection: connName,
 						cursor: null,
 						paused_for: null,
 						next_run_at: startedAt,
 					})
+					.onConflict((oc) => oc.doNothing())
 					.execute();
 			return { id, cursor, timeZone: ws?.time_zone ?? 'UTC' };
 		});
@@ -488,7 +583,7 @@ export class StreamsService {
 		let cursor = setup.cursor ?? undefined;
 		let error: RunFailure | undefined;
 		try {
-			const conn = await this.connection(p, table);
+			const conn = await this.connection(p, connName);
 			const changes = conn.handle.connector.records.changes;
 			if (!changes)
 				throw new RunFailure('CONNECTOR_ERROR', `${conn.handle.connector.manifest.label} can't be synced.`, false);
@@ -516,6 +611,7 @@ export class StreamsService {
 							.updateTable('streams')
 							.set({ cursor: page.cursor, updated_at: this.now() })
 							.where('table_id', '=', tableId)
+							.where('connection', '=', connName)
 							.execute();
 				});
 				cursor = page.cursor;
@@ -523,13 +619,16 @@ export class StreamsService {
 			}
 			if (full)
 				await this.db.writeAs(p).run(async (tx) => {
-					// Records the full read didn't see were deleted at the vendor.
-					const unseen = (await mirroredIds(tx, tableId)).filter((id) => !seen.has(id));
-					counts.deleted += await removeFromMirror(tx, p, table, unseen, this.now(), changeIds);
+					// Records the full read didn't see were deleted at the vendor (skipped for append-only `deletionStrategy: 'none'`).
+					if ((table.sync?.deletionStrategy ?? 'archive') !== 'none') {
+						const unseen = (await mirroredIds(tx, tableId)).filter((id) => !seen.has(id));
+						counts.deleted += await removeFromMirror(tx, p, table, unseen, this.now(), changeIds);
+					}
 					await tx
 						.updateTable('streams')
 						.set({ cursor: cursor ?? null, updated_at: this.now() })
 						.where('table_id', '=', tableId)
+						.where('connection', '=', connName)
 						.execute();
 				});
 		} catch (e) {
@@ -560,6 +659,7 @@ export class StreamsService {
 				.selectFrom('streams')
 				.select(['consecutive_failures', 'auto_pause_count'])
 				.where('table_id', '=', tableId)
+				.where('connection', '=', connName)
 				.executeTakeFirstOrThrow();
 			const schedule = table.sync?.schedule;
 			if (error) {
@@ -584,6 +684,7 @@ export class StreamsService {
 						updated_at: finishedAt,
 					})
 					.where('table_id', '=', tableId)
+					.where('connection', '=', connName)
 					.execute();
 			} else
 				await tx
@@ -598,22 +699,23 @@ export class StreamsService {
 						updated_at: finishedAt,
 					})
 					.where('table_id', '=', tableId)
+					.where('connection', '=', connName)
 					.execute();
 			await audit(tx, p, {
 				action: 'stream.run',
 				targetKind: table.name,
 				targetId: setup.id,
 				channel: 'pipeline',
-				detail: { status, full, ...counts, ...(error ? { error: error.message } : {}) },
+				detail: { status, full, connection: connName, ...counts, ...(error ? { error: error.message } : {}) },
 			});
 			const row = await tx.selectFrom('runs').selectAll().where('id', '=', setup.id).executeTakeFirstOrThrow();
 			return { ...runSummary(row), full };
 		});
 	}
 
-	private async connection(p: Principal, table: TableDef): Promise<ConnectionCall> {
+	private async connection(p: Principal, connName: string): Promise<ConnectionCall> {
 		try {
-			return await this.connections.forTable(p, table.connection?.connection as string);
+			return await this.connections.byName(p, connName);
 		} catch (e) {
 			const message = (e as Error).message;
 			throw /again/.test(message)

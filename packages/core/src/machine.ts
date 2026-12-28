@@ -236,17 +236,28 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 			(pl.refresh?.afterSources ?? true) ? 'After sources change' : '',
 			pl.refresh?.schedule ? `Scheduled (${pl.refresh.schedule.cron})` : '',
 		].filter(Boolean);
+		const isComms = pl.kind === 'communications';
+		const matchTargets = (pl.steps ?? [])
+			.filter((st): st is Extract<(typeof pl.steps)[number], { step: 'matchRecords' }> => st.step === 'matchRecords')
+			.map((st) => snap.table(st.targetTable)?.pluralLabel ?? st.targetTable);
 		add({
 			ref: plKey,
 			layer: 'tables',
 			kind: 'dataFlow',
 			label: pl.label || pl.name,
-			sub: stepCount ? `Data flow · ${plural(stepCount, 'step')}` : 'Data flow',
+			sub: isComms
+				? stepCount
+					? `Communications flow · ${plural(stepCount, 'step')}`
+					: 'Communications flow'
+				: stepCount
+					? `Data flow · ${plural(stepCount, 'step')}`
+					: 'Data flow',
 			shared: isShared('pipeline', pl.name),
 			...(plUsedBy.length ? { usedBy: plUsedBy } : {}),
 			summary: [
 				{ label: 'Reads', value: sourceLabels.join(', ') },
 				{ label: 'Makes', value: snap.table(out)?.pluralLabel ?? out },
+				...(matchTargets.length ? [{ label: 'Attached to', value: matchTargets.join(', ') }] : []),
 				...(stepCount ? [{ label: 'Steps', value: plural(stepCount, 'step') }] : []),
 				{ label: 'Runs', value: refreshParts.length ? refreshParts.join(' · ') : 'Manual' },
 			],
@@ -258,6 +269,7 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 		}
 		for (const st of pl.steps ?? []) {
 			if (st.step === 'function' && snap.functions.has(st.function)) wire(plKey, `function:${st.function}`);
+			if (st.step === 'matchRecords' && tables.has(st.targetTable)) wire(plKey, `table:${st.targetTable}`);
 		}
 	}
 
@@ -439,6 +451,7 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 										calendar: 'Calendar',
 										timeline: 'Timeline',
 										tree: 'Tree',
+										feed: 'Activity feed',
 									})[m],
 							)
 							.join(' · ')

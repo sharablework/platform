@@ -26,6 +26,7 @@ import { compact, fieldOf, textOf } from './query-text.ts';
 const Chart = lazy(() => import('./Chart.tsx'));
 // Design mode's grid (§7.8): drag, resize and settings on the blocks. Only builders editing the preview load it.
 const DesignGrid = lazy(() => import('./DesignGrid.tsx'));
+const ConnectionsBlock = lazy(() => import('./ConnectionsBlock.tsx').then((m) => ({ default: m.ConnectionsBlock })));
 
 const spanClass = (span: number) =>
 	(
@@ -214,6 +215,14 @@ function BlockBody({ block, page, at }: { block: Block; page: PageDef; at: [numb
 		return (
 			<Frame title={block.title} plain={!block.title}>
 				<ComponentFrame name={block.component} props={block.props} params={Object.fromEntries(search)} />
+			</Frame>
+		);
+	if (block.kind === 'connections')
+		return (
+			<Frame title={block.title ?? 'Connections'}>
+				<Suspense fallback={<Skeleton className="h-32 w-full" />}>
+					<ConnectionsBlock connectors={block.connectors} description={block.description} />
+				</Suspense>
 			</Frame>
 		);
 	if (block.kind === 'image')

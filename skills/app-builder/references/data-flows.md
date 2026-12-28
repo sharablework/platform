@@ -22,7 +22,9 @@ How to make one:
    - `combine`: merge rows from several sources with the same key, with `columnOwners` saying which source wins a column;
    - `aggregate`: group and summarise (`count`, `sum`, `min`, `max`, `avg`);
    - `mask`: hide values (`full`, `partial`, `hash`);
-   - `function`: rows through code (a `pipelineStep` function, reference `automations`), for what the steps above can't do.
+   - `function`: rows through code (a `pipelineStep` function, reference `automations`), for what the steps above can't do;
+   - `ingestPolicy`: filter and tidy ingested communications (skip drafts, automated senders, internal-only threads, short meetings; reference `communications`);
+   - `matchRecords`: match communication sender/participant emails and domains against a target table's `email` and `url` fields into a many-reference column (use `attach_communications` to wire both the step and the target record's Communications timeline section).
 3. `output` names the new table. Pick a name no table has. The flow makes the table and attaches both the data flow and
    its output data type to the app; people can read it and use it in apps like any table, but only the flow changes it.
    Sensitive columns stay sensitive in the output.

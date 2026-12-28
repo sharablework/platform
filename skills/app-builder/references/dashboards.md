@@ -46,6 +46,7 @@ Summaries always run as the person looking, so they only ever count records that
    - `{kind: "form", formView, title?}`: a form on the page (used for public forms too).
    - `{kind: "tabs", tabs: [{id, label, blocks: [{span, block}]}], title?}` and `{kind: "accordion", items: [{id, label, defaultOpen?, blocks: [{span, block}]}], title?}`: organise secondary blocks without scrolling.
    - `{kind: "markdown", content}`: text; `#` headings, `-` bullets and `**bold**`.
+   - `{kind: "connections", connectors?, description?, title?}`: standard end-user connections panel letting published users connect their own accounts (Gmail, Google Meet, Salesforce, etc.).
    - `{kind: "embed", url, height?, title?}`, `{kind: "image", file, alt}`, and `{kind: "component", component, props?, title?}`.
    The page joins the app and its menu; `home: true` opens the app on it.
 

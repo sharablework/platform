@@ -39,6 +39,7 @@ export const SLACK_PAGE_BLOCK_CAPABILITIES: CapabilityMap<PageBlockKind> = {
 	actions: { level: 'unsupported', reason: 'Custom page action buttons run in the web app.' },
 	detail: { level: 'unsupported', reason: 'Master-detail split blocks require interactive row selection.' },
 	component: { level: 'unsupported', reason: 'Custom UI components run in a sandboxed web iframe.' },
+	connections: { level: 'unsupported', reason: 'Personal account connections require opening the web app.' },
 	tabs: 'full',
 	accordion: 'full',
 };
@@ -379,6 +380,7 @@ export async function evaluateDashboard(opts: {
 				case 'actions':
 				case 'detail':
 				case 'component':
+				case 'connections':
 					hasUnsupportedVisuals = true;
 					return null;
 				default:

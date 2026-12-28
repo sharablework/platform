@@ -24,6 +24,7 @@ export const DESIGNER_PAGE_BLOCK_CAPABILITIES: CapabilityMap<PageBlockKind> = {
 	actions: { level: 'unsupported', reason: 'Configured via AI assistant or Builder MCP; not yet in Floor 1 picker.' },
 	detail: { level: 'unsupported', reason: 'Configured via AI assistant or Builder MCP; not yet in Floor 1 picker.' },
 	component: { level: 'unsupported', reason: 'Custom UI components are authored via AI assistant or Builder MCP.' },
+	connections: 'full',
 	tabs: { level: 'unsupported', reason: 'Tab containers are authored via AI assistant or Builder MCP.' },
 	accordion: { level: 'unsupported', reason: 'Accordion containers are authored via AI assistant or Builder MCP.' },
 };
@@ -53,6 +54,7 @@ export const DESIGNER_LIST_MODE_CAPABILITIES: CapabilityMap<ListMode> = {
 	calendar: 'full',
 	timeline: { level: 'unsupported', reason: 'Timeline mode is configured via AI assistant or Builder MCP.' },
 	tree: { level: 'unsupported', reason: 'Tree mode is configured via AI assistant or Builder MCP.' },
+	feed: 'full',
 };
 
 /** Declared Floor 1 Designer NewFieldModal support across all 18 canonical FieldType variants. */

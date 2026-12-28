@@ -134,6 +134,8 @@ export function blockLabel(b: Block | undefined): string {
 			return 'Tabbed section';
 		case 'accordion':
 			return 'Collapsible sections';
+		case 'connections':
+			return 'Connections';
 		default:
 			return b.kind;
 	}

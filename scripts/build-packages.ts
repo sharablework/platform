@@ -43,6 +43,22 @@ export const PUBLISHABLE_PACKAGES: PublishablePackage[] = [
 	},
 	{ dir: 'packages/extension-sdk', group: 'sdks' },
 	{ dir: 'packages/cli', group: 'sdks' },
+	{
+		dir: 'packages/connector-google-gmail',
+		group: 'connectors',
+		workspaceDeps: {
+			'@sharablework/connector-sdk': 'packages/connector-sdk/dist/index.d.ts',
+			'@sharablework/metadata': 'packages/metadata/dist/index.d.ts',
+		},
+	},
+	{
+		dir: 'packages/connector-google-meet',
+		group: 'connectors',
+		workspaceDeps: {
+			'@sharablework/connector-sdk': 'packages/connector-sdk/dist/index.d.ts',
+			'@sharablework/metadata': 'packages/metadata/dist/index.d.ts',
+		},
+	},
 ];
 
 interface PkgJson {

@@ -61,6 +61,33 @@ beforeAll(() => {
 	}
 	vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
 		const url = String(input);
+		if (url.includes('/_connections')) {
+			return new Response(
+				JSON.stringify({
+					preview: false,
+					items: [
+						{
+							connector: 'google-gmail',
+							label: 'Gmail',
+							auth: 'oauth2',
+							synced: true,
+							status: 'connected',
+							connectionId: 'con_1',
+							account: 'ada@example.com',
+							sync: { status: 'healthy', state: 'Up to date', lastSuccessAt: '2026-12-25T10:00:00.000Z', tables: 1 },
+						},
+						{
+							connector: 'google-meet',
+							label: 'Google Meet',
+							auth: 'oauth2',
+							synced: true,
+							status: 'not_connected',
+						},
+					],
+				}),
+				{ status: 200, headers: { 'content-type': 'application/json' } },
+			);
+		}
 		if (url.includes('/queries/')) {
 			return new Response(JSON.stringify(SAMPLE_QUERY_RESULT), {
 				status: 200,

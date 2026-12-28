@@ -409,7 +409,15 @@ export class ConnectionsService {
 		state: string,
 		code: string,
 		redirectUri: string,
-	): Promise<{ returnTo: string; connection: string; workspaceId: string }> {
+	): Promise<{
+		returnTo: string;
+		connection: string;
+		connectionName: string;
+		connector: string;
+		workspaceId: string;
+		environment: string;
+		memberId: string;
+	}> {
 		const row = await this.db.systemWrite('connection-callback').run(async (tx) => {
 			const r = await tx.selectFrom('connection_states').selectAll().where('state', '=', state).executeTakeFirst();
 			await tx.deleteFrom('connection_states').where('state', '=', state).execute();
@@ -441,8 +449,16 @@ export class ConnectionsService {
 		const check = await auth.check({ credential, fetch: h.fetch }).catch(() => ({ status: 'ok' as const }));
 		const account = 'account' in check && check.account ? check.account : null;
 		const label = h.connector.manifest.label;
-		const id = await this.save(row, credential, account, label);
-		return { returnTo: row.return_to, connection: id, workspaceId: row.workspace_id };
+		const saved = await this.saveDetailed(row, credential, account, label);
+		return {
+			returnTo: row.return_to,
+			connection: saved.id,
+			connectionName: saved.name,
+			connector: row.connector,
+			workspaceId: row.workspace_id,
+			environment: row.environment,
+			memberId: row.member_id,
+		};
 	}
 
 	/** Keep a credential for a person: replacing their earlier one for the connector, or as a new connection. */
@@ -452,6 +468,15 @@ export class ConnectionsService {
 		account: string | null,
 		label: string,
 	): Promise<string> {
+		return (await this.saveDetailed(row, credential, account, label)).id;
+	}
+
+	private async saveDetailed(
+		row: { workspace_id: string; environment: string; member_id: string; connector: string },
+		credential: Credential,
+		account: string | null,
+		label: string,
+	): Promise<{ id: string; name: string }> {
 		const p: Principal = {
 			workspaceId: row.workspace_id,
 			environment: row.environment,
@@ -462,7 +487,7 @@ export class ConnectionsService {
 		return this.db.systemWrite('connection-save').run(async (tx) => {
 			const own = await tx
 				.selectFrom('connections')
-				.select(['id'])
+				.select(['id', 'name'])
 				.where('workspace_id', '=', row.workspace_id)
 				.where('environment', '=', row.environment)
 				.where('connector', '=', row.connector)
@@ -470,6 +495,7 @@ export class ConnectionsService {
 				.where('status', '<>', 'retired')
 				.executeTakeFirst();
 			const connectionId = own?.id ?? newId('con');
+			let connectionName = own?.name ?? row.connector;
 			const encrypted = await this.encrypt(p, connectionId, credential);
 			if (own) {
 				await tx
@@ -497,6 +523,7 @@ export class ConnectionsService {
 				const taken = new Set(names.map((n) => n.name));
 				let name = row.connector;
 				for (let i = 2; taken.has(name); i++) name = `${row.connector}_${i}`;
+				connectionName = name;
 				await tx
 					.insertInto('connections')
 					.values({
@@ -536,7 +563,7 @@ export class ConnectionsService {
 				.where('seen_at', 'is', null)
 				.where('status', '=', 'done')
 				.execute();
-			return connectionId;
+			return { id: connectionId, name: connectionName };
 		});
 	}
 
@@ -676,9 +703,14 @@ export class ConnectionsService {
 
 	/**
 	 * The connection a call uses for a table bound to `name`: the person's own connection to the same connector first,
-	 * else the named one. The credential is refreshed first when it is about to expire.
+	 * else the named one. For `userConnection: 'perUser'` in a published production app (`!opts.preview`), every signed-in
+	 * user must connect their own account rather than borrowing the builder's credential.
 	 */
-	async forTable(p: Principal, name: string): Promise<ConnectionCall> {
+	async forTable(
+		p: Principal,
+		name: string,
+		opts: { userConnection?: 'shared' | 'perUser'; preview?: boolean } = {},
+	): Promise<ConnectionCall> {
 		return this.db.asMember(p).run(async (tx) => {
 			const named = await tx
 				.selectFrom('connections')
@@ -693,6 +725,28 @@ export class ConnectionsService {
 					'forbidden',
 					`Connection '${name}' is personal and cannot be accessed by external visitors until shared.`,
 				);
+			const requireOwn = opts.userConnection === 'perUser' && !opts.preview && p.actor !== 'automation';
+			if (requireOwn) {
+				if (!p.memberId) {
+					throw new ProblemError('forbidden', `Sign in and connect ${named.connector} to view this data.`, [
+						{ path: 'connection', code: 'connection_required', message: named.connector },
+					]);
+				}
+				const own = await tx
+					.selectFrom('connections')
+					.selectAll()
+					.where('connector', '=', named.connector)
+					.where('member_id', '=', p.memberId)
+					.where('status', '<>', 'retired')
+					.executeTakeFirst();
+				if (!own) {
+					const label = this.host.connectors?.get(named.connector)?.connector.manifest.label ?? named.connector;
+					throw new ProblemError('unavailable', `Connect your ${label} account to view this data.`, [
+						{ path: 'connection', code: 'connection_required', message: named.connector },
+					]);
+				}
+				return this.prepare(tx, p, own);
+			}
 			const own =
 				p.memberId && named.member_id !== p.memberId && named.mode !== 'shared'
 					? await tx
@@ -704,6 +758,20 @@ export class ConnectionsService {
 							.executeTakeFirst()
 					: undefined;
 			return this.prepare(tx, p, own ?? named);
+		});
+	}
+
+	/** A specific named connection (used by per-connection sync streams). */
+	async byName(p: Principal, name: string): Promise<ConnectionCall> {
+		return this.db.asMember(p).run(async (tx) => {
+			const row = await tx
+				.selectFrom('connections')
+				.selectAll()
+				.where('name', '=', name)
+				.where('status', '<>', 'retired')
+				.executeTakeFirst();
+			if (!row) throw new ProblemError('unavailable', `The connection '${name}' isn't available any more.`);
+			return this.prepare(tx, p, row);
 		});
 	}
 

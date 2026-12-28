@@ -8,6 +8,7 @@ export const MODE_LABELS: Record<string, string> = {
 	calendar: 'Calendar',
 	timeline: 'Timeline',
 	tree: 'Tree',
+	feed: 'Activity feed',
 };
 
 export const TOTAL_WORDS: Record<TotalFn, string> = { sum: 'Total', avg: 'Average', min: 'Lowest', max: 'Highest' };

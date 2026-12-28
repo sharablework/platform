@@ -80,9 +80,12 @@ function bindValues(filter: Filter | undefined, table: TableDef, ctx: FilterCont
 export class LiveRecords {
 	constructor(private readonly connections: ConnectionsService) {}
 
-	private connection(p: Principal, table: TableDef): Promise<ConnectionCall> {
-		if (!table.connection) throw new ProblemError('unavailable', `${table.label} has no connection.`);
-		return this.connections.forTable(p, table.connection.connection);
+	private connection(p: Principal, ctx: Pick<RecordContext, 'table' | 'draft'>): Promise<ConnectionCall> {
+		if (!ctx.table.connection) throw new ProblemError('unavailable', `${ctx.table.label} has no connection.`);
+		return this.connections.forTable(p, ctx.table.connection.connection, {
+			userConnection: ctx.table.connection.userConnection,
+			preview: ctx.draft || p.environment !== 'production',
+		});
 	}
 
 	/**
@@ -112,7 +115,7 @@ export class LiveRecords {
 	}
 
 	async list(p: Principal, ctx: RecordContext, opts: ListOptions): Promise<ListResult> {
-		const conn = await this.connection(p, ctx.table);
+		const conn = await this.connection(p, ctx);
 		const query = conn.handle.connector.records.query;
 		if (!query) throw new ProblemError('unavailable', `${conn.handle.connector.manifest.label} can't be read live.`);
 		const { api, native, none } = this.filters(ctx, opts.filter, opts.params);
@@ -181,7 +184,7 @@ export class LiveRecords {
 	}
 
 	async get(p: Principal, ctx: RecordContext, id: string): Promise<RecordOutput> {
-		const conn = await this.connection(p, ctx.table);
+		const conn = await this.connection(p, ctx);
 		const get = conn.handle.connector.records.get;
 		if (!get) throw new ProblemError('unavailable', `${conn.handle.connector.manifest.label} can't read one record.`);
 		const fields = this.readable(ctx);
@@ -202,7 +205,7 @@ export class LiveRecords {
 
 	/** One record as the vendor has it now, every field from the connection, by native name. */
 	async current(p: Principal, ctx: RecordContext, id: string): Promise<VendorRecord | undefined> {
-		const conn = await this.connection(p, ctx.table);
+		const conn = await this.connection(p, ctx);
 		const get = conn.handle.connector.records.get;
 		if (!get) throw new ProblemError('unavailable', `${conn.handle.connector.manifest.label} can't read one record.`);
 		const [row] = await this.connections.call(p, conn, () =>
@@ -226,7 +229,7 @@ export class LiveRecords {
 		id: string | undefined,
 		values: Record<string, unknown>,
 	): Promise<string> {
-		const conn = await this.connection(p, ctx.table);
+		const conn = await this.connection(p, ctx);
 		const { connector } = conn.handle;
 		const { create, update, delete: remove } = connector.records;
 		const object = ctx.table.connection?.object as string;
@@ -268,7 +271,7 @@ export class LiveRecords {
 		params: Record<string, unknown>,
 		columns: QueryResult['columns'],
 	): Promise<{ rows: Record<string, unknown>[]; labels: QueryResult['labels'] }> {
-		const conn = await this.connection(p, ctx.table);
+		const conn = await this.connection(p, ctx);
 		const aggregate = conn.handle.connector.records.aggregate;
 		if (!aggregate)
 			throw new ProblemError(

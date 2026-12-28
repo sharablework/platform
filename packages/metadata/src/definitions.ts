@@ -47,7 +47,18 @@ export const TableDef = z.object({
 	pluralLabel: z.string().min(1),
 	description: z.string().optional(),
 	storage: StorageMode,
-	connection: z.object({ connection: z.string(), object: z.string() }).optional(),
+	connection: z
+		.object({
+			connection: z.string(),
+			object: z.string(),
+			/**
+			 * `'shared'` (default): uses the builder's named connection.
+			 * `'perUser'`: in preview uses the builder's connection for testing; in published apps each signed-in user
+			 * connects their own account (for synced communication tools like Gmail/Meet or per-user SaaS like Salesforce).
+			 */
+			userConnection: z.enum(['shared', 'perUser']).optional(),
+		})
+		.optional(),
 	fields: z.array(FieldDef),
 	capabilities: TableCapabilities,
 	sync: StreamSettings.optional(),
@@ -321,6 +332,13 @@ const LEAF_BLOCK_OPTIONS = [
 		props: z.record(z.string(), z.unknown()).optional(),
 		...BlockTitle,
 	}),
+	z.object({
+		kind: z.literal('connections'),
+		/** Optional subset of connector slugs to show; when omitted, lists every `perUser` connector used by the app. */
+		connectors: z.array(z.string().min(1)).optional(),
+		description: z.string().optional(),
+		...BlockTitle,
+	}),
 ] as const;
 
 export const LEAF_BLOCK_KINDS = [
@@ -337,6 +355,7 @@ export const LEAF_BLOCK_KINDS = [
 	'actions',
 	'detail',
 	'component',
+	'connections',
 ] as const;
 export type LeafBlockKind = (typeof LEAF_BLOCK_KINDS)[number];
 
@@ -420,7 +439,7 @@ export const ListHeaderAction = z
 	.strict();
 export type ListHeaderAction = z.infer<typeof ListHeaderAction>;
 
-export const LIST_MODES = ['table', 'cards', 'board', 'calendar', 'timeline', 'tree'] as const;
+export const LIST_MODES = ['table', 'cards', 'board', 'calendar', 'timeline', 'tree', 'feed'] as const;
 export const ListMode = z.enum(LIST_MODES);
 export type ListMode = z.infer<typeof ListMode>;
 const SortSpec = z.object({ field: z.string(), direction: z.enum(['asc', 'desc']) });
@@ -501,6 +520,16 @@ export const ListViewDef = z.object({
 		.optional(),
 	/** Hierarchical tree view over a self-referencing parent `reference` field. */
 	tree: z.object({ parentField: z.string() }).optional(),
+	/** Reverse-chronological activity timeline (ideal for emails, meeting notes, and communication feeds). */
+	feed: z
+		.object({
+			dateField: z.string(),
+			kindField: z.string().optional(),
+			bodyField: z.string().optional(),
+			actorField: z.string().optional(),
+			metaFields: z.array(z.string()).optional(),
+		})
+		.optional(),
 	pageSize: z.number().int().min(1).max(500).optional(),
 	headerActions: z.array(ListHeaderAction).optional(),
 	rowActions: z.array(ActionRef).optional(),
@@ -922,6 +951,10 @@ export type FunctionDef = z.infer<typeof FunctionDef>;
 // Pipelines (§13.3): read tables, transform the rows in declared steps, and keep an output table.
 // ---------------------------------------------------------------------------------------------
 
+export const PIPELINE_KINDS = ['standard', 'communications'] as const;
+export const PipelineKind = z.enum(PIPELINE_KINDS);
+export type PipelineKind = z.infer<typeof PipelineKind>;
+
 export const PIPELINE_STEP_KINDS = [
 	'normalise',
 	'filter',
@@ -930,6 +963,8 @@ export const PIPELINE_STEP_KINDS = [
 	'aggregate',
 	'function',
 	'mask',
+	'ingestPolicy',
+	'matchRecords',
 ] as const;
 export type PipelineStepKind = (typeof PIPELINE_STEP_KINDS)[number];
 
@@ -984,6 +1019,53 @@ export const PipelineStep = z.discriminatedUnion('step', [
 		step: z.literal('mask'),
 		columns: z.array(z.object({ column: z.string(), strategy: z.enum(['full', 'partial', 'hash']) })).min(1),
 	}),
+	/** Filter and tidy ingested communications (emails, meeting notes): skip drafts, automated senders, internal-only, etc. */
+	z.object({
+		step: z.literal('ingestPolicy'),
+		channel: z.enum(['email', 'transcription', 'communications']),
+		fields: z.object({
+			from: z.string().optional(),
+			participants: z.string().min(1),
+			domains: z.string().optional(),
+			subject: z.string().optional(),
+			durationMinutes: z.string().optional(),
+			signals: z.string().optional(),
+			kind: z.string().optional(),
+		}),
+		internalDomains: z.array(z.string().min(1)).optional(),
+		rules: z
+			.object({
+				skipDrafts: z.boolean().optional(),
+				skipAutomated: z.boolean().optional(),
+				skipInternalOnly: z.boolean().optional(),
+				skipShortMinutes: z.number().int().min(0).optional(),
+				skipInternalTitles: z.boolean().optional(),
+				excludeDomains: z.array(z.string().min(1)).optional(),
+				includeDomains: z.array(z.string().min(1)).optional(),
+				excludeEmails: z.array(z.string().min(1)).optional(),
+				mode: z.enum(['live', 'shadow']).optional(),
+			})
+			.optional(),
+		/** Optional column populated with extracted external non-free-mail domains (`multiSelect`). */
+		extractDomainsTo: ApiName.optional(),
+	}),
+	/** Match communication emails/domains against a target table's email/URL fields into a `reference` (`cardinality: 'many'`) column. */
+	z.object({
+		step: z.literal('matchRecords'),
+		targetTable: z.string().min(1),
+		to: ApiName,
+		label: z.string().optional(),
+		fromEmails: z.array(z.string().min(1)).optional(),
+		fromDomains: z.array(z.string().min(1)).optional(),
+		/** Explicit email/url/text fields on `targetTable`. When omitted, auto-discovers all `email` and `url` fields. */
+		targetFields: z.array(z.string().min(1)).optional(),
+		matchBy: z
+			.array(z.enum(['email', 'domain']))
+			.min(1)
+			.optional(),
+		ignoreDomains: z.array(z.string().min(1)).optional(),
+		onlyMatched: z.boolean().optional(),
+	}),
 ]);
 export type PipelineStep = z.infer<typeof PipelineStep>;
 
@@ -992,6 +1074,8 @@ export const PipelineDef = z.object({
 	name: ApiName,
 	label: z.string().min(1),
 	description: z.string().optional(),
+	/** `'standard'` (default) or `'communications'` (email & meeting-note ingestion). */
+	kind: PipelineKind.optional(),
 	/** The native table the pipeline keeps: made and changed by the pipeline, read-only to people. */
 	output: ApiName,
 	sources: z

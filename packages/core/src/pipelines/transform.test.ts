@@ -111,4 +111,175 @@ describe('pipeline steps', () => {
 		expect(maskWith('ada@x.io', 'hash')).toBe(maskWith('ada@x.io', 'hash'));
 		expect(maskWith('ada@x.io', 'hash')).toMatch(/^#[0-9a-f]{12}$/);
 	});
+
+	it('filters communications with ingestPolicy (live & shadow modes)', () => {
+		const commsRows = [
+			row('gmail', '1', {
+				channel: 'email',
+				subject: 'Bridge Steel Delivery',
+				from_email: 'jane@acme-builders.co.uk',
+				participant_emails: ['jane@acme-builders.co.uk', 'ada@myco.com'],
+				signals: { isDraft: false, isAutomated: false },
+			}),
+			row('gmail', '2', {
+				channel: 'email',
+				subject: 'Team Lunch',
+				from_email: 'ben@myco.com',
+				participant_emails: ['ben@myco.com', 'ada@myco.com'],
+				signals: { isDraft: false, isAutomated: false },
+			}),
+			row('gmail', '3', {
+				channel: 'email',
+				subject: 'Weekly Digest',
+				from_email: 'no-reply@news.vendor.com',
+				participant_emails: ['no-reply@news.vendor.com', 'ada@myco.com'],
+				signals: { hasListUnsubscribe: true },
+			}),
+		];
+
+		const live = runSteps(
+			{
+				sources,
+				steps: [
+					{
+						step: 'ingestPolicy',
+						channel: 'communications',
+						fields: {
+							from: 'from_email',
+							participants: 'participant_emails',
+							subject: 'subject',
+							signals: 'signals',
+							kind: 'channel',
+						},
+						internalDomains: ['myco.com'],
+						rules: { skipDrafts: true, skipAutomated: true, skipInternalOnly: true, mode: 'live' },
+						extractDomainsTo: 'external_domains',
+					},
+				],
+			},
+			commsRows,
+			{},
+		);
+		expect(live).toHaveLength(1);
+		expect(live[0].values.subject).toBe('Bridge Steel Delivery');
+		expect(live[0].values.external_domains).toEqual(['acme-builders.co.uk']);
+
+		const shadow = runSteps(
+			{
+				sources,
+				steps: [
+					{
+						step: 'ingestPolicy',
+						channel: 'communications',
+						fields: {
+							from: 'from_email',
+							participants: 'participant_emails',
+							subject: 'subject',
+							signals: 'signals',
+							kind: 'channel',
+						},
+						internalDomains: ['myco.com'],
+						rules: { skipDrafts: true, skipAutomated: true, skipInternalOnly: true, mode: 'shadow' },
+					},
+				],
+			},
+			commsRows,
+			{},
+		);
+		expect(shadow).toHaveLength(3);
+		expect(shadow.map((r) => [r.values.policy_decision, r.values.policy_reason])).toEqual([
+			['ingest', 'matched_policy'],
+			['skip', 'internal_only'],
+			['skip', 'automated_sender'],
+		]);
+	});
+
+	it('attaches communications to target records by URL domain and exact email while guarding free-mail domains', () => {
+		const projectsTable = {
+			id: 'tbl_projects',
+			name: 'projects',
+			label: 'Project',
+			pluralLabel: 'Projects',
+			storage: 'native' as const,
+			capabilities: { create: true, update: true, delete: true, query: true, aggregate: true },
+			fields: [
+				{ id: 'fld_name', name: 'name', label: 'Name', type: 'text' as const },
+				{ id: 'fld_url', name: 'contractor_url', label: 'Contractor website', type: 'url' as const },
+				{ id: 'fld_email', name: 'contractor_email', label: 'Contractor email', type: 'email' as const },
+			],
+		} as never;
+
+		const targets = new Map([
+			[
+				'projects',
+				{
+					table: projectsTable,
+					records: [
+						{
+							id: 'rec_bridge',
+							display: 'Bridge Renovation',
+							values: {
+								name: 'Bridge Renovation',
+								contractor_url: 'https://www.acme-builders.co.uk/services',
+								contractor_email: null,
+							},
+						},
+						{
+							id: 'rec_loft',
+							display: 'Loft Conversion',
+							values: {
+								name: 'Loft Conversion',
+								contractor_url: null,
+								contractor_email: 'solo.builder@gmail.com',
+							},
+						},
+					],
+				},
+			],
+		]);
+
+		const out = runSteps(
+			{
+				sources,
+				steps: [
+					{
+						step: 'matchRecords',
+						targetTable: 'projects',
+						to: 'projects',
+						fromEmails: ['from_email', 'participant_emails'],
+						fromDomains: ['participant_domains'],
+						matchBy: ['email', 'domain'],
+						ignoreDomains: ['myco.com'],
+					},
+				],
+			},
+			[
+				row('gmail', '1', {
+					subject: 'Steel schedule',
+					from_email: 'jane@mail.acme-builders.co.uk',
+					participant_emails: ['jane@mail.acme-builders.co.uk', 'ada@myco.com'],
+					participant_domains: ['acme-builders.co.uk'],
+				}),
+				row('gmail', '2', {
+					subject: 'Loft quote',
+					from_email: 'solo.builder@gmail.com',
+					participant_emails: ['solo.builder@gmail.com', 'ada@myco.com'],
+					participant_domains: [],
+				}),
+				row('gmail', '3', {
+					subject: 'Unrelated gmail person',
+					from_email: 'random.person@gmail.com',
+					participant_emails: ['random.person@gmail.com', 'ada@myco.com'],
+					participant_domains: [],
+				}),
+			],
+			{},
+			targets,
+		);
+
+		expect(out[0].values.projects).toEqual([{ id: 'rec_bridge', display: 'Bridge Renovation' }]);
+		expect(out[1].values.projects).toEqual([{ id: 'rec_loft', display: 'Loft Conversion' }]);
+		// Free-mail domain `gmail.com` MUST NOT falsely match Loft Conversion
+		expect(out[2].values.projects).toEqual([]);
+	});
 });

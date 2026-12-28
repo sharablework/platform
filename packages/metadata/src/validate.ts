@@ -780,6 +780,22 @@ export function validateView(view: ViewDef, ctx: DefinitionContext): PathError[]
 				}
 			}
 		}
+		if (view.modes.includes('feed')) {
+			if (!view.feed) errors.push({ path: 'feed', code: 'missing', message: 'A feed timeline needs a date field.' });
+			else {
+				need('feed.dateField', view.feed.dateField);
+				const df = byName.get(view.feed.dateField);
+				if (df && !['date', 'datetime'].includes(df.type)) {
+					errors.push({ path: 'feed.dateField', code: 'invalid', message: `'${df.label}' is not a date.` });
+				}
+				if (view.feed.kindField) need('feed.kindField', view.feed.kindField);
+				if (view.feed.bodyField) need('feed.bodyField', view.feed.bodyField);
+				if (view.feed.actorField) need('feed.actorField', view.feed.actorField);
+				view.feed.metaFields?.forEach((mf, mi) => {
+					need(`feed.metaFields.${mi}`, mf);
+				});
+			}
+		}
 		for (const key of ['detailView', 'formView'] as const) {
 			const n = view.open?.[key];
 			if (n && !ctx.view(n))

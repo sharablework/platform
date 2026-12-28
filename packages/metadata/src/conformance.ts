@@ -399,6 +399,15 @@ export const PAGE_BLOCK_CONFORMANCE = {
 		valid: { kind: 'component', component: 'summary_card', title: 'Custom widget' },
 		invalid: { kind: 'component', component: 'missing_component' },
 	},
+	connections: {
+		valid: {
+			kind: 'connections',
+			title: 'Your connected accounts',
+			description: 'Connect your email and meeting notes to sync automatically.',
+			connectors: ['google-gmail', 'google-meet'],
+		},
+		invalid: { kind: 'connections', connectors: [''] },
+	},
 	tabs: {
 		valid: {
 			kind: 'tabs',
@@ -545,6 +554,19 @@ export const LIST_MODE_CONFORMANCE = {
 	tree: {
 		valid: { ...baseListView('tree'), tree: { parentField: 'parent' } },
 		invalid: { ...baseListView('tree'), tree: { parentField: 'title' } },
+	},
+	feed: {
+		valid: {
+			...baseListView('feed'),
+			feed: {
+				dateField: 'updated_ts',
+				kindField: 'stage',
+				bodyField: 'notes',
+				actorField: 'email',
+				metaFields: ['region'],
+			},
+		},
+		invalid: { ...baseListView('feed'), feed: { dateField: 'title' } },
 	},
 } as const satisfies Record<ListMode, ListModeConformanceCase>;
 
@@ -712,6 +734,28 @@ export const PIPELINE_STEP_CONFORMANCE = {
 	mask: {
 		valid: { step: 'mask', columns: [{ column: 'email', strategy: 'partial' }] },
 		invalid: { step: 'mask', columns: [] },
+	},
+	ingestPolicy: {
+		valid: {
+			step: 'ingestPolicy',
+			channel: 'communications',
+			fields: { from: 'email', participants: 'email', subject: 'title' },
+			internalDomains: ['example.com'],
+			rules: { skipDrafts: true, skipAutomated: true, skipInternalOnly: true, mode: 'live' },
+			extractDomainsTo: 'matched_domains',
+		},
+		invalid: { step: 'ingestPolicy', channel: 'email', fields: { participants: '' } },
+	},
+	matchRecords: {
+		valid: {
+			step: 'matchRecords',
+			targetTable: 'item',
+			to: 'matched_items',
+			label: 'Matched items',
+			fromEmails: ['email'],
+			matchBy: ['email', 'domain'],
+		},
+		invalid: { step: 'matchRecords', targetTable: '', to: 'matched_items' },
 	},
 } as const satisfies Record<PipelineStepKind, { valid: PipelineStep; invalid: unknown }>;
 

@@ -5,7 +5,20 @@
  */
 import { createHash } from 'node:crypto';
 import { isEmptyValue } from '@sharablework/expressions';
-import { type FilterContext, matchesFilter, type PipelineDef, type PipelineStep } from '@sharablework/metadata';
+import {
+	type CommunicationSignals,
+	evaluateIngestPolicy,
+	extractDomainFromUrl,
+	extractDomains,
+	extractEmails,
+	type FilterContext,
+	FREE_MAIL_DOMAINS,
+	matchesFilter,
+	type PipelineDef,
+	type PipelineStep,
+	registrableDomain,
+	type TableDef,
+} from '@sharablework/metadata';
 
 export interface PipelineRow {
 	/** Which output record this row becomes. */
@@ -14,6 +27,14 @@ export interface PipelineRow {
 	source: string;
 	values: Record<string, unknown>;
 }
+
+export interface MatchTargetRecord {
+	id: string;
+	display: string;
+	values: Record<string, unknown>;
+}
+
+export type MatchTargetsMap = Map<string, { table: TableDef; records: MatchTargetRecord[] }>;
 
 const json = (v: unknown) => JSON.stringify(v ?? null);
 const keyOf = (r: PipelineRow, cols: string[]) => json(cols.map((c) => r.values[c] ?? null));
@@ -76,6 +97,7 @@ export function runSteps(
 	def: Pick<PipelineDef, 'sources' | 'steps'>,
 	start: PipelineRow[],
 	ctx: FilterContext,
+	targets?: MatchTargetsMap,
 ): PipelineRow[] {
 	let rows = start;
 	for (const step of def.steps ?? []) {
@@ -136,6 +158,123 @@ export function runSteps(
 					return { ...r, values };
 				});
 				break;
+			case 'ingestPolicy': {
+				const mode = step.rules?.mode ?? 'live';
+				const kept: PipelineRow[] = [];
+				for (const r of rows) {
+					const rawSignals = step.fields.signals ? r.values[step.fields.signals] : undefined;
+					const signals =
+						rawSignals && typeof rawSignals === 'object' && !Array.isArray(rawSignals)
+							? (rawSignals as CommunicationSignals)
+							: undefined;
+					const evalResult = evaluateIngestPolicy({
+						channel: step.channel,
+						rowKind: step.fields.kind ? String(r.values[step.fields.kind] ?? '') : undefined,
+						from: step.fields.from ? r.values[step.fields.from] : undefined,
+						participants: r.values[step.fields.participants],
+						domains: step.fields.domains ? r.values[step.fields.domains] : undefined,
+						subject: step.fields.subject ? r.values[step.fields.subject] : undefined,
+						durationMinutes: step.fields.durationMinutes ? r.values[step.fields.durationMinutes] : undefined,
+						signals,
+						internalDomains: step.internalDomains,
+						rules: step.rules,
+					});
+					if (mode === 'live' && evalResult.decision === 'skip') continue;
+					const values = { ...r.values };
+					if (step.extractDomainsTo) values[step.extractDomainsTo] = evalResult.domains;
+					if (mode === 'shadow') {
+						values.policy_decision = evalResult.decision;
+						values.policy_reason = evalResult.reason;
+					}
+					kept.push({ ...r, values });
+				}
+				rows = kept;
+				break;
+			}
+			case 'matchRecords': {
+				const target = targets?.get(step.targetTable);
+				const matchBy = new Set(step.matchBy ?? ['email', 'domain']);
+				const ignoreDomains = new Set<string>([
+					...FREE_MAIL_DOMAINS,
+					...(step.ignoreDomains ?? []).map((d) => registrableDomain(d) ?? d.trim().toLowerCase()).filter(Boolean),
+				]);
+
+				const byEmail = new Map<string, { id: string; display: string }[]>();
+				const byDomain = new Map<string, { id: string; display: string }[]>();
+				const addHit = (
+					map: Map<string, { id: string; display: string }[]>,
+					k: string,
+					ref: { id: string; display: string },
+				) => {
+					const list = map.get(k);
+					if (list) {
+						if (!list.some((x) => x.id === ref.id)) list.push(ref);
+					} else {
+						map.set(k, [ref]);
+					}
+				};
+
+				if (target) {
+					const targetFields = step.targetFields?.length
+						? target.table.fields.filter((f) => step.targetFields?.includes(f.name))
+						: target.table.fields.filter((f) => f.type === 'email' || f.type === 'url');
+
+					for (const rec of target.records) {
+						const ref = { id: rec.id, display: rec.display };
+						for (const f of targetFields) {
+							const raw = rec.values[f.name];
+							if (raw === null || raw === undefined || raw === '') continue;
+							if (matchBy.has('email')) {
+								for (const em of extractEmails(raw)) addHit(byEmail, em, ref);
+							}
+							if (matchBy.has('domain')) {
+								const emails = extractEmails(raw);
+								if (emails.length) {
+									for (const em of emails) {
+										const d = extractDomainFromUrl(em, ignoreDomains);
+										if (d) addHit(byDomain, d, ref);
+									}
+								} else {
+									const d = extractDomainFromUrl(raw, ignoreDomains);
+									if (d) addHit(byDomain, d, ref);
+								}
+							}
+						}
+					}
+				}
+
+				const out: PipelineRow[] = [];
+				for (const r of rows) {
+					const matched = new Map<string, { id: string; display: string }>();
+					if (matchBy.has('email') && step.fromEmails?.length) {
+						for (const col of step.fromEmails) {
+							for (const em of extractEmails(r.values[col])) {
+								for (const hit of byEmail.get(em) ?? []) matched.set(hit.id, hit);
+							}
+						}
+					}
+					if (matchBy.has('domain')) {
+						const doms = new Set<string>();
+						for (const col of step.fromDomains ?? []) {
+							for (const d of extractDomains(r.values[col], ignoreDomains)) doms.add(d);
+						}
+						for (const col of step.fromEmails ?? []) {
+							for (const d of extractDomains(r.values[col], ignoreDomains)) doms.add(d);
+						}
+						for (const d of doms) {
+							for (const hit of byDomain.get(d) ?? []) matched.set(hit.id, hit);
+						}
+					}
+					const refs = [...matched.values()].sort((a, b) => a.id.localeCompare(b.id));
+					if (step.onlyMatched && refs.length === 0) continue;
+					out.push({
+						...r,
+						values: { ...r.values, [step.to]: refs },
+					});
+				}
+				rows = out;
+				break;
+			}
 		}
 	}
 	return rows;

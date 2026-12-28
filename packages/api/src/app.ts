@@ -266,6 +266,21 @@ export function createApp(
 		}
 		try {
 			const r = await core.connections.finish(state, c.req.query('code') ?? '', connectionCallback);
+			// Kick off any `perUser` synced streams matching this newly connected connector right away.
+			await core.streams
+				.startedForConnection(
+					{
+						workspaceId: r.workspaceId,
+						environment: r.environment,
+						memberId: r.memberId,
+						workspaceRole: 'member',
+						appRoles: [],
+						actor: 'user',
+					},
+					r.connector,
+					r.connectionName,
+				)
+				.catch(() => undefined);
 			return back(r.returnTo, { connected: r.connection });
 		} catch (e) {
 			return back(returnTo, {
@@ -274,11 +289,19 @@ export function createApp(
 		}
 	});
 	// Locally, the fake Google's and Airtable's sign-in pages agree at once too.
-	for (const [flag, path] of [
-		['SHARABLE_FAKE_GOOGLE_SHEETS', `${FAKE_GOOGLE_PATH}/o/oauth2/v2/auth`],
-		['SHARABLE_FAKE_AIRTABLE', `${FAKE_AIRTABLE_PATH}/oauth2/v1/authorize`],
+	const fakeGoogleOn =
+		(process.env.SHARABLE_FAKE_GOOGLE_SHEETS === '1' ||
+			process.env.SHARABLE_FAKE_GOOGLE_GMAIL === '1' ||
+			process.env.SHARABLE_FAKE_GOOGLE_MEET === '1') &&
+		process.env.SHARABLE_HOST !== 'cloud';
+	for (const [enabled, path] of [
+		[fakeGoogleOn, `${FAKE_GOOGLE_PATH}/o/oauth2/v2/auth`],
+		[
+			process.env.SHARABLE_FAKE_AIRTABLE === '1' && process.env.SHARABLE_HOST !== 'cloud',
+			`${FAKE_AIRTABLE_PATH}/oauth2/v1/authorize`,
+		],
 	] as const)
-		if (process.env[flag] === '1' && process.env.SHARABLE_HOST !== 'cloud')
+		if (enabled)
 			app.get(path, (c) => {
 				const to = new URL(c.req.query('redirect_uri') ?? '');
 				if (to.origin !== new URL(urls.api).origin) throw new ProblemError('badRequest', 'Unknown redirect.');
@@ -1327,6 +1350,30 @@ export function createApp(
 	admin.post('/apps/:app/pipelines/:name/run', async (c) =>
 		c.json(await core.pipelines.runNow(c.get('principal'), c.req.param('name')), 202),
 	);
+	admin.post('/apps/:app/pipelines/:name/attach', async (c) => {
+		const b = await jsonBody(c);
+		return c.json(
+			await core.pipelines.attachTarget(
+				c.get('principal'),
+				{
+					app: c.req.param('app'),
+					pipeline: c.req.param('name'),
+					targetTable: String(b.targetTable ?? ''),
+					...(Array.isArray(b.targetFields) ? { targetFields: b.targetFields.map(String) } : {}),
+					...(Array.isArray(b.matchBy) ? { matchBy: b.matchBy as ('email' | 'domain')[] } : {}),
+					...(Array.isArray(b.ignoreDomains) ? { ignoreDomains: b.ignoreDomains.map(String) } : {}),
+					...(typeof b.columnName === 'string' && b.columnName.trim() ? { columnName: b.columnName.trim() } : {}),
+					...(typeof b.onlyMatched === 'boolean' ? { onlyMatched: b.onlyMatched } : {}),
+					...(typeof b.addDetailSection === 'boolean' ? { addDetailSection: b.addDetailSection } : {}),
+					...(typeof b.sectionLabel === 'string' && b.sectionLabel.trim()
+						? { sectionLabel: b.sectionLabel.trim() }
+						: {}),
+					...(b.viewMode === 'feed' || b.viewMode === 'table' ? { viewMode: b.viewMode } : {}),
+				},
+				{ origin: origin(c) },
+			),
+		);
+	});
 	admin.get('/pipelines', async (c) =>
 		c.json({ items: await core.pipelines.list(c.get('principal'), { app: c.req.query('app') || undefined }) }),
 	);
@@ -1877,6 +1924,91 @@ export function createApp(
 		});
 		return r;
 	};
+	const userConnectionRoutes = (draft: boolean) => {
+		const r = new Hono<Env>();
+		r.get('/', async (c) => {
+			const p = c.get('principal');
+			const appSlug = c.req.param('app') ?? '';
+			const { connectors, syncedConnectors } = await core.apps.userConnectorSlugs(p, appSlug, { draft });
+			const availableAll = await core.connections.availableFor(p);
+			const mineAll = (await core.connections.list(p)).filter((item) => item.mine);
+			const syncedSet = new Set(syncedConnectors);
+			const preview = draft || p.environment !== 'production';
+			const items = await Promise.all(
+				connectors.map(async (slug) => {
+					const meta = availableAll.find((a) => a.name === slug);
+					const mine = mineAll.find((m) => m.connector === slug);
+					const sync = mine && syncedSet.has(slug) ? await core.streams.statusForConnection(p, mine.name) : undefined;
+					return {
+						connector: slug,
+						label: meta?.label ?? slug,
+						auth: meta?.auth ?? 'oauth2',
+						...(meta?.brand ? { brand: meta.brand } : {}),
+						...(meta?.connectOptions ? { connectOptions: meta.connectOptions } : {}),
+						...(meta?.site ? { site: meta.site } : {}),
+						...(meta?.help ? { help: meta.help } : {}),
+						synced: syncedSet.has(slug),
+						status: mine ? (mine.status === 'active' ? 'connected' : 'needs_reconnect') : 'not_connected',
+						...(mine ? { connectionId: mine.id, connectionName: mine.name, account: mine.account } : {}),
+						...(sync ? { sync } : {}),
+						...(preview ? { inPreviewUsingBuilderConnection: true } : {}),
+					};
+				}),
+			);
+			return c.json({ preview, items });
+		});
+		r.post('/start', async (c) => {
+			const p = c.get('principal');
+			if (!p.memberId) throw new ProblemError('forbidden', 'Sign in to connect your account.');
+			const appSlug = c.req.param('app') ?? '';
+			const body = await jsonBody(c);
+			const connector = String(body.connector ?? '');
+			const { connectors } = await core.apps.userConnectorSlugs(p, appSlug, { draft });
+			if (connectors.length && !connectors.includes(connector)) {
+				throw new ProblemError('forbidden', `This app does not expose '${connector}' for user connections.`);
+			}
+			await assertCanConnect(core.db, p.workspaceId, connector, billing.enabled);
+			const options =
+				body.options && typeof body.options === 'object' && !Array.isArray(body.options)
+					? (body.options as Record<string, unknown>)
+					: undefined;
+			if (body.noAuth === true) {
+				return c.json({ connection: await core.connections.connectWithoutAuth(p, connector) });
+			}
+			if (typeof body.apiKey === 'string') {
+				const id = await core.connections.connectWithKey(
+					p,
+					connector,
+					body.apiKey,
+					typeof body.site === 'string' ? body.site : undefined,
+					options,
+				);
+				return c.json({ connection: id });
+			}
+			const returnTo = typeof body.returnTo === 'string' && body.returnTo.startsWith('/') ? body.returnTo : '/';
+			const url = await core.connections.start(p, connector, {
+				redirectUri: connectionCallback,
+				returnTo,
+				...(typeof body.site === 'string' ? { site: body.site } : {}),
+				...(options ? { options } : {}),
+			});
+			return c.json({ url });
+		});
+		r.delete('/:id', async (c) => {
+			await core.connections.remove(c.get('principal'), c.req.param('id'));
+			return c.body(null, 204);
+		});
+		r.post('/:id/sync', async (c) => {
+			const p = c.get('principal');
+			const id = c.req.param('id');
+			const mine = (await core.connections.list(p)).find((m) => m.id === id && m.mine);
+			if (!mine) throw new ProblemError('notFound', 'Connection not found.');
+			const res = await core.streams.startedForConnection(p, mine.connector, mine.name);
+			return c.json(res);
+		});
+		return r;
+	};
+	ws.route('/apps/:app/v1/_connections', userConnectionRoutes(false));
 	ws.route('/apps/:app/v1/_exports', exportRoutes(false));
 	ws.route(
 		'/apps/:app/v1',
@@ -1900,6 +2032,7 @@ export function createApp(
 		if (as) c.set('principal', await core.apps.previewAs(c.get('principal'), c.req.param('app') ?? '', as));
 		await next();
 	});
+	ws.route('/apps/:app/preview/v1/_connections', userConnectionRoutes(true));
 	ws.route('/apps/:app/preview/v1/_exports', exportRoutes(true));
 	ws.route('/apps/:app/preview/v1/_files', recordFileRoutes(true));
 	ws.post('/apps/:app/preview/v1/_actions/:name', runAction(true));
