@@ -12,6 +12,7 @@ export default defineConfig({
 	build: {
 		outDir: 'dist/component-runtime',
 		emptyOutDir: true,
+		copyPublicDir: false,
 		cssCodeSplit: false,
 		minify: 'esbuild',
 		lib: {

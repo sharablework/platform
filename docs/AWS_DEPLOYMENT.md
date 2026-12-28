@@ -365,6 +365,7 @@ aws s3 sync packages/web/dist "s3://${WEB_BUCKET}" \
   --region "$AWS_REGION" \
   --delete \
   --exclude "index.html" \
+  --exclude "favicon.ico" \
   --exclude "component-runtime/*" \
   --cache-control "public, max-age=31536000, immutable"
 
@@ -374,6 +375,11 @@ aws s3 sync packages/web/dist/component-runtime "s3://${WEB_BUCKET}/component-ru
   --delete \
   --cache-control "no-cache"
 
+aws s3 cp packages/web/dist/favicon.ico "s3://${WEB_BUCKET}/favicon.ico" \
+  --region "$AWS_REGION" \
+  --content-type "image/x-icon" \
+  --cache-control "public, max-age=86400"
+
 aws s3 cp packages/web/dist/index.html "s3://${WEB_BUCKET}/index.html" \
   --region "$AWS_REGION" \
   --cache-control "no-cache"
@@ -381,7 +387,7 @@ aws s3 cp packages/web/dist/index.html "s3://${WEB_BUCKET}/index.html" \
 # 3. Invalidate CloudFront entrypoints
 aws cloudfront create-invalidation \
   --distribution-id "$DIST_ID" \
-  --paths "/index.html" "/component-runtime/*"
+  --paths "/index.html" "/favicon.ico" "/component-runtime/*"
 ```
 
 *(If `enable_site_domains = true`, also invalidate the customer sites CloudFront distribution.)*

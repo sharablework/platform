@@ -16,7 +16,6 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import { App } from './App.tsx';
 import { studioTheme } from './brand/mantine.ts';
-import iconUrl from './brand/sharable-icon.svg?url';
 import { installDiagnosticsCapture } from './studio/diagnostics.ts';
 
 installDiagnosticsCapture();
@@ -25,13 +24,6 @@ const theme = createTheme(studioTheme);
 
 // Load Plus Jakarta Sans for Golden Hour display headings in the Studio (never loaded by shared apps).
 loadFont('plus-jakarta');
-
-// The brand's icon in the tab, for the Studio and admin pages only: shared apps keep their own.
-const icon = document.createElement('link');
-icon.rel = 'icon';
-icon.type = 'image/svg+xml';
-icon.href = iconUrl;
-document.head.append(icon);
 
 const queryClient = new QueryClient({
 	defaultOptions: {
