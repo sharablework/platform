@@ -37,3 +37,9 @@ That created four mismatches with the rest of Sharable's app-first model:
 4. **Phased Inspect replay:**
    - **Phase 1 (this change):** Full app ownership, 3-mode Library sharing, fixed Floor 3 visibility, wires, `shared`/`usedBy` badges, failure warnings, in-place configuration, and Admin cleanup.
    - **Phase 2 (future):** Emit `record_trails` from `PipelinesService.run` and queue steps on source-table writes so pipeline executions render animated Floor 3 flow lines and activity pills in 3D Inspect replay.
+
+## Amendment — 2026-12-28 (Admin tooling for Data flows & Communications + dependency-validated Unshare)
+
+- Data flows and Communications (Emails via Gmail and Transcriptions via Google Meet) remain **app-owned by default** with 3D Inspect as their in-app view, while regaining dedicated management sections in Workspace Admin (**Admin → Data flows** and **Admin → Communications** with Emails & Transcriptions tabs) mirroring **Admin → Tables**.
+- Makers and admins can create Tables, Data flows, Email flows, and Transcription flows either associated with an app or **independently and shared immediately to the Library** for all future apps.
+- Shared assets in the Library can now be **unshared** (`POST /assets/:asset/unshare`, `unshare_asset` MCP tool, and UI controls in Tables, Data flows, Communications, and Library) with a read-only dependency preflight (`GET /assets/:asset/unshare-plan`) that blocks unsharing whenever another app (draft or live), another shared Library asset, or an organisation library publication depends on the asset.

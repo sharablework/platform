@@ -1,8 +1,9 @@
 # Data flows (pipelines)
 
-A data flow belongs to an app, makes a table from other tables, and keeps it up to date. People call them **data
-flows**; the tools call them pipelines. Makers see and manage them on Floor 3 (Data Storage) inside **Inspect**, and can
-share them to the Library just like tables. Use one when the person wants:
+A data flow normally belongs to an app, makes a table from other tables, and keeps it up to date. People call them
+**data flows**; the tools call them pipelines. Makers see and manage app-owned flows on Floor 3 (Data Storage) inside
+**Inspect**, and workspace admins can also create, share, unshare, and manage flows (standalone or app-owned) under
+**Admin → Data flows**. Use one when the person wants:
 - one clean list built from messy or duplicated data (tidy emails and phone numbers, then remove duplicates);
 - one list from two systems, matched on a key (`combine`): for example customers from Salesforce and the shop;
 - totals another app or dashboard shares (`aggregate`), kept up to date without anyone recalculating;
@@ -13,7 +14,7 @@ For one app's own totals, a summary (`upsert_query`) is simpler: it needs no new
 How to make one:
 1. The sources are tables in Sharable: native ones, or copied (synced) ones. A table read live can't be a source;
    offer to switch it to copied (`install_table` with `storage: 'synced'`).
-2. `create_pipeline` with **`app`** (the owning app slug) and `sources`. Each source names its fields and what they're
+2. `create_pipeline` with **`app`** (the owning app slug — or omit `app` and pass `share` to create an independent shared flow in the Library) and `sources`. Each source names its fields and what they're
    called in the flow (`columns: [{from, to}]`). Columns with the same `to` from two sources stack together. Then add
    `steps`, in order:
    - `normalise`: trim spaces, change case, lower-case email domains, phone numbers in international form;
@@ -40,6 +41,8 @@ Offer the person one of three clean presets (never mix and match):
 - `mode: "full"` — **Sources, data flow & output**: shares the source tables, flow, and output together as one reusable
   Library bundle.
 Another app adds a shared data flow with `use_asset(app, "pipeline:<name>")`, which also scaffolds views for its output.
+Use `unshare_asset("pipeline:<name>")` to remove a flow from the Library when no other app depends on it (blocked by
+metadata validation if any other app or shared asset uses it).
 
 Tell the person in words what the flow does: "Every time a contact changes, Sharable tidies the emails, removes
 duplicates and keeps the Contact directory table up to date." Never show them the steps as JSON.

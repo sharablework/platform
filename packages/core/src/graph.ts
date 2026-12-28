@@ -7,9 +7,11 @@
  */
 import {
 	type AppDef,
+	type Block,
 	type DefinitionKind,
 	MEMBER_TARGET,
 	type NavItem,
+	type PageActionTarget,
 	ProblemError,
 	type WorkflowStep,
 } from '@sharablework/metadata';
@@ -64,6 +66,38 @@ function stepRecordTypes(steps: WorkflowStep[] | undefined, out: Set<AssetKey>):
 	}
 }
 
+function pageActionDeps(target: PageActionTarget | undefined, out: Set<AssetKey>): void {
+	if (!target) return;
+	if (target.kind === 'view') out.add(assetKey('view', target.view));
+	else if (target.kind === 'page') out.add(assetKey('page', target.page));
+	else if (target.kind === 'create') out.add(assetKey('recordType', target.recordType));
+	else if (target.kind === 'action') out.add(assetKey('function', target.action));
+}
+
+function pageBlockDeps(b: Block | undefined, out: Set<AssetKey>): void {
+	if (!b) return;
+	if ('query' in b) out.add(assetKey('query', b.query));
+	if (b.kind === 'metric' && b.compare) out.add(assetKey('query', b.compare.query));
+	if (b.kind === 'view') out.add(assetKey('view', b.view));
+	if (b.kind === 'form') out.add(assetKey('view', b.formView));
+	if (b.kind === 'component') out.add(assetKey('component', b.component));
+	if (b.kind === 'detail') out.add(assetKey('recordType', b.recordType));
+	if (b.kind === 'callout') pageActionDeps(b.action?.target, out);
+	if (b.kind === 'actions') {
+		for (const item of b.items) pageActionDeps(item.target, out);
+	}
+	if (b.kind === 'tabs') {
+		for (const tab of b.tabs) {
+			for (const cell of tab.blocks) pageBlockDeps(cell.block, out);
+		}
+	}
+	if (b.kind === 'accordion') {
+		for (const item of b.items) {
+			for (const cell of item.blocks) pageBlockDeps(cell.block, out);
+		}
+	}
+}
+
 /** Direct dependencies of one definition (authored form). */
 export function dependenciesOf(snap: Snapshot, kind: DefinitionKind, name: string): AssetKey[] {
 	const out = new Set<AssetKey>();
@@ -114,17 +148,9 @@ export function dependenciesOf(snap: Snapshot, kind: DefinitionKind, name: strin
 			}
 		}
 	} else if (kind === 'page') {
-		// A page needs the summaries and lists its blocks show.
+		// A page needs the summaries, views, actions, and nested tab/accordion blocks it shows.
 		for (const row of snap.page(name)?.layout.rows ?? []) {
-			for (const cell of row.cells) {
-				const b = cell.block;
-				if (!b) continue;
-				if ('query' in b) out.add(assetKey('query', b.query));
-				if (b.kind === 'metric' && b.compare) out.add(assetKey('query', b.compare.query));
-				if (b.kind === 'view') out.add(assetKey('view', b.view));
-				if (b.kind === 'form') out.add(assetKey('view', b.formView));
-				if (b.kind === 'component') out.add(assetKey('component', b.component));
-			}
+			for (const cell of row.cells) pageBlockDeps(cell.block, out);
 		}
 	} else if (kind === 'function') {
 		const fn = snap.functions.get(name);

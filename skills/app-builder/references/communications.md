@@ -21,7 +21,8 @@ sender/attendee domain or email address.
 ## 2. Create the communications data flow
 
 Call `create_communications_flow` with:
-- `app`: the owning app slug
+- `app`: the owning app slug (optional — omit `app` and pass `share: "flow" | "full" | "output"` to create an independent
+  email or transcription flow shared in the Library for all future apps, mirroring **Admin → Communications**)
 - `emailTables` and/or `transcriptTables`: the installed synced tables
 - `internalDomains`: the company's domain(s), e.g. `["acme.com"]`, so internal-only threads can be skipped cleanly
 - `rules`: optional `ingestPolicy` settings (`skipDrafts`, `skipAutomated`, `skipInternalOnly`, `skipShortMinutes`,

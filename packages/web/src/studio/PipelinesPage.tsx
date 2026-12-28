@@ -1,7 +1,7 @@
 /**
- * Data flows (pipelines, §13.3, ADR 0003): app-owned tables made from other tables in steps, kept up to date.
- * Makers manage them inside each app's 3D Inspect view (Floor 3 — Data Storage) and can share them to the Library
- * in one of three explicit, mutually-exclusive modes: output only, flow & output, or sources + flow & output.
+ * Data flows (pipelines, §13.3, ADR 0003): tables made from other tables in steps and kept up to date.
+ * Makers manage app-owned flows inside each app's 3D Inspect view (Floor 3 — Data Storage), and workspace
+ * admins manage all data flows (app-owned, standalone, or shared in the Library) in Admin → Data flows.
  */
 import {
 	Alert,
@@ -13,37 +13,49 @@ import {
 	Group,
 	Loader,
 	Modal,
+	MultiSelect,
 	Paper,
 	Radio,
 	Select,
 	Stack,
 	Table,
 	Text,
+	TextInput,
 	Title,
 	Tooltip,
 } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
+import type { TableDef } from '@sharablework/metadata';
 import { api } from '@sharablework/renderer';
 import { relativeTime } from '@sharablework/runtime';
 import {
+	IconArrowLeft,
 	IconArrowsShuffle,
 	IconBooks,
 	IconLink,
 	IconMail,
+	IconNotes,
 	IconPlayerPlay,
+	IconPlus,
+	IconSearch,
 	IconShare,
+	IconShareOff,
 	IconSparkles,
+	IconTrash,
 } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Fragment, useState } from 'react';
-import { Link } from 'react-router';
+import { Fragment, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { type FlowShareMode, OwnershipSelector, ScopeBadge, UnshareAssetModal } from './AssetScopeControls.tsx';
 import { problemLines } from './problem.ts';
+import type { Envelope } from './TableEditor.tsx';
 
-type ShareMode = 'output' | 'flow' | 'full';
-type ShareStatus = 'private' | ShareMode;
+export type ShareMode = FlowShareMode;
+export type ShareStatus = 'private' | ShareMode;
+export type PipelineChannel = 'standard' | 'email' | 'transcription' | 'communications';
 
-interface Run {
+export interface Run {
 	id: string;
 	status: 'running' | 'completed' | 'failed';
 	trigger: string;
@@ -52,15 +64,16 @@ interface Run {
 	error?: string;
 }
 
-interface Flow {
+export interface Flow {
 	name: string;
 	label: string;
 	kind?: 'standard' | 'communications';
+	channel?: PipelineChannel;
 	description?: string;
 	output: string;
 	outputLabel?: string;
 	sources: string[];
-	sourceTables?: { name: string; label: string; shared: boolean }[];
+	sourceTables?: { name: string; label: string; shared: boolean; connector?: string }[];
 	attachedTargets?: { table: string; label: string; column: string; fields: string[] }[];
 	steps: string[];
 	refresh: string;
@@ -77,7 +90,7 @@ const WHY: Record<string, string> = {
 	scheduled: 'On schedule',
 };
 
-const SHARE_STATUS_LABELS: Record<Exclude<ShareStatus, 'private'>, string> = {
+export const SHARE_STATUS_LABELS: Record<Exclude<ShareStatus, 'private'>, string> = {
 	output: 'Output in Library',
 	flow: 'Flow & output in Library',
 	full: 'Sources, flow & output in Library',
@@ -90,7 +103,16 @@ const SHARE_RANK: Record<ShareStatus, number> = {
 	full: 3,
 };
 
-function runWords(r: Run): string {
+function toApiName(label: string): string {
+	const s = label
+		.toLowerCase()
+		.normalize('NFKD')
+		.replace(/[^a-z0-9]+/g, '_')
+		.replace(/^_+|_+$/g, '');
+	return /^[a-z]/.test(s) ? s.slice(0, 50) : `f_${s}`.slice(0, 50);
+}
+
+export function runWords(r: Run): string {
 	if (r.status === 'running') return 'Running now';
 	if (r.status === 'failed') return `Didn't finish: ${r.error ?? 'something went wrong'}`;
 	const c = r.counts;
@@ -133,10 +155,11 @@ function History({ ws, app, flow }: { ws: string; app?: string; flow: string }) 
 	);
 }
 
-/** Three explicit, mutually-exclusive sharing modes for a data flow (ADR 0003). */
-function ShareDataFlowControl({ ws, app, flow }: { ws: string; app?: string; flow: Flow }) {
+/** Three explicit sharing modes plus dependency-validated Unshare for a data flow. */
+export function ShareDataFlowControl({ ws, app, flow }: { ws: string; app?: string; flow: Flow }) {
 	const qc = useQueryClient();
 	const [opened, { open, close }] = useDisclosure(false);
+	const [unshareOpened, unshareModal] = useDisclosure(false);
 	const status: ShareStatus = flow.shareStatus ?? (flow.shared ? 'flow' : 'private');
 	const defaultMode: ShareMode = status === 'private' ? 'flow' : status === 'output' ? 'flow' : 'full';
 	const [mode, setMode] = useState<ShareMode>(defaultMode);
@@ -166,7 +189,7 @@ function ShareDataFlowControl({ ws, app, flow }: { ws: string; app?: string; flo
 		{
 			value: 'output',
 			title: 'Output table only',
-			description: `Share just "${outLabel}" in the Library. Keep this data flow and its source tables private to this app.`,
+			description: `Share just "${outLabel}" in the Library. Keep this data flow and its source tables private.`,
 		},
 		{
 			value: 'flow',
@@ -202,6 +225,13 @@ function ShareDataFlowControl({ ws, app, flow }: { ws: string; app?: string; flo
 							}}
 						>
 							{status === 'private' ? 'Share' : 'Share more…'}
+						</Button>
+					</Tooltip>
+				)}
+				{status !== 'private' && (
+					<Tooltip label="Remove from the Library (blocked if other apps depend on it)">
+						<Button size="xs" variant="default" leftSection={<IconShareOff size={14} />} onClick={unshareModal.open}>
+							Unshare
 						</Button>
 					</Tooltip>
 				)}
@@ -272,6 +302,15 @@ function ShareDataFlowControl({ ws, app, flow }: { ws: string; app?: string; flo
 					</Group>
 				</Stack>
 			</Modal>
+
+			<UnshareAssetModal
+				ws={ws}
+				app={app}
+				asset={`pipeline:${flow.name}`}
+				title={flow.label}
+				opened={unshareOpened}
+				onClose={unshareModal.close}
+			/>
 		</>
 	);
 }
@@ -287,21 +326,17 @@ function AttachCommunicationsControl({ ws, app, flow }: { ws: string; app: strin
 		queryKey: ['studio-tables', ws],
 		queryFn: () =>
 			api.get<{
-				items: {
-					name: string;
-					label: string;
-					pluralLabel: string;
-					storage: string;
-					fields: { name: string; type: string }[];
-				}[];
+				items: Envelope<TableDef>[];
 			}>(`/api/admin/v1/w/${ws}/tables`),
 		enabled: opened,
 	});
 
-	const candidates = (tablesQ.data?.items ?? []).filter(
-		(t) =>
-			t.storage !== 'live' && t.name !== flow.output && t.fields.some((f) => f.type === 'email' || f.type === 'url'),
-	);
+	const candidates = (tablesQ.data?.items ?? [])
+		.map((e) => e.definition)
+		.filter(
+			(t) =>
+				t.storage !== 'live' && t.name !== flow.output && t.fields.some((f) => f.type === 'email' || f.type === 'url'),
+		);
 
 	const attach = useMutation({
 		mutationFn: () =>
@@ -384,22 +419,55 @@ function AttachCommunicationsControl({ ws, app, flow }: { ws: string; app: strin
 	);
 }
 
-function FlowCard({
+export function ChannelBadge({ channel, kind }: { channel?: PipelineChannel; kind?: 'standard' | 'communications' }) {
+	const c = channel ?? (kind === 'communications' ? 'communications' : 'standard');
+	if (c === 'email') {
+		return (
+			<Badge size="sm" color="blue" variant="light" leftSection={<IconMail size={12} />}>
+				Emails
+			</Badge>
+		);
+	}
+	if (c === 'transcription') {
+		return (
+			<Badge size="sm" color="violet" variant="light" leftSection={<IconNotes size={12} />}>
+				Transcriptions
+			</Badge>
+		);
+	}
+	if (c === 'communications') {
+		return (
+			<Badge size="sm" color="indigo" variant="light" leftSection={<IconMail size={12} />}>
+				Communications
+			</Badge>
+		);
+	}
+	return null;
+}
+
+export function FlowCard({
 	ws,
 	app,
 	flow,
 	onOpenBlock,
+	onDeleted,
 }: {
 	ws: string;
 	app?: string;
 	flow: Flow;
 	onOpenBlock?: (ref: string) => void;
+	onDeleted?: () => void;
 }) {
 	const qc = useQueryClient();
 	const [open, setOpen] = useState(false);
+	const [confirmDelete, deleteModal] = useDisclosure(false);
+	const status: ShareStatus = flow.shareStatus ?? (flow.shared ? 'flow' : 'private');
 	const runEndpoint = app
 		? `/api/admin/v1/w/${ws}/apps/${app}/pipelines/${flow.name}/run`
 		: `/api/admin/v1/w/${ws}/pipelines/${flow.name}/run`;
+	const deleteEndpoint = app
+		? `/api/admin/v1/w/${ws}/apps/${app}/pipelines/${flow.name}`
+		: `/api/admin/v1/w/${ws}/pipelines/${flow.name}`;
 	const run = useMutation({
 		mutationFn: () => api.post(runEndpoint),
 		onSuccess: () => {
@@ -411,6 +479,18 @@ function FlowCard({
 			}, 1500);
 		},
 		onError: (e) => notifications.show({ color: 'red', message: (e as Error).message }),
+	});
+	const remove = useMutation({
+		mutationFn: () => api.delete(deleteEndpoint),
+		onSuccess: () => {
+			notifications.show({ color: 'teal', message: `Removed "${flow.label}".` });
+			qc.invalidateQueries({ queryKey: ['pipelines', ws] });
+			qc.invalidateQueries({ queryKey: [`draft:${ws}`] });
+			if (app) qc.invalidateQueries({ queryKey: ['machine', ws, app] });
+			deleteModal.close();
+			onDeleted?.();
+		},
+		onError: (e) => notifications.show({ color: 'red', title: "Couldn't remove", message: problemLines(e).join(' ') }),
 	});
 	const last = flow.lastRun;
 	const renderTableRef = (tableName: string, label: string) =>
@@ -431,14 +511,11 @@ function FlowCard({
 					<div>
 						<Group gap={6} wrap="wrap">
 							<Text fw={600}>{flow.label}</Text>
-							{flow.kind === 'communications' && (
-								<Badge color="indigo" variant="light" leftSection={<IconMail size={12} />}>
-									Communications
-								</Badge>
-							)}
+							<ChannelBadge channel={flow.channel} kind={flow.kind} />
+							{status === 'private' && <ScopeBadge ws={ws} shared={false} ownerApp={flow.ownerApp} />}
 							{last?.status === 'failed' && (
 								<Badge color="red" variant="light">
-									Last run didn't finish
+									Last run didn&apos;t finish
 								</Badge>
 							)}
 						</Group>
@@ -462,6 +539,19 @@ function FlowCard({
 						>
 							Run now
 						</Button>
+						{status === 'private' && (
+							<Tooltip label="Remove this unshared data flow">
+								<Button
+									size="xs"
+									variant="subtle"
+									color="red"
+									leftSection={<IconTrash size={14} />}
+									onClick={deleteModal.open}
+								>
+									Remove
+								</Button>
+							</Tooltip>
+						)}
 					</Group>
 				</Group>
 				<Text size="sm">
@@ -487,26 +577,63 @@ function FlowCard({
 						))}
 					</Text>
 				)}
+				{flow.usedBy && flow.usedBy.length > 0 && (
+					<Group gap={4}>
+						<Text size="xs" c="dimmed">
+							Used by:
+						</Text>
+						{flow.usedBy.map((u) => (
+							<Badge
+								key={u.slug}
+								size="xs"
+								variant="light"
+								component={Link}
+								to={`/w/${ws}/build?app=${u.slug}`}
+								style={{ cursor: 'pointer' }}
+							>
+								{u.name}
+							</Badge>
+						))}
+					</Group>
+				)}
 				<Text size="xs" c="dimmed">
 					{flow.refresh}.{last ? ` Last run ${relativeTime(last.startedAt)}: ${runWords(last)}.` : ' Not run yet.'}
 				</Text>
 				<Collapse expanded={open}>{open && <History ws={ws} app={app} flow={flow.name} />}</Collapse>
 			</Stack>
+
+			<Modal opened={confirmDelete} onClose={deleteModal.close} title={`Remove "${flow.label}"?`} centered>
+				<Stack gap="md">
+					<Text size="sm">
+						This archives the data flow definition. Its output table remains until removed separately.
+					</Text>
+					<Group justify="flex-end" gap="xs">
+						<Button variant="default" size="xs" onClick={deleteModal.close}>
+							Cancel
+						</Button>
+						<Button size="xs" color="red" loading={remove.isPending} onClick={() => remove.mutate()}>
+							Remove data flow
+						</Button>
+					</Group>
+				</Stack>
+			</Modal>
 		</Card>
 	);
 }
 
-/** One data flow on its own, as its block in 3D Inspect shows it (§7.11, ADR 0003). */
+/** One data flow on its own, as its block in 3D Inspect or Admin detail view shows it. */
 export function DataFlowEditor({
 	ws,
 	app,
 	name,
 	onOpenBlock,
+	onDeleted,
 }: {
 	ws: string;
 	app?: string;
 	name: string;
 	onOpenBlock?: (ref: string) => void;
+	onDeleted?: () => void;
 }) {
 	const endpoint = app ? `/api/admin/v1/w/${ws}/apps/${app}/pipelines` : `/api/admin/v1/w/${ws}/pipelines`;
 	const q = useQuery({
@@ -516,7 +643,7 @@ export function DataFlowEditor({
 	});
 	if (q.isPending) return <Loader />;
 	const flow = q.data?.items.find((f) => f.name === name);
-	if (!flow) return <Alert color="red">{q.error?.message ?? "This data flow isn't in this app any more."}</Alert>;
+	if (!flow) return <Alert color="red">{q.error?.message ?? "This data flow isn't here any more."}</Alert>;
 	const params = new URLSearchParams({
 		prompt: `Change the data flow "${flow.label}" so that `,
 		...(app ? { app } : {}),
@@ -524,7 +651,7 @@ export function DataFlowEditor({
 	const ask = `/w/${ws}/build?${params.toString()}`;
 	return (
 		<Stack gap="sm">
-			<FlowCard ws={ws} app={app} flow={flow} onOpenBlock={onOpenBlock} />
+			<FlowCard ws={ws} app={app} flow={flow} onOpenBlock={onOpenBlock} onDeleted={onDeleted} />
 			<Group>
 				<Button component={Link} to={ask} size="xs" variant="light" leftSection={<IconSparkles size={14} />}>
 					Ask AI to change it
@@ -534,39 +661,337 @@ export function DataFlowEditor({
 	);
 }
 
+/** Detail page for a single data flow in Workspace Admin (`/w/:ws/workspace/data-flows/:name`). */
+export function WorkspaceDataFlowPage({ ws }: { ws: string }) {
+	const { name = '' } = useParams();
+	const navigate = useNavigate();
+	return (
+		<Stack gap="md">
+			<Group>
+				<Button
+					variant="subtle"
+					color="gray"
+					size="xs"
+					leftSection={<IconArrowLeft size={14} />}
+					component={Link}
+					to={`/w/${ws}/workspace/data-flows`}
+				>
+					All data flows
+				</Button>
+			</Group>
+			<DataFlowEditor ws={ws} name={name} onDeleted={() => navigate(`/w/${ws}/workspace/data-flows`)} />
+		</Stack>
+	);
+}
+
+/** Create a standard data flow directly from Admin (independent + shared, or associated with an app). */
+function NewDataFlowModal({ ws, opened, onClose }: { ws: string; opened: boolean; onClose: () => void }) {
+	const qc = useQueryClient();
+	const navigate = useNavigate();
+	const [label, setLabel] = useState('');
+	const [outputLabel, setOutputLabel] = useState('');
+	const [description, setDescription] = useState('');
+	const [sourceNames, setSourceNames] = useState<string[]>([]);
+	const [ownership, setOwnership] = useState<'independent' | 'app'>('independent');
+	const [appSlug, setAppSlug] = useState<string | null>(null);
+	const [share, setShare] = useState(true);
+	const [shareMode, setShareMode] = useState<FlowShareMode>('flow');
+
+	const tablesQ = useQuery({
+		queryKey: [`draft:${ws}`, 'tables'],
+		queryFn: () => api.get<{ items: Envelope<TableDef>[] }>(`/api/admin/v1/w/${ws}/tables`),
+		enabled: opened,
+	});
+
+	const eligibleTables = useMemo(
+		() => (tablesQ.data?.items ?? []).filter((t) => (t.definition.storage ?? 'native') !== 'live'),
+		[tablesQ.data],
+	);
+
+	const reset = () => {
+		setLabel('');
+		setOutputLabel('');
+		setDescription('');
+		setSourceNames([]);
+		setOwnership('independent');
+		setAppSlug(null);
+		setShare(true);
+		setShareMode('flow');
+	};
+
+	const create = useMutation({
+		mutationFn: async () => {
+			const cleanLabel = label.trim();
+			const name = toApiName(cleanLabel);
+			const output = toApiName(outputLabel.trim() || `${cleanLabel}_output`);
+			const sources = sourceNames.map((tname) => {
+				const tbl = eligibleTables.find((x) => x.name === tname)?.definition;
+				const cols = (tbl?.fields ?? [])
+					.filter((f) => !f.formula && !f.lookup && !f.rollup)
+					.map((f) => ({ from: f.name, to: f.name }));
+				return {
+					table: tname,
+					columns: cols.length ? cols : [{ from: tbl?.fields[0]?.name ?? 'name', to: tbl?.fields[0]?.name ?? 'name' }],
+				};
+			});
+			return api.put<{ pipeline: string }>(`/api/admin/v1/w/${ws}/pipelines/${name}`, {
+				label: cleanLabel,
+				...(description.trim() ? { description: description.trim() } : {}),
+				output,
+				sources,
+				steps: [],
+				refresh: { afterSources: true },
+				...(ownership === 'app' && appSlug ? { app: appSlug } : {}),
+				...(share ? { share: shareMode } : {}),
+			});
+		},
+		onSuccess: async (res) => {
+			notifications.show({
+				color: 'teal',
+				message: share
+					? `Created "${label.trim()}" and shared it to the Library.`
+					: `Created data flow "${label.trim()}".`,
+			});
+			await qc.invalidateQueries({ queryKey: ['pipelines', ws] });
+			await qc.invalidateQueries({ queryKey: [`draft:${ws}`] });
+			reset();
+			onClose();
+			navigate(`/w/${ws}/workspace/data-flows/${res.pipeline}`);
+		},
+		onError: (e) =>
+			notifications.show({ color: 'red', title: "Couldn't create data flow", message: problemLines(e).join(' ') }),
+	});
+
+	const canSubmit =
+		label.trim().length > 0 && sourceNames.length > 0 && (ownership === 'independent' || Boolean(appSlug));
+
+	return (
+		<Modal opened={opened} onClose={onClose} title="New data flow" size="md" centered>
+			<Stack gap="md">
+				<TextInput
+					label="Name"
+					placeholder="e.g. Clean Contacts"
+					value={label}
+					onChange={(e) => setLabel(e.currentTarget.value)}
+					data-autofocus
+				/>
+				<TextInput
+					label="Output table name"
+					placeholder={label ? `${label} output` : 'e.g. clean_contacts'}
+					description="Read-only table kept up to date by this flow."
+					value={outputLabel}
+					onChange={(e) => setOutputLabel(e.currentTarget.value)}
+				/>
+				<MultiSelect
+					label="Source tables"
+					description="Native or synced tables to read from (live tables must be switched to synced first)."
+					placeholder="Choose one or more tables"
+					data={eligibleTables.map((t) => ({
+						value: t.name,
+						label: `${t.definition.pluralLabel} (${t.definition.storage ?? 'native'})`,
+					}))}
+					value={sourceNames}
+					onChange={setSourceNames}
+					searchable
+					required
+				/>
+				<TextInput
+					label="Description (optional)"
+					placeholder="What does this data flow keep up to date?"
+					value={description}
+					onChange={(e) => setDescription(e.currentTarget.value)}
+				/>
+				<OwnershipSelector
+					ws={ws}
+					ownership={ownership}
+					onOwnershipChange={(v) => {
+						setOwnership(v);
+						setShare(v === 'independent');
+					}}
+					appSlug={appSlug}
+					onAppSlugChange={setAppSlug}
+					share={share}
+					onShareChange={setShare}
+					flowShareMode={shareMode}
+					onFlowShareModeChange={setShareMode}
+					showFlowMode
+					noun="data flow"
+				/>
+				<Group justify="flex-end" gap="xs">
+					<Button variant="default" size="xs" onClick={onClose}>
+						Cancel
+					</Button>
+					<Button size="xs" disabled={!canSubmit} loading={create.isPending} onClick={() => create.mutate()}>
+						Create data flow
+					</Button>
+				</Group>
+			</Stack>
+		</Modal>
+	);
+}
+
+/** Workspace Admin directory for standard Data flows (`/w/:ws/workspace/data-flows`). */
 export function PipelinesPage({ ws }: { ws: string }) {
+	const [query, setQuery] = useState('');
+	const [newFlow, newFlowModal] = useDisclosure(false);
 	const q = useQuery({
 		queryKey: ['pipelines', ws],
 		queryFn: () => api.get<{ items: Flow[] }>(`/api/admin/v1/w/${ws}/pipelines`),
 		refetchInterval: 15_000,
 	});
+
+	const standardFlows = useMemo(
+		() =>
+			(q.data?.items ?? []).filter(
+				(f) => (f.channel ?? (f.kind === 'communications' ? 'communications' : 'standard')) === 'standard',
+			),
+		[q.data],
+	);
+	const filtered = useMemo(() => {
+		const term = query.trim().toLowerCase();
+		if (!term) return standardFlows;
+		return standardFlows.filter(
+			(f) =>
+				f.label.toLowerCase().includes(term) ||
+				f.name.toLowerCase().includes(term) ||
+				(f.outputLabel ?? f.output).toLowerCase().includes(term),
+		);
+	}, [standardFlows, query]);
+
 	const ask = `/w/${ws}/build?prompt=${encodeURIComponent(
 		'Make a data flow that keeps a table up to date from my other tables: ',
 	)}`;
+
 	return (
-		<Stack gap="lg" maw={900}>
-			<Group justify="space-between" align="flex-start">
+		<Stack gap="lg">
+			<Group justify="space-between" align="flex-start" wrap="wrap">
 				<div>
 					<Title order={2}>Data flows</Title>
 					<Text c="dimmed" size="sm">
-						Tables made from your other tables and kept up to date: tidied, combined, summarised or with sensitive
-						values hidden. Apps use them like any table.
+						Tables built from other tables and kept up to date. Associate a flow with an app, or create one
+						independently and share it to the Library for all future apps.
 					</Text>
 				</div>
-				<Button component={Link} to={ask} leftSection={<IconSparkles size={16} />}>
-					Make one with AI
-				</Button>
+				<Group gap="xs">
+					<Button variant="default" component={Link} to={ask} leftSection={<IconSparkles size={15} />}>
+						Build with AI
+					</Button>
+					<Button leftSection={<IconPlus size={15} />} onClick={newFlowModal.open}>
+						New data flow
+					</Button>
+				</Group>
 			</Group>
+
+			{standardFlows.length > 0 && (
+				<TextInput
+					placeholder="Filter data flows…"
+					leftSection={<IconSearch size={15} />}
+					value={query}
+					onChange={(e) => setQuery(e.currentTarget.value)}
+					maw={320}
+				/>
+			)}
+
 			{q.isPending ? (
 				<Loader />
-			) : (q.data?.items ?? []).length === 0 ? (
-				<Alert icon={<IconArrowsShuffle size={16} />} color="gray" title="No data flows yet">
-					For example: one clean list of customers from two systems, sales totals by month for a dashboard, or a copy of
-					contacts with email addresses hidden to share with another team.
-				</Alert>
+			) : standardFlows.length === 0 ? (
+				<Paper withBorder p="xl" radius="md">
+					<Stack align="flex-start" gap="xs">
+						<Group gap="xs">
+							<IconArrowsShuffle size={18} color="var(--mantine-color-dimmed)" />
+							<Text fw={600}>No data flows yet</Text>
+						</Group>
+						<Text size="sm" c="dimmed">
+							Combine tables from multiple systems, clean duplicates, compute shared rollups, or hide sensitive columns
+							before sharing with another team. Looking for email or meeting transcription flows? Open{' '}
+							<Anchor component={Link} to={`/w/${ws}/workspace/communications`}>
+								Communications
+							</Anchor>
+							.
+						</Text>
+						<Group gap="xs" mt="xs">
+							<Button size="sm" leftSection={<IconPlus size={14} />} onClick={newFlowModal.open}>
+								New data flow
+							</Button>
+							<Button size="sm" variant="default" component={Link} to={ask} leftSection={<IconSparkles size={14} />}>
+								Build with AI
+							</Button>
+						</Group>
+					</Stack>
+				</Paper>
+			) : filtered.length === 0 ? (
+				<Text size="sm" c="dimmed">
+					No data flows match &ldquo;{query}&rdquo;.
+				</Text>
 			) : (
-				(q.data?.items ?? []).map((f) => <FlowCard key={f.name} ws={ws} flow={f} />)
+				<Paper withBorder radius="md" style={{ overflow: 'hidden' }}>
+					<Table highlightOnHover verticalSpacing="sm">
+						<Table.Thead>
+							<Table.Tr>
+								<Table.Th>Data flow</Table.Th>
+								<Table.Th>Output table</Table.Th>
+								<Table.Th>Scope</Table.Th>
+								<Table.Th>Last run</Table.Th>
+								<Table.Th w={100} />
+							</Table.Tr>
+						</Table.Thead>
+						<Table.Tbody>
+							{filtered.map((f) => {
+								const status: ShareStatus = f.shareStatus ?? (f.shared ? 'flow' : 'private');
+								return (
+									<Table.Tr key={f.name}>
+										<Table.Td>
+											<Stack gap={2}>
+												<Group gap="xs" wrap="nowrap">
+													<IconArrowsShuffle size={16} color="var(--mantine-color-dimmed)" />
+													<Text fw={600} size="sm">
+														{f.label}
+													</Text>
+												</Group>
+												<Text size="xs" c="dimmed">
+													From {f.sources.join(', ')}
+												</Text>
+											</Stack>
+										</Table.Td>
+										<Table.Td>
+											<Anchor component={Link} size="sm" to={`/w/${ws}/workspace/t/${f.output}`}>
+												{f.outputLabel ?? f.output}
+											</Anchor>
+										</Table.Td>
+										<Table.Td>
+											<ScopeBadge
+												ws={ws}
+												shared={status !== 'private'}
+												sharedLabel={status !== 'private' ? SHARE_STATUS_LABELS[status] : undefined}
+												ownerApp={f.ownerApp}
+											/>
+										</Table.Td>
+										<Table.Td>
+											{f.lastRun ? (
+												<Text size="xs" c={f.lastRun.status === 'failed' ? 'red' : 'dimmed'}>
+													{relativeTime(f.lastRun.startedAt)} ·{' '}
+													{f.lastRun.status === 'failed' ? 'Failed' : `${f.lastRun.counts.made} rows`}
+												</Text>
+											) : (
+												<Text size="xs" c="dimmed">
+													Not run yet
+												</Text>
+											)}
+										</Table.Td>
+										<Table.Td ta="right">
+											<Button size="xs" variant="light" component={Link} to={`/w/${ws}/workspace/data-flows/${f.name}`}>
+												Open
+											</Button>
+										</Table.Td>
+									</Table.Tr>
+								);
+							})}
+						</Table.Tbody>
+					</Table>
+				</Paper>
 			)}
+
+			<NewDataFlowModal ws={ws} opened={newFlow} onClose={newFlowModal.close} />
 		</Stack>
 	);
 }

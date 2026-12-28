@@ -26,10 +26,19 @@ import { useDisclosure } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { api } from '@sharablework/renderer';
 import { relativeTime } from '@sharablework/runtime';
-import { IconArchive, IconCheck, IconCloudUpload, IconCopy, IconSparkles, IconX } from '@tabler/icons-react';
+import {
+	IconArchive,
+	IconCheck,
+	IconCloudUpload,
+	IconCopy,
+	IconShareOff,
+	IconSparkles,
+	IconX,
+} from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
+import { UnshareAssetModal } from './AssetScopeControls.tsx';
 import { OrgLibraryPanel } from './OrgLibraryPanel.tsx';
 import { problemLines, useAssetLabel } from './problem.ts';
 
@@ -215,6 +224,7 @@ export function AssetPage({ ws }: { ws: string }) {
 	const memberName = useMemberName(ws);
 	const { id: me, admin } = useMe(ws);
 	const base = `/api/admin/v1/w/${ws}/assets/${encodeURIComponent(asset)}`;
+	const [unshareOpened, unshareModal] = useDisclosure(false);
 	const detail = useQuery({ queryKey: [`draft:${ws}`, 'asset', asset], queryFn: () => api.get<AssetDetail>(base) });
 	const refresh = () => qc.invalidateQueries({ queryKey: [`draft:${ws}`] });
 	const fail = (title: string) => (e: unknown) =>
@@ -290,6 +300,9 @@ export function AssetPage({ ws }: { ws: string }) {
 					{a.canEdit ? (
 						<>
 							{a.draftChanged && <PublishAsset ws={ws} asset={a.asset} title={title} onDone={refresh} />}
+							<Button variant="default" leftSection={<IconShareOff size={14} />} onClick={unshareModal.open}>
+								Unshare
+							</Button>
 							{!a.deprecated && <RetireAsset ws={ws} detail={a} title={title} onDone={refresh} />}
 						</>
 					) : (
@@ -475,6 +488,18 @@ export function AssetPage({ ws }: { ws: string }) {
 					</Table.Tbody>
 				</Table>
 			</Paper>
+
+			<UnshareAssetModal
+				ws={ws}
+				asset={a.asset}
+				title={title}
+				opened={unshareOpened}
+				onClose={unshareModal.close}
+				onDone={() => {
+					refresh();
+					navigate(`/w/${ws}/workspace/library`);
+				}}
+			/>
 		</Stack>
 	);
 }

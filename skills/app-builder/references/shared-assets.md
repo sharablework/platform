@@ -20,6 +20,10 @@
     the copy's own changes. A table's copy starts with no rows, so prefer copying a data type.
   - `request_change`: send the owner the keys to change and a one-line reason. The owner sees it on `get_asset` and in
     `list_change_requests`, and accepts it into their draft (`accept_change_request`) or declines it.
+- **Unsharing a block.** `unshare_asset` removes a shared table, data type, or data flow from the Library and returns it
+  privately to its sole owning app (or to standalone if no app uses it). Metadata validation **blocks** unsharing whenever
+  another app (draft or published), another shared Library asset, or an organisation library publication depends on it —
+  tell the person which apps depend on it, or suggest retiring it instead. Re-sharing later bumps to the next major version.
 - **Retiring a block.** `deprecate_asset` (with a `replacement` when there is one) takes it out of the Library for new
   apps. Apps already using it keep working and get a notice; there is nothing to upgrade, so suggest switching to the
   replacement with `use_asset` when the person is ready.

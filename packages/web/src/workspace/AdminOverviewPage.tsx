@@ -7,10 +7,12 @@ import { Box, Group, Paper, SimpleGrid, Stack, Text, Title, UnstyledButton } fro
 import { api } from '@sharablework/renderer';
 import {
 	IconActivity,
+	IconArrowsShuffle,
 	IconBooks,
 	IconCreditCard,
 	IconKey,
 	IconLock,
+	IconMail,
 	IconMap2,
 	IconPalette,
 	IconPlugConnected,
@@ -38,8 +40,20 @@ const SECTION_GROUPS: { title: string; items: SectionSummary[] }[] = [
 			{
 				slug: 'tables',
 				label: 'Tables',
-				description: 'Native, live-connected, and synced tables shared across your apps.',
+				description: 'Native, live-connected, and synced tables across your apps.',
 				icon: IconTable,
+			},
+			{
+				slug: 'data-flows',
+				label: 'Data flows',
+				description: 'Derived tables built from other tables, app-owned or shared in the Library.',
+				icon: IconArrowsShuffle,
+			},
+			{
+				slug: 'communications',
+				label: 'Communications',
+				description: 'Email (Gmail) and meeting transcription (Google Meet) ingestion flows.',
+				icon: IconMail,
 			},
 			{
 				slug: 'connections',
@@ -348,50 +362,66 @@ export function AdminOverviewPage({
 							</text>
 						</a>
 
-						{/* Column 2: Core Tables (One Data Plane hub) */}
+						{/* Column 2: Core Tables + Data flows & Communications (One Data Plane hub) */}
 						<a href={`${root}/tables`} onClick={go(`${root}/tables`)} className="sharable-arch-node">
 							<rect
 								x="318"
 								y="174"
 								width="290"
-								height="136"
+								height="74"
 								rx="8"
 								className="sharable-arch-card sharable-arch-card-primary"
 							/>
-							<text x="334" y="200" className="sharable-arch-title">
+							<text x="334" y="198" className="sharable-arch-title">
 								Tables
 							</text>
-							<text x="334" y="218" className="sharable-arch-sub">
+							<text x="334" y="215" className="sharable-arch-sub">
 								One data plane for every app
 							</text>
-							<g>
-								<rect x="334" y="236" width="56" height="22" rx="5" className="sharable-arch-tag" />
-								<text x="362" y="250.5" textAnchor="middle" className="sharable-arch-tag-text">
-									Native
-								</text>
-								<rect x="396" y="236" width="46" height="22" rx="5" className="sharable-arch-tag" />
-								<text x="419" y="250.5" textAnchor="middle" className="sharable-arch-tag-text">
-									Live
-								</text>
-								<rect x="448" y="236" width="58" height="22" rx="5" className="sharable-arch-tag" />
-								<text x="477" y="250.5" textAnchor="middle" className="sharable-arch-tag-text">
-									Synced
-								</text>
-								<rect x="512" y="236" width="80" height="22" rx="5" className="sharable-arch-tag" />
-								<text x="552" y="250.5" textAnchor="middle" className="sharable-arch-tag-text">
-									Data flows
-								</text>
-							</g>
 							<rect
-								x="334"
-								y="272"
-								width="84"
+								x="512"
+								y="184"
+								width="82"
 								height="22"
 								rx="11"
 								className="sharable-arch-pill sharable-arch-pill-mint"
 							/>
-							<text x="376" y="287" textAnchor="middle" className="sharable-arch-pill-text">
+							<text x="553" y="199" textAnchor="middle" className="sharable-arch-pill-text">
 								{plural(tableCount, 'table')}
+							</text>
+							<g>
+								<rect x="334" y="224" width="52" height="18" rx="4" className="sharable-arch-tag" />
+								<text x="360" y="236" textAnchor="middle" className="sharable-arch-tag-text">
+									Native
+								</text>
+								<rect x="392" y="224" width="44" height="18" rx="4" className="sharable-arch-tag" />
+								<text x="414" y="236" textAnchor="middle" className="sharable-arch-tag-text">
+									Live
+								</text>
+								<rect x="442" y="224" width="56" height="18" rx="4" className="sharable-arch-tag" />
+								<text x="470" y="236" textAnchor="middle" className="sharable-arch-tag-text">
+									Synced
+								</text>
+							</g>
+						</a>
+
+						<a href={`${root}/data-flows`} onClick={go(`${root}/data-flows`)} className="sharable-arch-node">
+							<rect x="318" y="256" width="140" height="54" rx="8" className="sharable-arch-card" />
+							<text x="332" y="278" className="sharable-arch-title-sm">
+								Data flows
+							</text>
+							<text x="332" y="295" className="sharable-arch-sub-sm">
+								Derived tables
+							</text>
+						</a>
+
+						<a href={`${root}/communications`} onClick={go(`${root}/communications`)} className="sharable-arch-node">
+							<rect x="468" y="256" width="140" height="54" rx="8" className="sharable-arch-card" />
+							<text x="482" y="278" className="sharable-arch-title-sm">
+								Communications
+							</text>
+							<text x="482" y="295" className="sharable-arch-sub-sm">
+								Emails &amp; transcripts
 							</text>
 						</a>
 

@@ -50,9 +50,11 @@ import {
 } from '@sharablework/metadata';
 import jsonPatch, { type Operation } from 'fast-json-patch';
 import { audit } from './audit.ts';
+import { parseAssetRef } from './graph.ts';
+import { appRecordTypes, isAppBuilder } from './records/access.ts';
 import { type Conversion, convertReplacedFields } from './records/convert.ts';
 import { recalculate } from './records/recalculate.ts';
-import { definitionKey, Snapshot } from './snapshot.ts';
+import { definitionKey, Snapshot, type StoredDefinition } from './snapshot.ts';
 
 export interface WriteOptions {
 	origin?: Origin;
@@ -85,6 +87,10 @@ export interface DefinitionEnvelope<T = unknown> {
 	revision: number;
 	updatedAt: string;
 	access: 'rw' | 'read';
+	scope?: string | null;
+	shared?: boolean;
+	ownerApp?: { slug: string; name: string };
+	usedBy?: { slug: string; name: string }[];
 }
 
 export interface PutResult<T = unknown> extends DefinitionEnvelope<T> {
@@ -167,6 +173,67 @@ export class DefinitionsService {
 		return this.db.asMember(p).run((tx) => Snapshot.load(tx));
 	}
 
+	private ownershipOf(
+		snap: Snapshot,
+		kind: DefinitionKind,
+		m: StoredDefinition,
+	): Pick<DefinitionEnvelope, 'scope' | 'shared' | 'ownerApp' | 'usedBy'> {
+		if (kind === 'app' || kind === 'connector') return {};
+		const key = `${kind}:${m.name}`;
+		const apps = [...snap.apps.values()];
+		if (kind === 'table') {
+			const rtMeta = snap.meta.get(`recordType:${m.name}`);
+			const shared = m.scope === 'workspace' || rtMeta?.scope === 'workspace';
+			const scope = shared ? 'workspace' : (m.scope ?? rtMeta?.scope ?? null);
+			const ownerAppDef = shared
+				? undefined
+				: ((scope ? apps.find((a) => a.id === scope) : undefined) ??
+					apps.find(
+						(a) =>
+							a.assets.includes(key) ||
+							a.assets.includes(`recordType:${m.name}`) ||
+							a.assets.includes(m.name) ||
+							[...appRecordTypes(a)].some((rtName) => snap.recordType(rtName)?.table === m.name),
+					));
+			const usedBy = apps
+				.filter(
+					(a) =>
+						a.assets.includes(key) ||
+						a.assets.includes(`recordType:${m.name}`) ||
+						a.assets.includes(m.name) ||
+						a.uses.some((u) => u.asset === key || u.asset === `recordType:${m.name}` || u.asset === m.name) ||
+						[...appRecordTypes(a)].some((rtName) => snap.recordType(rtName)?.table === m.name),
+				)
+				.map((a) => ({ slug: a.slug, name: a.name }));
+			return {
+				scope,
+				shared,
+				...(ownerAppDef ? { ownerApp: { slug: ownerAppDef.slug, name: ownerAppDef.name } } : {}),
+				usedBy,
+			};
+		}
+		const shared = m.scope === 'workspace';
+		const scope = m.scope ?? null;
+		const ownerAppDef = shared
+			? undefined
+			: ((scope ? apps.find((a) => a.id === scope) : undefined) ??
+				apps.find((a) => a.assets.includes(key) || (kind === 'recordType' && a.assets.includes(m.name))));
+		const usedBy = apps
+			.filter(
+				(a) =>
+					a.assets.includes(key) ||
+					(kind === 'recordType' && a.assets.includes(m.name)) ||
+					a.uses.some((u) => u.asset === key || (kind === 'recordType' && u.asset === m.name)),
+			)
+			.map((a) => ({ slug: a.slug, name: a.name }));
+		return {
+			scope,
+			shared,
+			...(ownerAppDef ? { ownerApp: { slug: ownerAppDef.slug, name: ownerAppDef.name } } : {}),
+			usedBy,
+		};
+	}
+
 	async list(p: Principal, kind: DefinitionKind): Promise<DefinitionEnvelope[]> {
 		const snap = await this.snapshot(p);
 		const access = canBuild(p) ? 'rw' : 'read';
@@ -180,6 +247,7 @@ export class DefinitionsService {
 				revision: m.revision,
 				updatedAt: m.updatedAt.toISOString(),
 				access,
+				...this.ownershipOf(snap, kind, m),
 			}));
 	}
 
@@ -194,7 +262,44 @@ export class DefinitionsService {
 			revision: m.revision,
 			updatedAt: m.updatedAt.toISOString(),
 			access: canBuild(p) ? 'rw' : 'read',
+			...this.ownershipOf(snap, kind, m),
 		};
+	}
+
+	/** Attach an unshared asset (e.g. a newly created table's default data type) to an app's `assets`. */
+	async attachToApp(
+		p: Principal,
+		appRef: string,
+		assetRef: string,
+		opts: WriteOptions = {},
+	): Promise<{ app: string; asset: string }> {
+		if (!canBuild(p)) throw new ProblemError('forbidden', 'Only builders can change apps.');
+		const { key, kind, name } = parseAssetRef(assetRef);
+		const snap = await this.snapshot(p);
+		const app = snap.requireApp(appRef);
+		if (!isAppBuilder(p, app)) {
+			throw new ProblemError('forbidden', 'Only the owner and editors of this app can change it.');
+		}
+		const m = snap.meta.get(key);
+		if (!m) throw new ProblemError('notFound', `There is no ${KIND_WORDS[kind]} '${name}'.`);
+		if (m.scope === 'workspace') {
+			throw new ProblemError('validation', `'${name}' is shared in the Library. Add it via uses instead.`);
+		}
+		if (m.scope && m.scope !== app.id) {
+			throw new ProblemError('validation', `'${name}' belongs to another app. Share it first, then use it here.`);
+		}
+		const already =
+			app.assets.some((a) => parseAssetRef(a).key === key) || app.uses.some((u) => parseAssetRef(u.asset).key === key);
+		if (!already) {
+			await this.put(
+				p,
+				'app',
+				app.slug,
+				{ assets: [...app.assets, key] },
+				{ ...opts, summary: opts.summary ?? `Added ${KIND_WORDS[kind]} ${name} to ${app.name}` },
+			);
+		}
+		return { app: app.slug, asset: key };
 	}
 
 	/** Upsert by name. `input` holds the keys to change; for a new definition, everything not sent gets a default. */

@@ -42,6 +42,7 @@ import {
 	IconPencil,
 	IconPlus,
 	IconShare,
+	IconShareOff,
 	IconTrash,
 } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -52,12 +53,17 @@ import { FieldInput, referenceLabels } from '../fields/FieldInput.tsx';
 import { FieldValue } from '../fields/FieldValue.tsx';
 import { useRuntimeEnv } from '../fields/RuntimeContext.tsx';
 import { FIELD_TYPE_LABELS, WORDS } from '../words.ts';
+import { ScopeBadge, UnshareAssetModal } from './AssetScopeControls.tsx';
 import { SyncPanel } from './SyncPanel.tsx';
 
 export interface Envelope<T> {
 	name: string;
 	definition: T;
 	revision: number;
+	scope?: string | null;
+	shared?: boolean;
+	ownerApp?: { slug: string; name: string };
+	usedBy?: { slug: string; name: string }[];
 }
 
 export function errorMessage(e: unknown): string {
@@ -80,8 +86,11 @@ export function TablePage({ ws }: { ws: string }) {
 	const rt = def.data.definition;
 	return (
 		<Stack>
-			<Group justify="space-between">
-				<Title order={3}>{rt.pluralLabel}</Title>
+			<Group justify="space-between" wrap="wrap" gap="xs">
+				<Group gap="xs" wrap="wrap">
+					<Title order={3}>{rt.pluralLabel}</Title>
+					{!def.data.shared && <ScopeBadge ws={ws} shared={false} ownerApp={def.data.ownerApp} />}
+				</Group>
 				<TableShare ws={ws} table={table} />
 			</Group>
 			<TableEditor ws={ws} table={table} />
@@ -599,9 +608,10 @@ function AddFieldModal({
 	);
 }
 
-/** Share a data type with every app in the workspace (§8.7). */
+/** Share or unshare a data type / table with the workspace Library (§8.7). */
 function ShareButton({ ws, recordType, label }: { ws: string; recordType: string; label: string }) {
 	const qc = useQueryClient();
+	const [unshareOpened, unshareModal] = useDisclosure(false);
 	const assets = useQuery({
 		queryKey: [`draft:${ws}`, 'assets'],
 		queryFn: () => api.get<{ items: { asset: string }[] }>(`/api/admin/v1/w/${ws}/assets`),
@@ -614,12 +624,34 @@ function ShareButton({ ws, recordType, label }: { ws: string; recordType: string
 		},
 		onError: (e) => notifications.show({ color: 'red', title: "Couldn't share", message: errorMessage(e) }),
 	});
-	if (assets.data?.items.some((a) => a.asset === `recordType:${recordType}`))
+	const sharedAssetKey = assets.data?.items.some((a) => a.asset === `recordType:${recordType}`)
+		? `recordType:${recordType}`
+		: assets.data?.items.some((a) => a.asset === `table:${recordType}`)
+			? `table:${recordType}`
+			: undefined;
+	if (sharedAssetKey) {
 		return (
-			<Badge variant="light" leftSection={<IconBooks size={12} />}>
-				In the Library
-			</Badge>
+			<>
+				<Group gap={6} wrap="nowrap">
+					<Badge variant="light" color="teal" leftSection={<IconBooks size={12} />}>
+						In the Library
+					</Badge>
+					<Tooltip label="Remove from the Library (blocked if other apps depend on it)">
+						<Button size="xs" variant="default" leftSection={<IconShareOff size={14} />} onClick={unshareModal.open}>
+							Unshare
+						</Button>
+					</Tooltip>
+				</Group>
+				<UnshareAssetModal
+					ws={ws}
+					asset={sharedAssetKey}
+					title={label}
+					opened={unshareOpened}
+					onClose={unshareModal.close}
+				/>
+			</>
 		);
+	}
 	return (
 		<Tooltip label="Let other apps in this workspace use it">
 			<Button

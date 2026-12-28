@@ -529,7 +529,10 @@ export class AppsService {
 		return this.db.asMember(p).run(async (tx) => {
 			const snap = await this.loadSnapshot(tx, p, { app: appRef, draft: opts.draft });
 			const app = snap.requireApp(appRef);
-			const tables = appPerUserTables(snap, app);
+			// Published apps consuming a `'flow'`-mode shared data flow don't pin its private source tables in `lock`,
+			// so pass the workspace draft as a fallback when discovering upstream `perUser` connectors.
+			const fallback = opts.draft ? undefined : await Snapshot.load(tx);
+			const tables = appPerUserTables(snap, app, fallback);
 			if (!tables.length) return { connectors: [], syncedConnectors: [] };
 			const connRows = await tx
 				.selectFrom('connections')
@@ -617,7 +620,9 @@ function navPages(items: NavItem[]): string[] {
 }
 
 /** Collect all tables reachable from an app (directly via recordTypes or upstream through its data flows) with `userConnection === 'perUser'`. */
-export function appPerUserTables(snap: Snapshot, app: AppDef) {
+export function appPerUserTables(snap: Snapshot, app: AppDef, fallback?: Snapshot) {
+	const tableOf = (n: string) => snap.table(n) ?? fallback?.table(n);
+	const pipelineOf = (n: string) => snap.pipelines.get(n) ?? fallback?.pipelines.get(n);
 	const visitedTables = new Set<string>();
 	const queue: string[] = [];
 	for (const rtName of appRecordTypes(app)) {
@@ -626,7 +631,7 @@ export function appPerUserTables(snap: Snapshot, app: AppDef) {
 	}
 	for (const asset of [...app.assets, ...app.uses.map((u) => u.asset)]) {
 		if (asset.startsWith('pipeline:')) {
-			const pl = snap.pipelines.get(asset.slice(9));
+			const pl = pipelineOf(asset.slice(9));
 			if (pl) {
 				queue.push(pl.output);
 				for (const s of pl.sources) queue.push(s.table);
@@ -638,11 +643,11 @@ export function appPerUserTables(snap: Snapshot, app: AppDef) {
 		const tname = queue.pop()!;
 		if (visitedTables.has(tname)) continue;
 		visitedTables.add(tname);
-		const t = snap.table(tname);
+		const t = tableOf(tname);
 		if (!t) continue;
 		if (t.connection?.userConnection === 'perUser') out.push(t);
 		if (t.pipeline) {
-			const pl = snap.pipelines.get(t.pipeline);
+			const pl = pipelineOf(t.pipeline);
 			if (pl) for (const s of pl.sources) queue.push(s.table);
 		}
 	}
@@ -671,7 +676,8 @@ async function resolveUserConnectionsSummary(
 	p: RecordPrincipal,
 	draft: boolean,
 ): Promise<AppRuntime['userConnections']> {
-	const tables = appPerUserTables(snap, app);
+	const fallback = draft ? undefined : await Snapshot.load(tx);
+	const tables = appPerUserTables(snap, app, fallback);
 	if (!tables.length) return undefined;
 	const connRows = await tx
 		.selectFrom('connections')

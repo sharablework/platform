@@ -821,30 +821,41 @@ export function builderTools(core: Core): ToolDef[] {
 						schedule: z.object({ cron: z.string() }).optional(),
 					})
 					.optional(),
+				share: z
+					.enum(['output', 'flow', 'full'])
+					.optional()
+					.describe('Immediately share to the workspace Library after saving ("output" | "flow" | "full")'),
 			},
 			next: 'list_runs',
 			async run(ctx, a) {
-				const { workspace: _w, app, name, ...body } = a;
+				const { workspace: _w, app, name, share, ...body } = a;
 				const r = await core.pipelines.save(ctx.principal, name, body as Record<string, unknown>, {
 					...opts(ctx),
 					...(app ? { app } : {}),
 				});
-				return { ...r, next: 'list_runs shows the first run in a few seconds.' };
+				const shared = share
+					? await core.versions.shareAsset(ctx.principal, `pipeline:${r.pipeline}`, { ...opts(ctx), mode: share })
+					: undefined;
+				return { ...r, ...(shared ? { shared } : {}), next: 'list_runs shows the first run in a few seconds.' };
 			},
 		}),
 		defineTool({
 			name: 'create_communications_flow',
 			title: 'Create an email & meeting notes data flow',
 			description:
-				'Scaffold a complete communications data flow (`kind: "communications"`) over installed Gmail (`emails`) and/or Google Meet (`meeting_notes`) synced tables. Stacks them into one canonical read-only table (unifying email body and meeting summary notes into `content` + `snippet`, with optional raw transcript when enabled), deduplicates cross-teammate copies by Message-ID/Event ID, applies `ingestPolicy` (skips drafts, automated newsletters, internal-only), creates a chronological `feed` + `table` list view, scaffolds a standard "Connections" page (`{ kind: "connections" }`) so published users can connect their own accounts, and optionally attaches matching communications to target tables (`projects`, `accounts`, etc.) via `matchRecords`. Shares identically to standard data flows via `share_asset("pipeline:<name>", mode: "output" | "flow" | "full")`.',
+				'Scaffold a complete communications data flow (`kind: "communications"`) over installed Gmail (`emails`) and/or Google Meet (`meeting_notes`) synced tables. Stacks them into one canonical read-only table (unifying email body and meeting summary notes into `content` + `snippet`, with optional raw transcript when enabled), deduplicates cross-teammate copies by Message-ID/Event ID, applies `ingestPolicy` (skips drafts, automated newsletters, internal-only), and creates a chronological `feed` + `table` list view. Pass `app` to associate it with an app (also scaffolding a Connections page and optional `attachTo` target record matching), or omit `app` (with optional `share`) to create an independent flow shared in the Library for all future apps.',
 			servers: ['builder'],
 			destructive: true,
 			input: {
 				workspace: ws,
-				app: appArg.describe('App slug that owns this communications data flow'),
-				name: z.string().default('communications_flow').describe('lower_snake_case pipeline name'),
-				label: z.string().default('Communications'),
-				output: z.string().default('communications').describe('Output table name (lower_snake_case)'),
+				app: appArg
+					.optional()
+					.describe(
+						'Owning app slug. Omit to create an independent flow (optionally shared to the Library via `share`).',
+					),
+				name: z.string().optional().describe('lower_snake_case pipeline name'),
+				label: z.string().optional(),
+				output: z.string().optional().describe('Output table name (lower_snake_case)'),
 				emailTables: z.array(z.string()).optional().describe('Installed Gmail synced table names'),
 				transcriptTables: z.array(z.string()).optional().describe('Installed Google Meet synced table names'),
 				internalDomains: z
@@ -876,226 +887,45 @@ export function builderTools(core: Core): ToolDef[] {
 						}),
 					)
 					.optional()
-					.describe('Optional tables to attach matching communications to automatically'),
+					.describe('Optional tables to attach matching communications to automatically (requires `app`)'),
 				scaffoldConnectionsPage: z
 					.boolean()
 					.optional()
-					.describe('Add a standard Connections page (`{ kind: "connections" }`) to navigation (default true)'),
+					.describe(
+						'Add a standard Connections page (`{ kind: "connections" }`) to navigation when `app` is set (default true)',
+					),
+				share: z
+					.enum(['output', 'flow', 'full'])
+					.optional()
+					.describe('Immediately share to the workspace Library ("output" | "flow" | "full")'),
 			},
 			next: 'list_runs',
 			async run(ctx, a) {
-				const emailTables = a.emailTables ?? [];
-				const transcriptTables = a.transcriptTables ?? [];
-				if (!emailTables.length && !transcriptTables.length) {
-					throw new ProblemError(
-						'validation',
-						'Pass at least one installed synced table in `emailTables` or `transcriptTables`.',
-					);
-				}
-				const snap = await core.definitions.snapshot(ctx.principal);
-				const mapAvailable = (tableName: string, pairs: [string, string][]) => {
-					const t = snap.table(tableName);
-					if (!t) throw new ProblemError('notFound', `There is no table '${tableName}'.`);
-					const have = new Set(t.fields.map((f) => f.name));
-					return pairs.filter(([from]) => have.has(from)).map(([from, to]) => ({ from, to }));
-				};
-				const sources = [
-					...emailTables.map((table) => ({
-						table,
-						columns: mapAvailable(table, [
-							['message_id', 'external_key'],
-							['subject', 'title'],
-							['sent_at', 'occurred_at'],
-							['snippet', 'snippet'],
-							['body', 'content'],
-							['direction', 'channel'],
-							['from_email', 'from_email'],
-							['participant_emails', 'participant_emails'],
-							['participant_domains', 'participant_domains'],
-							['mailbox', 'mailbox'],
-							['signals', 'signals'],
-						]),
-					})),
-					...transcriptTables.map((table) => ({
-						table,
-						columns: mapAvailable(table, [
-							['calendar_event_id', 'external_key'],
-							['title', 'title'],
-							['meeting_at', 'occurred_at'],
-							['snippet', 'snippet'],
-							['summary', 'content'],
-							['action_items', 'action_items'],
-							['transcript', 'raw_transcript'],
-							['organizer_email', 'from_email'],
-							['participant_emails', 'participant_emails'],
-							['participant_domains', 'participant_domains'],
-							['source_doc_url', 'source_url'],
-							['duration_minutes', 'duration_minutes'],
-							['mailbox', 'mailbox'],
-							['signals', 'signals'],
-						]),
-					})),
-				];
-				const colSet = new Set(sources.flatMap((s) => s.columns.map((c) => c.to)));
-				const steps: PipelineStep[] = [];
-				if (colSet.has('external_key')) {
-					steps.push({ step: 'dedupe', keys: ['external_key'], keep: 'mostComplete' });
-				}
-				if (colSet.has('participant_emails')) {
-					steps.push({
-						step: 'ingestPolicy',
-						channel:
-							emailTables.length && transcriptTables.length
-								? 'communications'
-								: emailTables.length
-									? 'email'
-									: 'transcription',
-						fields: {
-							...(colSet.has('from_email') ? { from: 'from_email' } : {}),
-							participants: 'participant_emails',
-							...(colSet.has('participant_domains') ? { domains: 'participant_domains' } : {}),
-							...(colSet.has('title') ? { subject: 'title' } : {}),
-							...(colSet.has('duration_minutes') ? { durationMinutes: 'duration_minutes' } : {}),
-							...(colSet.has('signals') ? { signals: 'signals' } : {}),
-							...(colSet.has('channel') ? { kind: 'channel' } : {}),
-						},
-						...(a.internalDomains?.length ? { internalDomains: a.internalDomains } : {}),
-						rules: {
-							skipDrafts: true,
-							skipAutomated: true,
-							skipInternalOnly: Boolean(a.internalDomains?.length),
-							mode: 'live',
-							...(a.rules ?? {}),
-						},
-						extractDomainsTo: 'matched_domains',
-					});
-				}
-				const saved = await core.pipelines.save(
+				const created = await core.pipelines.createCommunicationsFlow(
 					ctx.principal,
-					a.name,
 					{
+						app: a.app,
+						name: a.name,
 						label: a.label,
-						kind: 'communications',
-						description: 'Ingests and filters emails and meeting summary notes into one clean timeline.',
 						output: a.output,
-						sources,
-						steps,
-						refresh: { afterSources: true },
+						emailTables: a.emailTables,
+						transcriptTables: a.transcriptTables,
+						internalDomains: a.internalDomains,
+						rules: a.rules,
+						attachTo: a.attachTo,
+						scaffoldConnectionsPage: a.scaffoldConnectionsPage,
 					},
-					{ ...opts(ctx), app: a.app },
+					opts(ctx),
 				);
-
-				// Configure default `feed` + `table` list view for the communications output record type.
-				const afterSave = await core.definitions.snapshot(ctx.principal);
-				if (afterSave.recordType(a.output)) {
-					const dateField = colSet.has('occurred_at') ? 'occurred_at' : undefined;
-					await core.definitions.put(
-						ctx.principal,
-						'view',
-						`${a.output}_list`,
-						{
-							kind: 'list',
-							label: a.label,
-							recordType: a.output,
-							modes: dateField ? ['feed', 'table', 'cards'] : ['table', 'cards'],
-							defaultMode: dateField ? 'feed' : 'table',
-							columns: ['title', 'from_email', 'occurred_at', 'matched_domains']
-								.filter((c) => colSet.has(c) || c === 'matched_domains')
-								.map((field) => ({ field })),
-							...(dateField
-								? {
-										sort: [{ field: dateField, direction: 'desc' }],
-										feed: {
-											dateField,
-											...(colSet.has('channel') ? { kindField: 'channel' } : {}),
-											...(colSet.has('snippet') ? { bodyField: 'snippet' } : {}),
-											...(colSet.has('from_email') ? { actorField: 'from_email' } : {}),
-											metaFields: ['matched_domains'],
-										},
-									}
-								: {}),
-						},
-						{ ...opts(ctx), summary: `Configured chronological timeline view for ${a.label}` },
-					);
-				}
-
-				const attachments = [];
-				for (const target of a.attachTo ?? []) {
-					attachments.push(
-						await core.pipelines.attachTarget(
-							ctx.principal,
-							{
-								app: a.app,
-								pipeline: a.name,
-								targetTable: target.table,
-								targetFields: target.targetFields,
-								matchBy: target.matchBy,
-								ignoreDomains: a.internalDomains,
-								sectionLabel: target.sectionLabel,
-								viewMode: target.viewMode,
-								addDetailSection: target.addDetailSection,
-							},
-							opts(ctx),
-						),
-					);
-				}
-
-				// Encourage & scaffold a standard Connections page for published users.
-				let connectionsPage: string | undefined;
-				if (a.scaffoldConnectionsPage !== false) {
-					const latest = await core.definitions.snapshot(ctx.principal);
-					const appDef = latest.requireApp(a.app);
-					const pageName = `${a.app.replace(/-/g, '_')}_connections`;
-					if (!latest.page(pageName)) {
-						await core.definitions.put(
-							ctx.principal,
-							'page',
-							pageName,
-							{
-								label: 'Connections',
-								path: '/connections',
-								kind: 'app',
-								layout: {
-									columns: 12,
-									rows: [
-										{
-											cells: [
-												{
-													span: 12,
-													block: {
-														kind: 'connections',
-														title: 'Your connected accounts',
-														description: 'Connect your email and meeting notes so communications sync automatically.',
-													},
-												},
-											],
-										},
-									],
-								},
-							},
-							{ ...opts(ctx), summary: `Created standard Connections page for ${appDef.name}` },
-						);
-						const pageKey = `page:${pageName}`;
-						const nextAssets = appDef.assets.includes(pageKey) ? appDef.assets : [...appDef.assets, pageKey];
-						const hasNav = appDef.navigation.some((n) => n.kind === 'page' && n.page === pageName);
-						const nextNav = hasNav
-							? appDef.navigation
-							: [...appDef.navigation, { kind: 'page' as const, page: pageName, label: 'Connections', icon: 'plug' }];
-						await core.definitions.put(
-							ctx.principal,
-							'app',
-							appDef.slug,
-							{ assets: nextAssets, navigation: nextNav },
-							{ ...opts(ctx), summary: `Added Connections page to ${appDef.name}` },
-						);
-					}
-					connectionsPage = pageName;
-				}
-
+				const shared = a.share
+					? await core.versions.shareAsset(ctx.principal, `pipeline:${created.pipeline}`, {
+							...opts(ctx),
+							mode: a.share,
+						})
+					: undefined;
 				return {
-					...saved,
-					attachments,
-					...(connectionsPage ? { connectionsPage } : {}),
+					...created,
+					...(shared ? { shared } : {}),
 					next: 'list_runs shows the first run; use attach_communications to attach to additional record types.',
 				};
 			},
@@ -1467,16 +1297,28 @@ export function builderTools(core: Core): ToolDef[] {
 				pluralLabel: z.string().optional(),
 				description: z.string().optional(),
 				fields: z.array(Field).min(1),
+				app: appArg.optional().describe('Optional app slug to attach this table to immediately'),
+				share: z
+					.boolean()
+					.optional()
+					.describe('Immediately share this table in the workspace Library for all future apps'),
 			},
 			next: 'get_definition',
 			async run(ctx, a) {
 				const name = a.name ?? toApiName(a.label);
-				return definitionWrite(core, ctx, 'table', name, {
+				const written = await definitionWrite(core, ctx, 'table', name, {
 					label: a.label,
 					pluralLabel: a.pluralLabel ?? `${a.label}s`,
 					...(a.description ? { description: a.description } : {}),
 					fields: a.fields,
 				});
+				if (a.app) {
+					await core.definitions.attachToApp(ctx.principal, a.app, `recordType:${name}`, opts(ctx));
+				}
+				const shared = a.share
+					? await core.versions.shareAsset(ctx.principal, `recordType:${name}`, opts(ctx))
+					: undefined;
+				return { ...written, ...(shared ? { shared } : {}) };
 			},
 		}),
 		defineTool({
@@ -3224,20 +3066,36 @@ export function builderTools(core: Core): ToolDef[] {
 		defineTool({
 			name: 'get_dependents',
 			title: 'Who uses an asset',
-			description: 'Apps that pin a shared asset, with the version each uses.',
+			description:
+				'Apps (published and draft) and other shared assets that depend on a shared asset, and whether it can be safely unshared.',
 			servers: ['builder'],
 			input: { workspace: ws, asset: z.string() },
 			readOnly: true,
 			async run(ctx, a) {
 				const r = await core.versions.getAsset(ctx.principal, a.asset);
-				return { asset: r.asset, latest: r.latest, usedBy: r.usedBy };
+				const plan =
+					r.scope === 'workspace'
+						? await core.versions.unsharePlan(ctx.principal, a.asset).catch(() => undefined)
+						: undefined;
+				return {
+					asset: r.asset,
+					latest: r.latest,
+					usedBy: r.usedBy,
+					...(plan
+						? {
+								dependentApps: plan.dependentApps,
+								canUnshare: plan.canUnshare,
+								unshareBlockers: plan.blockers,
+							}
+						: {}),
+				};
 			},
 		}),
 		defineTool({
 			name: 'share_asset',
 			title: 'Share an asset',
 			description:
-				'Share a data type, table, or data flow with the whole workspace in the Library (version 1.0.0). For a data flow ("pipeline:<name>"), choose one of three mutually-exclusive `mode` presets: "output" (output table only — keeps the flow and raw source tables private), "flow" (default — data flow and output table, keeping raw source tables private), or "full" (source tables, data flow, and output table together).',
+				'Share a data type, table, or data flow with the whole workspace in the Library (version 1.0.0, or next major if previously unshared). For a data flow ("pipeline:<name>"), choose one of three mutually-exclusive `mode` presets: "output" (output table only — keeps the flow and raw source tables private), "flow" (default — data flow and output table, keeping raw source tables private), or "full" (source tables, data flow, and output table together).',
 			servers: ['builder'],
 			input: {
 				workspace: ws,
@@ -3249,6 +3107,34 @@ export function builderTools(core: Core): ToolDef[] {
 			},
 			async run(ctx, a) {
 				return core.versions.shareAsset(ctx.principal, a.asset, { ...opts(ctx), ...(a.mode ? { mode: a.mode } : {}) });
+			},
+		}),
+		defineTool({
+			name: 'unshare_asset',
+			title: 'Unshare an asset',
+			description:
+				'Remove a shared table, data type, or data flow from the workspace Library and return it privately to its sole owning app (or to standalone if no app uses it). Blocked by metadata validation if any other app (draft or published), another shared Library asset, or an organisation library publication depends on it — use `deprecate_asset` instead when multiple apps still rely on it.',
+			servers: ['builder'],
+			destructive: true,
+			input: {
+				workspace: ws,
+				asset: z.string().describe('e.g. "recordType:deal", "table:deal", or "pipeline:contact_directory"'),
+				targetApp: appArg
+					.optional()
+					.describe(
+						'Optional app slug to receive private ownership (inferred automatically when only one app uses it)',
+					),
+				mode: z
+					.enum(['private', 'output', 'flow'])
+					.optional()
+					.describe('For pipeline:<name> only: "private" (default, full unshare), "output", or "flow"'),
+			},
+			async run(ctx, a) {
+				return core.versions.unshareAsset(ctx.principal, a.asset, {
+					...opts(ctx),
+					...(a.targetApp ? { targetApp: a.targetApp } : {}),
+					...(a.mode ? { mode: a.mode } : {}),
+				});
 			},
 		}),
 		defineTool({
