@@ -258,4 +258,33 @@ describe('buildMachine — Floor 1 ↔ Floor 2 action wiring and Screen Flow sum
 		const orphanBlock = allBlocks.find((b) => b.ref === 'function:test_action')!;
 		expect(orphanBlock.warnings?.[0]).toContain('Not linked to any button on Floor 1');
 	});
+
+	it('wires event-triggered automations and nested declarative workflow steps to their data types', () => {
+		const eventAuto: FunctionDef = {
+			id: 'fn_evt1',
+			name: 'alert_large_expense',
+			label: 'Alert Large Expense',
+			trigger: { kind: 'event', events: ['record.created'], recordTypes: ['expense'] },
+			capabilities: {},
+			steps: [
+				{
+					step: 'if',
+					cel: 'true',
+					do: [{ step: 'updateRecord', recordType: 'expense', values: { description: 'Flagged' } }],
+				},
+			],
+		};
+		const appWithAuto: AppDef = { ...app, assets: [...app.assets, 'function:alert_large_expense'] };
+		const snap = fakeSnapshot({
+			app: appWithAuto,
+			table: expenseTable,
+			rt: expenseRt,
+			views: [expenseList],
+			pages: [dashboard],
+			functions: [scanReceipt, eventAuto],
+		});
+		const machine = buildMachine(snap, appWithAuto, policies);
+		expect(machine.wires).toContainEqual({ from: 'recordType:expense', to: 'function:alert_large_expense' });
+		expect(machine.wires).toContainEqual({ from: 'function:alert_large_expense', to: 'recordType:expense' });
+	});
 });

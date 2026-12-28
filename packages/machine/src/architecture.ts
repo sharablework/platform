@@ -82,6 +82,35 @@ export interface ArchPipe {
 	active: boolean;
 }
 
+export type ArchDependencyDirection = 'up' | 'sideways' | 'down';
+
+export interface ArchDependencyHotspot {
+	id: string;
+	blockRef: string;
+	focus?: string;
+}
+
+export interface ArchDependencyEdge {
+	/** Source node id (arrow tail), always oriented outward from the focused block. */
+	from: string;
+	/** Destination node id (arrow head). */
+	to: string;
+	/** When pointing up to a specific active-screen Floor 1 button/control hotspot, its hotspot id. */
+	toHotspotId?: string;
+	direction: ArchDependencyDirection;
+	/** `'direct'` for edges leaving the focused block itself; `'transitive'` for continuation hops. */
+	hop: 'direct' | 'transitive';
+}
+
+export interface ArchDependencyGraph {
+	focusId: string;
+	edges: ArchDependencyEdge[];
+	/** Related node ids (excluding `focusId`) mapped to their direction relative to `focusId`. */
+	relatedById: Record<string, ArchDependencyDirection>;
+	/** Active-screen hotspot ids targeted by upward arrows. */
+	hotspotIds: string[];
+}
+
 export interface ArchModel {
 	app: { slug: string; name: string };
 	originId?: string;
@@ -480,6 +509,239 @@ export function resolveHotspotTarget(model: ArchModel, blockRef: string | undefi
 	if (!direct) return undefined;
 	if (direct !== model.originId) return direct;
 	return model.pipes.find((p) => p.from === direct && model.nodesById[p.to]?.floor === 'engine')?.to;
+}
+
+const ARCH_FLOOR_RANK: Record<ArchFloorId, number> = {
+	screens: 1,
+	engine: 2,
+	vaults: 3,
+	external: 4,
+};
+
+function dependencyDirection(fromFloor: ArchFloorId, toFloor: ArchFloorId): ArchDependencyDirection {
+	const delta = ARCH_FLOOR_RANK[toFloor] - ARCH_FLOOR_RANK[fromFloor];
+	return delta < 0 ? 'up' : delta > 0 ? 'down' : 'sideways';
+}
+
+function isRenderedArchNode(model: ArchModel, node: ArchNode): boolean {
+	if (node.floor !== 'screens') return true;
+	if (node.id === model.originId) return true;
+	return node.kind === 'page' || node.kind === 'list' || node.kind === 'formView';
+}
+
+/**
+ * Compute all architectural dependencies radiating outward from a focused block (Floor 2, 3, or 4):
+ * - upward to Floor 1 screens and exact active-screen action/submit button hotspots (bridging unrendered `query`/`detail` nodes),
+ * - sideways to rules, validations, formulas, workflows, data rules, components, and data flows,
+ * - downward to Floor 3 Data Storage tables and Floor 4 External Systems.
+ */
+export function dependenciesOfArch(
+	model: ArchModel,
+	focusId: string,
+	hotspots?: readonly ArchDependencyHotspot[],
+): ArchDependencyGraph {
+	const focusNode = model.nodesById[focusId];
+	if (!focusNode) return { focusId, edges: [], relatedById: {}, hotspotIds: [] };
+
+	const incoming = new Map<string, string[]>();
+	const outgoing = new Map<string, string[]>();
+	for (const p of model.pipes) {
+		const inc = incoming.get(p.to);
+		if (inc) inc.push(p.from);
+		else incoming.set(p.to, [p.from]);
+
+		const out = outgoing.get(p.from);
+		if (out) out.push(p.to);
+		else outgoing.set(p.from, [p.to]);
+	}
+
+	const edges: ArchDependencyEdge[] = [];
+	const seenEdges = new Set<string>();
+	const relatedById: Record<string, ArchDependencyDirection> = {};
+	const hotspotSet = new Set<string>();
+
+	const markRelated = (id: string) => {
+		if (id === focusId) return;
+		const n = model.nodesById[id];
+		if (!n) return;
+		relatedById[id] ??= dependencyDirection(focusNode.floor, n.floor);
+	};
+
+	const addEdge = (from: string, to: string, hop: 'direct' | 'transitive', toHotspotId?: string) => {
+		if (from === to) return;
+		const a = model.nodesById[from];
+		const b = model.nodesById[to];
+		if (!a || !b) return;
+		const key = `${from}>${to}${toHotspotId ? `#${toHotspotId}` : ''}`;
+		if (seenEdges.has(key)) return;
+		seenEdges.add(key);
+		edges.push({
+			from,
+			to,
+			...(toHotspotId ? { toHotspotId } : {}),
+			direction: dependencyDirection(a.floor, b.floor),
+			hop,
+		});
+		markRelated(from);
+		markRelated(to);
+		if (toHotspotId) hotspotSet.add(toHotspotId);
+	};
+
+	/** Active-screen Floor 1 button/control hotspots that directly trigger a given Floor 2 node. */
+	const matchingHotspotsFor = (engineNodeId: string): ArchDependencyHotspot[] => {
+		if (!hotspots?.length || !model.originId) return [];
+		const node = model.nodesById[engineNodeId];
+		if (node?.floor !== 'engine') return [];
+		const matched: ArchDependencyHotspot[] = [];
+		for (const h of hotspots) {
+			const resolved = resolveHotspotTarget(model, h.blockRef);
+			const directHit = resolved === engineNodeId || h.blockRef === node.blockRef;
+			const submitHit =
+				!directHit &&
+				h.focus === 'submit-button' &&
+				(incoming.get(engineNodeId)?.includes(h.blockRef) ||
+					(resolved ? model.nodesById[resolved]?.blockRef === node.blockRef : false));
+			if (directHit || submitHit) matched.push(h);
+		}
+		return matched;
+	};
+
+	/** Collect rendered Floor 1 screens reachable upstream from an unrendered Floor 1 node (`query` or non-active `detail`). */
+	const resolveRenderedScreens = (startId: string): string[] => {
+		const out: string[] = [];
+		const seen = new Set<string>([startId]);
+		const q = [startId];
+		while (q.length > 0) {
+			const cur = q.shift()!;
+			const n = model.nodesById[cur];
+			if (!n) continue;
+			if (isRenderedArchNode(model, n)) {
+				out.push(cur);
+				continue;
+			}
+			for (const prev of incoming.get(cur) ?? []) {
+				if (seen.has(prev)) continue;
+				seen.add(prev);
+				q.push(prev);
+			}
+		}
+		return out;
+	};
+
+	// 1. Upstream cone (incoming pipes: who triggers / uses / governs this block)
+	const visitedUp = new Set<string>([focusId]);
+	const expandedEngineRefUp = new Set<string>();
+	const upQueue: { id: string; depth: number; viaPipeline: boolean }[] = [
+		{ id: focusId, depth: 0, viaPipeline: false },
+	];
+
+	while (upQueue.length > 0) {
+		const { id: cur, depth, viaPipeline } = upQueue.shift()!;
+		const curNode = model.nodesById[cur];
+		if (!curNode || curNode.floor === 'screens') continue;
+
+		// Stop upstream expansion at another Floor 3 table reached via a data flow so unrelated tables' screens don't fan out.
+		if (cur !== focusId && curNode.floor === 'vaults' && curNode.kind === 'table' && viaPipeline) continue;
+
+		// Deduplicate sibling parts of the same recordType on transitive upward hops (prevents N×M fan-out from rules/formulas).
+		if (curNode.floor === 'engine' && depth > 0) {
+			if (expandedEngineRefUp.has(curNode.blockRef)) continue;
+			expandedEngineRefUp.add(curNode.blockRef);
+		}
+
+		const hop: 'direct' | 'transitive' = depth === 0 ? 'direct' : 'transitive';
+
+		// Match exact active-screen Floor 1 hotspots (action/submit/create buttons) for Floor 2 nodes.
+		let originMatchedByHotspot = false;
+		if (curNode.floor === 'engine' && model.originId) {
+			const hs = matchingHotspotsFor(cur);
+			if (hs.length > 0) {
+				originMatchedByHotspot = true;
+				for (const h of hs) addEdge(cur, model.originId, hop, h.id);
+			}
+		}
+
+		for (const prev of incoming.get(cur) ?? []) {
+			const prevNode = model.nodesById[prev];
+			if (!prevNode) continue;
+
+			if (prevNode.floor === 'screens') {
+				const targets = isRenderedArchNode(model, prevNode) ? [prev] : resolveRenderedScreens(prev);
+				for (const screenId of targets) {
+					if (screenId === model.originId && originMatchedByHotspot) continue;
+					addEdge(cur, screenId, hop);
+					// If the active live screen (`originId`) embeds this Floor 1 list/form screen, also link up to the live screen.
+					if (
+						model.originId &&
+						screenId !== model.originId &&
+						!originMatchedByHotspot &&
+						(incoming.get(screenId) ?? []).includes(model.originId)
+					) {
+						addEdge(cur, model.originId, hop);
+					}
+				}
+				continue;
+			}
+
+			addEdge(cur, prev, hop);
+			if (!visitedUp.has(prev)) {
+				visitedUp.add(prev);
+				upQueue.push({
+					id: prev,
+					depth: depth + 1,
+					viaPipeline: viaPipeline || prevNode.kind === 'dataFlow' || curNode.kind === 'dataFlow',
+				});
+			}
+		}
+	}
+
+	// 2. Downstream cone (outgoing pipes: what rules, workflows, tables & external systems this block flows into)
+	const visitedDown = new Set<string>([focusId]);
+	const expandedEngineRefDown = new Set<string>();
+	const downQueue: { id: string; depth: number; viaPipeline: boolean }[] = [
+		{ id: focusId, depth: 0, viaPipeline: false },
+	];
+
+	while (downQueue.length > 0) {
+		const { id: cur, depth, viaPipeline } = downQueue.shift()!;
+		const curNode = model.nodesById[cur];
+		if (!curNode) continue;
+
+		// Stop downstream expansion at a source table reached through a Floor 3 data flow.
+		if (cur !== focusId && curNode.floor === 'vaults' && curNode.kind === 'table' && viaPipeline) continue;
+
+		// Deduplicate sibling parts of the same recordType on transitive downward hops (e.g. Action → N rules → Table).
+		if (curNode.floor === 'engine' && depth > 0) {
+			if (expandedEngineRefDown.has(curNode.blockRef)) continue;
+			expandedEngineRefDown.add(curNode.blockRef);
+		}
+
+		const hop: 'direct' | 'transitive' = depth === 0 ? 'direct' : 'transitive';
+		for (const next of outgoing.get(cur) ?? []) {
+			const nextNode = model.nodesById[next];
+			if (!nextNode) continue;
+
+			// When focusing a Floor 2 block, don't spill sideways across Floor 3 data flows into other tables.
+			if (focusNode.floor === 'engine' && curNode.floor === 'vaults' && nextNode.floor === 'vaults') continue;
+
+			addEdge(cur, next, hop);
+			if (!visitedDown.has(next)) {
+				visitedDown.add(next);
+				downQueue.push({
+					id: next,
+					depth: depth + 1,
+					viaPipeline: viaPipeline || nextNode.kind === 'dataFlow' || curNode.kind === 'dataFlow',
+				});
+			}
+		}
+	}
+
+	return {
+		focusId,
+		edges,
+		relatedById,
+		hotspotIds: [...hotspotSet],
+	};
 }
 
 /** Map one `TrailStepView` to its exact node in the 3-floor building. */

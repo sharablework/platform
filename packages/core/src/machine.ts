@@ -17,6 +17,7 @@ import {
 	shapeRuleWords,
 	type TableDef,
 	type ViewDef,
+	type WorkflowStep,
 } from '@sharablework/metadata';
 import { ownsFunction } from './functions/actions.ts';
 import { appRecordTypes } from './records/access.ts';
@@ -381,6 +382,17 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 			if (rtNames.includes(rt)) wire(`function:${fn.name}`, `recordType:${rt}`);
 		if (t.kind === 'action' && t.recordType && rtNames.includes(t.recordType))
 			wire(`function:${fn.name}`, `recordType:${t.recordType}`);
+		if (t.kind === 'event') {
+			for (const rt of t.recordTypes ?? []) {
+				if (rtNames.includes(rt)) wire(`recordType:${rt}`, `function:${fn.name}`);
+			}
+		}
+		const stepRecordTypes = new Set<string>();
+		collectWorkflowRecordTypes(fn.steps, stepRecordTypes);
+		for (const scr of fn.screens ?? []) collectWorkflowRecordTypes(scr.steps, stepRecordTypes);
+		for (const rt of stepRecordTypes) {
+			if (rtNames.includes(rt)) wire(`function:${fn.name}`, `recordType:${rt}`);
+		}
 	}
 	const placedActions = new Set<string>();
 	const wireAction = (from: string, actionName: string) => {
@@ -592,6 +604,25 @@ export function buildMachine(snap: Snapshot, app: AppDef, policies: PolicySet): 
 		blocks: blocks.filter((b) => b.layer === id),
 	}));
 	return { app: { slug: app.slug, name: app.name }, layers, wires, blockCount: blocks.length };
+}
+
+function collectWorkflowRecordTypes(steps: WorkflowStep[] | undefined, out: Set<string>) {
+	if (!steps?.length) return;
+	for (const s of steps) {
+		if (
+			s.step === 'createRecord' ||
+			s.step === 'updateRecord' ||
+			s.step === 'deleteRecord' ||
+			s.step === 'findRecords'
+		) {
+			out.add(s.recordType);
+		} else if (s.step === 'forEach') {
+			collectWorkflowRecordTypes(s.steps, out);
+		} else if (s.step === 'if') {
+			collectWorkflowRecordTypes(s.do, out);
+			collectWorkflowRecordTypes(s.otherwise, out);
+		}
+	}
 }
 
 function navTargets(items: AppDef['navigation'], kind: 'view' | 'page'): string[] {

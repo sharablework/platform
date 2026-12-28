@@ -37,10 +37,12 @@ import {
 import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query';
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+	type ArchDependencyGraph,
 	type ArchFloorId,
 	type ArchNode,
 	blockFloor,
 	buildArchitecture,
+	dependenciesOfArch,
 	isWriteTrail,
 	resolveArchNode,
 	resolveHotspotTarget,
@@ -191,9 +193,22 @@ function pickSegmentPorts(
 		return { start: a.bottom, end: b.top, startDir: 'down', endDir: 'down' };
 	}
 	if (fb < fa) {
+		// Floor 1's right-hand screen list is tightly stacked vertically: arrive cleanly on the left accent edge
+		// when coming up from the left so the arrowhead belongs unmistakably to that specific screen row.
+		if (b.inList && a.top.x < b.left.x + 24) {
+			return { start: a.top, end: b.left, startDir: 'up', endDir: 'right' };
+		}
 		return { start: a.top, end: b.bottom, startDir: 'up', endDir: 'up' };
 	}
-	if (b.center.x >= a.center.x) {
+	const dx = b.center.x - a.center.x;
+	const dy = b.center.y - a.center.y;
+	// Same-floor blocks that wrapped onto separate rows connect cleanly top/bottom rather than tight sideways loops.
+	if (Math.abs(dy) > Math.abs(dx) * 1.25 && Math.abs(dy) > 28) {
+		return dy >= 0
+			? { start: a.bottom, end: b.top, startDir: 'down', endDir: 'down' }
+			: { start: a.top, end: b.bottom, startDir: 'up', endDir: 'up' };
+	}
+	if (dx >= 0) {
 		return { start: a.right, end: b.left, startDir: 'right', endDir: 'right' };
 	}
 	return { start: a.left, end: b.right, startDir: 'left', endDir: 'left' };
@@ -211,6 +226,9 @@ function buildSegmentCurve(start: Pt, end: Pt, startDir: PortDir, endDir: PortDi
 	} else if (startDir === 'left' && endDir === 'down') {
 		c1 = { x: start.x + dx * 0.52, y: start.y };
 		c2 = { x: end.x, y: start.y + dy * 0.46 };
+	} else if (startDir === 'up' && endDir === 'right') {
+		c1 = { x: start.x, y: start.y + dy * 0.56 };
+		c2 = { x: start.x + dx * 0.48, y: end.y };
 	} else if (startDir === 'up' && endDir === 'up') {
 		const pull = Math.min(Math.max(14, Math.abs(dy) * 0.48), Math.max(0, -dy));
 		c1 = { x: start.x, y: start.y - pull };
@@ -465,6 +483,8 @@ export function InspectWorld({
 	const [resizingHud, setResizingHud] = useState(false);
 	const [vpSize, setVpSize] = useState({ w: 960, h: 680 });
 	const [hoveredHotspot, setHoveredHotspot] = useState<ScreenHotspot | undefined>();
+	const [hoveredNodeId, setHoveredNodeId] = useState<string | undefined>();
+	const [pinnedNodeId, setPinnedNodeId] = useState<string | undefined>();
 	// Full-screen Studio configuration state (2nd click on a 3D block, or clicking a live-view button/action hotspot)
 	const [configView, setConfigView] = useState<ConfigViewState | undefined>();
 	const [configHistory, setConfigHistory] = useState<ConfigViewState[]>([]);
@@ -550,6 +570,8 @@ export function InspectWorld({
 		clearLiveModalTimers();
 		setPlaying(false);
 		setHoveredHotspot(undefined);
+		setHoveredNodeId(undefined);
+		setPinnedNodeId(undefined);
 		setIframeFrameMode('modal');
 
 		if (reduced) {
@@ -586,6 +608,7 @@ export function InspectWorld({
 			clearConfigTimers();
 			setPlaying(false);
 			setHoveredHotspot(undefined);
+			setHoveredNodeId(undefined);
 			setConfigHistory([]);
 			setConfigView(next);
 			if (reduced) {
@@ -783,6 +806,8 @@ export function InspectWorld({
 			flyTo3D('building', true, 0);
 		} else {
 			setIsolatedTrailId(undefined);
+			setHoveredNodeId(undefined);
+			setPinnedNodeId(undefined);
 			setPlaying(false);
 			setConfigShown(false);
 			setConfigHistory([]);
@@ -921,6 +946,8 @@ export function InspectWorld({
 		(trailId: string) => {
 			clearLiveModalTimers();
 			setLiveModalPhase('closed');
+			setHoveredNodeId(undefined);
+			setPinnedNodeId(undefined);
 			setIsolatedTrailId(trailId);
 			setHopIndex(0);
 			hopStartedRef.current = performance.now();
@@ -952,6 +979,8 @@ export function InspectWorld({
 		(floor: ArchFloorId) => {
 			setPlaying(false);
 			setCameraFollow(false);
+			setHoveredNodeId(undefined);
+			setPinnedNodeId(undefined);
 			flyTo3D(floor);
 			if (isolatedTrailId && hops.length > 0) {
 				const current = hops[Math.min(hopIndex, hops.length - 1)];
@@ -970,8 +999,11 @@ export function InspectWorld({
 	);
 
 	/**
-	 * Select a block in 3D space (1st click focuses its floor and shows Data & Flow in the right pane; clicking an
-	 * already-selected block on that floor zooms smoothly into full-screen Studio Configuration!).
+	 * Select a Floor 2–4 block in 3D space:
+	 * - 1st click pins its dependency arrows highlighted and opens Data & Flow in the right pane (staying in full
+	 *   overview when clicked from overview so all floors and arrows stay visible while looking around);
+	 * - clicking a different block switches the pinned arrows to that block;
+	 * - clicking the same pinned block again opens full-screen Studio Configuration!
 	 */
 	const jumpToNode = useCallback(
 		(nodeId: string, autoCamera = true, allowConfigure = false) => {
@@ -980,15 +1012,20 @@ export function InspectWorld({
 			if (!target) return;
 			setPlaying(false);
 			setCameraFollow(false);
-			// 2nd click on an already-selected block (when already viewing its floor or overview) zooms into full-screen Configuration!
-			const alreadySelected = selectedId === target.id && (viewMode === target.floor || viewMode === 'building');
-			if (allowConfigure && alreadySelected && renderEditor) {
+			const alreadyPinned = !isolatedTrailId
+				? pinnedNodeId === target.id
+				: selectedId === target.id && (viewMode === target.floor || viewMode === 'building');
+			if (allowConfigure && alreadyPinned && renderEditor) {
 				openConfig({ blockRef: target.blockRef, nodeId: target.id });
 				return;
 			}
+			const hudWasClosed = !hudOpenRef.current;
 			hudOpenRef.current = true;
 			setHudOpen(true);
 			setSelectedId(target.id);
+			if (!isolatedTrailId && target.floor !== 'screens') {
+				setPinnedNodeId(target.id);
+			}
 			if (isolatedTrailId && hops.length > 0) {
 				const current = hops[Math.min(hopIndex, hops.length - 1)];
 				if (current?.nodeId !== target.id) {
@@ -996,9 +1033,34 @@ export function InspectWorld({
 					if (idx >= 0) setHopIndex(idx);
 				}
 			}
-			if (autoCamera) flyTo3D(target.floor, true);
+			if (autoCamera) {
+				if (viewMode === 'building') {
+					if (hudWasClosed) {
+						setSmooth(!reduced);
+						setCam(presetFor('building', true));
+					}
+				} else if (viewMode !== target.floor) {
+					flyTo3D(target.floor, true);
+				} else if (hudWasClosed) {
+					setSmooth(!reduced);
+					setCam(presetFor(target.floor, true));
+				}
+			}
 		},
-		[model, selectedId, viewMode, renderEditor, openConfig, flyTo3D, isolatedTrailId, hops, hopIndex],
+		[
+			model,
+			pinnedNodeId,
+			selectedId,
+			viewMode,
+			renderEditor,
+			openConfig,
+			flyTo3D,
+			presetFor,
+			reduced,
+			isolatedTrailId,
+			hops,
+			hopIndex,
+		],
 	);
 
 	// When an isolated transaction starts, switch Floor 1's live screen to the screen that actually initiated it.
@@ -1069,17 +1131,20 @@ export function InspectWorld({
 		}
 	}, [jumpRequest, inspecting, model, flyTo3D, startTransaction]);
 
-	// Esc steps back cleanly: full-screen config → zoomed live view → exit isolated transaction → zoomed floor back to whole building.
+	// Esc steps back cleanly: full-screen config → zoomed live view → exit isolated transaction → unpin / return to overview.
 	useEffect(() => {
 		if (!inspecting) return;
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key !== 'Escape' || e.defaultPrevented) return;
-			const t = e.target as HTMLElement | null;
-			if (t?.closest('input, textarea, select, [contenteditable="true"]')) return;
+			const t = e.target;
+			if (t instanceof Element && t.closest('input, textarea, select, [contenteditable="true"]')) return;
 			if (configView) closeConfig();
 			else if (liveModalOpen) closeLiveModal();
 			else if (isolatedTrailId) exitIsolation();
-			else if (viewMode !== 'building') flyTo3D('building');
+			else if (pinnedNodeId || viewMode !== 'building') {
+				setPinnedNodeId(undefined);
+				if (viewMode !== 'building') flyTo3D('building');
+			}
 		};
 		document.addEventListener('keydown', onKey);
 		return () => document.removeEventListener('keydown', onKey);
@@ -1090,6 +1155,7 @@ export function InspectWorld({
 		liveModalOpen,
 		closeLiveModal,
 		viewMode,
+		pinnedNodeId,
 		isolatedTrailId,
 		exitIsolation,
 		flyTo3D,
@@ -1128,6 +1194,19 @@ export function InspectWorld({
 		() => (model && hoveredHotspot ? resolveHotspotTarget(model, hoveredHotspot.blockRef) : undefined),
 		[model, hoveredHotspot],
 	);
+
+	// Floor 2–4 dependency arrows: pin-lock keeps a clicked block's arrows steady while moving the cursor/orbiting;
+	// Floor 1 button hotspot hover still takes precedence while hovered, and isolated transaction replay stays uncluttered.
+	const validPinnedId = !isolatedTrailId && pinnedNodeId && model?.nodesById[pinnedNodeId] ? pinnedNodeId : undefined;
+	const validHoveredId =
+		!isolatedTrailId && !validPinnedId && hoveredNodeId && model?.nodesById[hoveredNodeId] ? hoveredNodeId : undefined;
+	const depFocusId = hoveredHotspot ? undefined : (validPinnedId ?? validHoveredId);
+	const depMode: 'pinned' | 'hover' | undefined = depFocusId ? (validPinnedId ? 'pinned' : 'hover') : undefined;
+	const activeDeps: ArchDependencyGraph | undefined = useMemo(
+		() => (model && depFocusId ? dependenciesOfArch(model, depFocusId, activeScreen?.hotspots) : undefined),
+		[model, depFocusId, activeScreen?.hotspots],
+	);
+	const activeDepHotspotIds = useMemo(() => new Set(activeDeps?.hotspotIds ?? []), [activeDeps]);
 
 	// Keep hovered hotspot synchronized as the live screen scrolls or re-measures.
 	useEffect(() => {
@@ -1233,6 +1312,8 @@ export function InspectWorld({
 		capturedChains,
 		hoveredHotspot,
 		hoveredHotspotTargetId,
+		activeDeps,
+		depMode,
 	});
 	stateRef.current = {
 		model,
@@ -1245,6 +1326,8 @@ export function InspectWorld({
 		capturedChains,
 		hoveredHotspot,
 		hoveredHotspotTargetId,
+		activeDeps,
+		depMode,
 	};
 
 	// Project SVG data flow lines only when settled/flying in `in-3d` (hidden while Live View modal is open).
@@ -1408,6 +1491,7 @@ export function InspectWorld({
 					// "Show all" mode: render ONLY real captured write data flows — port-to-port with visible pass-through conduits!
 					if (!reduced) anim = (anim + 0.0032) % 1;
 					const hoveredTrail = hoveredTrailIdRef.current;
+					const depOverlayActive = Boolean(st.activeDeps);
 
 					// Pre-index entry & exit points per node across all visible segments to draw through-block conduits & sink halos.
 					const nodeIn = new Map<string, { pt: Pt; stroke: string; hovered: boolean }>();
@@ -1422,10 +1506,10 @@ export function InspectWorld({
 						const { start, end, startDir, endDir } = pickSegmentPorts(a, b, na.floor, nb.floor);
 						if (!inBounds(start, vr) || !inBounds(end, vr)) continue;
 
-						const isHovered = Boolean(hoveredTrail && seg.trailIds.has(hoveredTrail));
-						const isDimmed = Boolean(hoveredTrail && !isHovered);
+						const isHovered = Boolean(!depOverlayActive && hoveredTrail && seg.trailIds.has(hoveredTrail));
+						const isDimmed = depOverlayActive || Boolean(hoveredTrail && !isHovered);
 						const stroke = seg.failed ? 'var(--ui-danger)' : 'var(--ui-ring)';
-						const opacity = isHovered ? 1 : isDimmed ? 0.25 : 0.88;
+						const opacity = isHovered ? 1 : depOverlayActive ? 0.16 : isDimmed ? 0.25 : 0.88;
 						const width = isHovered ? 3 : 2.2;
 
 						const prevOut = nodeOut.get(seg.from);
@@ -1442,12 +1526,13 @@ export function InspectWorld({
 						});
 						const hitD = `M${hitPts[0]} L${hitPts.slice(1).join(' L')}`;
 
+						const hitStyle = depOverlayActive ? 'pointer-events:none' : 'pointer-events:stroke;cursor:pointer';
 						curvePieces.push(
 							`<g data-trail-flow="${escapeXml(seg.trail.id)}" style="pointer-events:none">` +
 								`<path d="${curve.d}" fill="none" stroke="var(--ui-surface)" stroke-width="${(width + 2.8).toFixed(1)}" opacity="${(opacity * 0.75).toFixed(2)}" stroke-linecap="round" style="pointer-events:none" />` +
 								`<path d="${curve.d}" fill="none" stroke="${stroke}" stroke-width="${width}" opacity="${opacity}"${seg.failed ? ' stroke-dasharray="4 4"' : ''} stroke-linecap="round" style="pointer-events:none" />` +
 								`<path d="${entryChevronPath(end, endDir)}" fill="none" stroke="${stroke}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" opacity="${opacity}" style="pointer-events:none" />` +
-								`<path d="${hitD}" fill="none" stroke="transparent" stroke-width="18" stroke-linecap="round" style="pointer-events:stroke;cursor:pointer"><title>${tip}</title></path>` +
+								`<path d="${hitD}" fill="none" stroke="transparent" stroke-width="18" stroke-linecap="round" style="${hitStyle}"><title>${tip}</title></path>` +
 								`</g>`,
 						);
 					}
@@ -1456,8 +1541,8 @@ export function InspectWorld({
 					for (const [nodeId, entry] of nodeIn) {
 						const exit = nodeOut.get(nodeId);
 						if (!exit) continue;
-						const dimmed = Boolean(hoveredTrail && !entry.hovered && !exit.hovered);
-						const op = entry.hovered || exit.hovered ? 0.68 : dimmed ? 0.14 : 0.44;
+						const dimmed = depOverlayActive || Boolean(hoveredTrail && !entry.hovered && !exit.hovered);
+						const op = entry.hovered || exit.hovered ? 0.68 : depOverlayActive ? 0.08 : dimmed ? 0.14 : 0.44;
 						conduitPieces.push(
 							`<path d="M${entry.pt.x.toFixed(1)},${entry.pt.y.toFixed(1)} L${exit.pt.x.toFixed(1)},${exit.pt.y.toFixed(1)}" fill="none" stroke="${entry.stroke}" stroke-width="1.8" stroke-dasharray="3.5 3.5" opacity="${op.toFixed(2)}" stroke-linecap="round" style="pointer-events:none" />`,
 						);
@@ -1466,12 +1551,12 @@ export function InspectWorld({
 					// Crisp edge-mounted port sockets on every connected origin, pass-through, and destination block.
 					for (const [nodeId, exit] of nodeOut) {
 						const isOrigin = !nodeIn.has(nodeId);
-						const op = hoveredTrail && !exit.hovered ? 0.3 : 0.96;
+						const op = depOverlayActive ? 0.2 : hoveredTrail && !exit.hovered ? 0.3 : 0.96;
 						pushPort(exit.pt, exit.stroke, 'exit', op, isOrigin);
 					}
 					for (const [nodeId, entry] of nodeIn) {
 						const isSink = !nodeOut.has(nodeId);
-						const op = hoveredTrail && !entry.hovered ? 0.3 : 0.96;
+						const op = depOverlayActive ? 0.2 : hoveredTrail && !entry.hovered ? 0.3 : 0.96;
 						pushPort(entry.pt, entry.stroke, isSink ? 'sink' : 'entry', op, false);
 					}
 
@@ -1515,8 +1600,8 @@ export function InspectWorld({
 								acc += s.weight;
 							}
 							const stroke = chain.failed ? 'var(--ui-danger)' : 'var(--ui-ring)';
-							const isDimmed = Boolean(hoveredTrail && hoveredTrail !== chain.trail.id);
-							const op = isDimmed ? 0.25 : 1;
+							const isDimmed = depOverlayActive || Boolean(hoveredTrail && hoveredTrail !== chain.trail.id);
+							const op = depOverlayActive ? 0.16 : isDimmed ? 0.25 : 1;
 							if (activeStep.kind === 'through') {
 								const px = activeStep.from.x + (activeStep.to.x - activeStep.from.x) * localT;
 								const py = activeStep.from.y + (activeStep.to.y - activeStep.from.y) * localT;
@@ -1526,7 +1611,9 @@ export function InspectWorld({
 							} else {
 								const p = cubicAt(activeStep.curve, localT);
 								const dotHit =
-									localT > 0.14 && localT < 0.86 ? 'pointer-events:auto;cursor:pointer' : 'pointer-events:none';
+									!depOverlayActive && localT > 0.14 && localT < 0.86
+										? 'pointer-events:auto;cursor:pointer'
+										: 'pointer-events:none';
 								pulsePieces.push(
 									`<g data-trail-flow="${escapeXml(chain.trail.id)}" style="pointer-events:none">` +
 										`<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="8" fill="${stroke}" opacity="${(op * 0.2).toFixed(2)}" style="pointer-events:none" />` +
@@ -1588,6 +1675,93 @@ export function InspectWorld({
 								}
 							}
 						}
+					}
+				}
+
+				// Interactive dependency arrows for a hovered or pinned Floor 2–4 block:
+				// radiates up to Floor 1 screens/action buttons, sideways to rules/workflows/data flows, and down to data storage.
+				if (st.activeDeps && st.activeDeps.edges.length > 0) {
+					const hotspotAnchors: Record<string, NodeAnchors> = {};
+					for (const hEl of vp.querySelectorAll<HTMLElement>('[data-live-hotspot-id]')) {
+						const hid = hEl.dataset.liveHotspotId ?? '';
+						if (!hid || hotspotAnchors[hid]) continue;
+						const hr = hEl.getBoundingClientRect();
+						if (hr.width === 0 || hr.height === 0) continue;
+						const hCenter = { x: hr.left + hr.width / 2 - vr.left, y: hr.top + hr.height / 2 - vr.top };
+						hotspotAnchors[hid] = {
+							top: readPort(hEl, 'top', vr, { x: hCenter.x, y: hr.top - vr.top }),
+							bottom: readPort(hEl, 'bottom', vr, { x: hCenter.x, y: hr.bottom - vr.top }),
+							left: readPort(hEl, 'left', vr, { x: hr.left - vr.left, y: hCenter.y }),
+							right: readPort(hEl, 'right', vr, { x: hr.right - vr.left, y: hCenter.y }),
+							center: hCenter,
+							inList: false,
+						};
+					}
+
+					const depStroke = 'var(--ui-accent-text)';
+					const depMode = st.depMode ?? 'hover';
+					const depNodeIn = new Map<string, Pt>();
+					const depNodeOut = new Map<string, Pt>();
+					const depOutgoingCount = new Map<string, number>();
+					for (const e of st.activeDeps.edges) {
+						depOutgoingCount.set(e.from, (depOutgoingCount.get(e.from) ?? 0) + 1);
+					}
+
+					st.activeDeps.edges.forEach((edge, idx) => {
+						const fromAnchor = anchors[edge.from];
+						const fromNode = m.nodesById[edge.from];
+						const toNode = m.nodesById[edge.to];
+						if (!fromAnchor || !fromNode || !toNode) return;
+						const toAnchor = (edge.toHotspotId ? hotspotAnchors[edge.toHotspotId] : undefined) ?? anchors[edge.to];
+						if (!toAnchor) return;
+
+						const { start, end, startDir, endDir } = pickSegmentPorts(
+							fromAnchor,
+							toAnchor,
+							fromNode.floor,
+							toNode.floor,
+						);
+						if (!inBounds(start, vr) || !inBounds(end, vr)) return;
+
+						const curve = buildSegmentCurve(start, end, startDir, endDir);
+						const isDirect = edge.hop === 'direct';
+						const width = isDirect ? 2.6 : 2.1;
+						const opacity = isDirect ? 0.98 : 0.82;
+						const chevronWidth = isDirect ? 2.1 : 1.9;
+
+						if (edge.from !== st.activeDeps?.focusId) depNodeOut.set(edge.from, start);
+						if (!edge.toHotspotId) depNodeIn.set(edge.to, end);
+
+						const hotspotAttr = edge.toHotspotId ? ` data-dep-hotspot-target="${escapeXml(edge.toHotspotId)}"` : '';
+						curvePieces.push(
+							`<g data-dep-wire="${escapeXml(edge.from)}>${escapeXml(edge.to)}" data-dep-dir="${edge.direction}" data-dep-mode="${depMode}"${hotspotAttr} style="pointer-events:none">` +
+								`<path d="${curve.d}" fill="none" stroke="var(--ui-surface)" stroke-width="${(width + 3).toFixed(1)}" opacity="${(opacity * 0.85).toFixed(2)}" stroke-linecap="round" style="pointer-events:none" />` +
+								`<path d="${curve.d}" fill="none" stroke="${depStroke}" stroke-width="${width}" opacity="${opacity}" stroke-linecap="round" style="pointer-events:none" />` +
+								`<path d="${entryChevronPath(end, endDir)}" fill="none" stroke="${depStroke}" stroke-width="${chevronWidth}" stroke-linecap="round" stroke-linejoin="round" opacity="${opacity}" style="pointer-events:none" />` +
+								`</g>`,
+						);
+
+						const isFocusOrigin = edge.from === st.activeDeps?.focusId;
+						const isTerminal = Boolean(edge.toHotspotId) || !depOutgoingCount.has(edge.to);
+						pushPort(start, depStroke, 'exit', opacity, isFocusOrigin);
+						pushPort(end, depStroke, isTerminal ? 'sink' : 'entry', opacity, false);
+
+						if (!reduced && isDirect) {
+							const pt = cubicAt(curve, (now * 0.00055 + idx * 0.19) % 1);
+							pulsePieces.push(
+								`<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="7.5" fill="${depStroke}" opacity="0.2" style="pointer-events:none" />` +
+									`<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="3.6" fill="#ffffff" stroke="${depStroke}" stroke-width="2" style="pointer-events:none" />`,
+							);
+						}
+					});
+
+					// Subtle dashed conduit through intermediate blocks on transitive dependency chains.
+					for (const [nodeId, entryPt] of depNodeIn) {
+						const exitPt = depNodeOut.get(nodeId);
+						if (!exitPt) continue;
+						conduitPieces.push(
+							`<path d="M${entryPt.x.toFixed(1)},${entryPt.y.toFixed(1)} L${exitPt.x.toFixed(1)},${exitPt.y.toFixed(1)}" fill="none" stroke="${depStroke}" stroke-width="1.8" stroke-dasharray="3.5 3.5" opacity="0.52" stroke-linecap="round" style="pointer-events:none" />`,
+						);
 					}
 				}
 				svg.innerHTML = [...conduitPieces, ...curvePieces, ...portPieces, ...pulsePieces].join('');
@@ -1947,38 +2121,66 @@ export function InspectWorld({
 		dragRef.current = null;
 		setDragging(false);
 		if (wasClick && !(e.target as HTMLElement).closest('[data-floor], [data-hud], [data-trail-flow]')) {
+			setPinnedNodeId(undefined);
 			flyTo3D('building');
 		}
 	};
 
-	const renderNode = (node: ArchNode, stripe: string, line: string) => {
+	const renderNode = (node: ArchNode, stripe: string, line: string, interactive = true) => {
 		const isSelected = activeId === node.id;
-		const isHotspotTarget = hoveredHotspotTargetId === node.id;
+		const isHotspotTarget = interactive && hoveredHotspotTargetId === node.id;
+		const isDepFocus = interactive && activeDeps?.focusId === node.id;
+		const depRel = interactive ? activeDeps?.relatedById[node.id] : undefined;
+		const isDepRelated = Boolean(depRel);
 		const isStuck = node.stopped > 0;
 		const hasFlow = !isolatedTrailId && flowingNodeIds.has(node.id);
 		const dimmed = Boolean(isolatedTrailId && hops.length > 0 && !isolatedNodeIds.has(node.id) && !isHotspotTarget);
+		const depDimmed = Boolean(interactive && activeDeps && !isDepFocus && !isDepRelated && !isHotspotTarget);
 		return (
 			<button
 				key={node.id}
 				type="button"
-				data-arch-node={node.id}
+				data-arch-node={interactive ? node.id : undefined}
 				data-hotspot-target={isHotspotTarget ? 'true' : undefined}
-				onClick={(e) => {
-					e.stopPropagation();
-					jumpToNode(node.id, true, true);
-				}}
+				data-dep-focus={isDepFocus ? depMode : undefined}
+				data-dep-related={depRel}
+				onPointerEnter={
+					interactive
+						? () => {
+								if (!liveModalOpen) setHoveredNodeId(node.id);
+							}
+						: undefined
+				}
+				onPointerLeave={
+					interactive
+						? () => {
+								setHoveredNodeId((cur) => (cur === node.id ? undefined : cur));
+							}
+						: undefined
+				}
+				onClick={
+					interactive
+						? (e) => {
+								e.stopPropagation();
+								jumpToNode(node.id, true, true);
+							}
+						: undefined
+				}
 				className="relative flex min-w-[118px] flex-col gap-0.5 rounded-[6px] bg-surface px-2.5 py-1.5 text-left text-fg transition-[opacity,box-shadow]"
 				style={{
-					opacity: dimmed ? 0.22 : 1,
-					boxShadow: isHotspotTarget
-						? `inset 3.5px 0 0 var(--ui-accent-text), 0 0 0 2.2px var(--ui-accent-text), 0 0 0 6px color-mix(in oklch, var(--ui-accent-text) 18%, transparent)`
-						: isStuck
-							? `inset 3.5px 0 0 var(--ui-danger), 0 0 0 1.8px var(--ui-danger)`
-							: isSelected
-								? `inset 3.5px 0 0 var(--ui-ring), 0 0 0 2px var(--ui-ring)`
-								: hasFlow
-									? `inset 3px 0 0 ${stripe}, inset 0 0 0 1px color-mix(in oklch, var(--ui-ring) 55%, ${line}), 0 0 0 2px color-mix(in oklch, var(--ui-ring) 14%, transparent), 0 4px 12px -6px ${scheme === 'dark' ? 'rgb(0 0 0 / 0.45)' : 'rgb(107 38 153 / 0.16)'}`
-									: `inset 3px 0 0 ${stripe}, inset 0 0 0 1px ${line}, 0 3px 10px -5px ${scheme === 'dark' ? 'rgb(0 0 0 / 0.35)' : 'rgb(107 38 153 / 0.12)'}`,
+					opacity: dimmed ? 0.22 : depDimmed ? 0.45 : 1,
+					boxShadow:
+						isHotspotTarget || isDepFocus
+							? `inset 3.5px 0 0 var(--ui-accent-text), 0 0 0 2.2px var(--ui-accent-text), 0 0 0 6px color-mix(in oklch, var(--ui-accent-text) 18%, transparent)`
+							: isDepRelated
+								? `inset 3.5px 0 0 var(--ui-accent-text), 0 0 0 1.8px var(--ui-accent-text), 0 0 0 4px color-mix(in oklch, var(--ui-accent-text) 14%, transparent)`
+								: isStuck
+									? `inset 3.5px 0 0 var(--ui-danger), 0 0 0 1.8px var(--ui-danger)`
+									: isSelected
+										? `inset 3.5px 0 0 var(--ui-ring), 0 0 0 2px var(--ui-ring)`
+										: hasFlow
+											? `inset 3px 0 0 ${stripe}, inset 0 0 0 1px color-mix(in oklch, var(--ui-ring) 55%, ${line}), 0 0 0 2px color-mix(in oklch, var(--ui-ring) 14%, transparent), 0 4px 12px -6px ${scheme === 'dark' ? 'rgb(0 0 0 / 0.45)' : 'rgb(107 38 153 / 0.16)'}`
+											: `inset 3px 0 0 ${stripe}, inset 0 0 0 1px ${line}, 0 3px 10px -5px ${scheme === 'dark' ? 'rgb(0 0 0 / 0.35)' : 'rgb(107 38 153 / 0.12)'}`,
 				}}
 			>
 				<NodePorts />
@@ -2143,7 +2345,7 @@ export function InspectWorld({
 							Floor 2 · Engine Room — rules, formulas &amp; automations
 						</div>
 						<div className="flex flex-wrap gap-2" style={{ minHeight: 72 }}>
-							{f2Nodes.map((n) => renderNode(n, f2Colors.stripe, f2Colors.edge))}
+							{f2Nodes.map((n) => renderNode(n, f2Colors.stripe, f2Colors.edge, false))}
 						</div>
 					</div>
 					<div
@@ -2168,7 +2370,7 @@ export function InspectWorld({
 							Floor 3 · Data Storage
 						</div>
 						<div className="flex flex-wrap gap-2" style={{ minHeight: 68 }}>
-							{f3Nodes.map((n) => renderNode(n, f3Colors.stripe, f3Colors.edge))}
+							{f3Nodes.map((n) => renderNode(n, f3Colors.stripe, f3Colors.edge, false))}
 						</div>
 					</div>
 					{hasFloor4 && (
@@ -2193,7 +2395,7 @@ export function InspectWorld({
 								Floor 4 · External Systems — connected apps &amp; databases
 							</div>
 							<div className="flex flex-wrap gap-2" style={{ minHeight: 64 }}>
-								{f4Nodes.map((n) => renderNode(n, f4Colors.stripe, f4Colors.edge))}
+								{f4Nodes.map((n) => renderNode(n, f4Colors.stripe, f4Colors.edge, false))}
 							</div>
 						</div>
 					)}
@@ -2311,6 +2513,11 @@ export function InspectWorld({
 						<div
 							ref={liveSlotRef}
 							data-live-room
+							data-dep-related={
+								model?.originId && activeDeps?.relatedById[model.originId]
+									? activeDeps.relatedById[model.originId]
+									: undefined
+							}
 							onClick={
 								show3DWorld && !liveModalOpen
 									? (e) => {
@@ -2327,7 +2534,9 @@ export function InspectWorld({
 								'relative overflow-hidden bg-surface',
 								inBoard3D
 									? show3DWorld
-										? 'cursor-pointer rounded-[8px] ring-2 ring-primary shadow-md'
+										? model?.originId && activeDeps?.relatedById[model.originId] && activeDepHotspotIds.size === 0
+											? 'cursor-pointer rounded-[8px] ring-2 ring-accent shadow-md'
+											: 'cursor-pointer rounded-[8px] ring-2 ring-primary shadow-md'
 										: 'rounded-none ring-0 shadow-none'
 									: 'h-full w-full',
 							)}
@@ -2404,9 +2613,11 @@ export function InspectWorld({
 							{/* Interactive data-flow button/action/component hotspots inside the live view on Floor 1 */}
 							{show3DWorld &&
 								!liveModalOpen &&
-								(viewMode === 'building' || viewMode === 'screens') &&
 								(activeScreen?.hotspots ?? []).map((h) => {
-									const isHovered = hoveredHotspot?.id === h.id;
+									const isDepHotspot = activeDepHotspotIds.has(h.id);
+									const interactiveHotspot = viewMode === 'building' || viewMode === 'screens';
+									if (!interactiveHotspot && !isDepHotspot) return null;
+									const isHovered = interactiveHotspot && hoveredHotspot?.id === h.id;
 									const targetId = model ? resolveHotspotTarget(model, h.blockRef) : undefined;
 									const targetNode = targetId && model ? model.nodesById[targetId] : undefined;
 									return (
@@ -2415,25 +2626,37 @@ export function InspectWorld({
 											type="button"
 											data-live-hotspot={h.blockRef}
 											data-live-hotspot-id={h.id}
+											data-dep-hotspot={isDepHotspot ? 'true' : undefined}
 											aria-label={`Configure ${h.label} ${h.role.toLowerCase()}`}
-											onPointerEnter={() => setHoveredHotspot(h)}
-											onPointerMove={() => setHoveredHotspot((cur) => (cur?.id === h.id ? cur : h))}
-											onPointerLeave={() => setHoveredHotspot((cur) => (cur?.id === h.id ? undefined : cur))}
-											onClick={(e) => {
-												e.stopPropagation();
-												if (targetId) setSelectedId(targetId);
-												if (renderEditor && machineQuery.data && findBlock(machineQuery.data, h.blockRef)) {
-													openConfig({
-														blockRef: h.blockRef,
-														nodeId: targetId,
-														focus: h.focus,
-														focusLabel: h.label,
-													});
-												}
-											}}
+											onPointerEnter={interactiveHotspot ? () => setHoveredHotspot(h) : undefined}
+											onPointerMove={
+												interactiveHotspot ? () => setHoveredHotspot((cur) => (cur?.id === h.id ? cur : h)) : undefined
+											}
+											onPointerLeave={
+												interactiveHotspot
+													? () => setHoveredHotspot((cur) => (cur?.id === h.id ? undefined : cur))
+													: undefined
+											}
+											onClick={
+												interactiveHotspot
+													? (e) => {
+															e.stopPropagation();
+															if (targetId) setSelectedId(targetId);
+															if (renderEditor && machineQuery.data && findBlock(machineQuery.data, h.blockRef)) {
+																openConfig({
+																	blockRef: h.blockRef,
+																	nodeId: targetId,
+																	focus: h.focus,
+																	focusLabel: h.label,
+																});
+															}
+														}
+													: undefined
+											}
 											className={cn(
-												'group absolute z-15 cursor-pointer rounded-[5px] transition-all',
-												isHovered
+												'group absolute z-15 rounded-[5px] transition-all',
+												interactiveHotspot ? 'cursor-pointer' : 'pointer-events-none',
+												isHovered || isDepHotspot
 													? 'bg-accent/18 ring-2 ring-accent shadow-sm'
 													: 'ring-1 ring-accent/45 hover:bg-accent/15 hover:ring-2 hover:ring-accent',
 											)}
@@ -2472,19 +2695,24 @@ export function InspectWorld({
 								{f1Screens.map((n) => {
 									const isCurrent = n.id === model?.originId;
 									const isHotspotTarget = hoveredHotspotTargetId === n.id;
+									const depRel = activeDeps?.relatedById[n.id];
+									const isDepRelated = Boolean(depRel);
 									const readyToConfig = isCurrent && selectedId === n.id && Boolean(renderEditor);
 									const dimmed = Boolean(
 										isolatedTrailId && hops.length > 0 && !isolatedNodeIds.has(n.id) && !isHotspotTarget,
 									);
+									const depDimmed = Boolean(activeDeps && !isDepRelated && !isHotspotTarget && !isCurrent);
 									return (
 										<button
 											key={n.id}
 											type="button"
 											data-arch-node={isCurrent ? undefined : n.id}
 											data-hotspot-target={isHotspotTarget ? 'true' : undefined}
+											data-dep-related={depRel}
 											aria-current={isCurrent ? 'page' : undefined}
 											onClick={(e) => {
 												e.stopPropagation();
+												setPinnedNodeId(undefined);
 												if (readyToConfig) {
 													openConfig({ blockRef: n.blockRef, nodeId: n.id });
 													return;
@@ -2508,7 +2736,7 @@ export function InspectWorld({
 											}}
 											className={cn(
 												'relative flex shrink-0 flex-col rounded-[6px] border px-2 py-1.5 text-left transition-colors hover:border-ring',
-												isHotspotTarget
+												isHotspotTarget || isDepRelated
 													? 'border-accent bg-accent/10 ring-2 ring-accent'
 													: isCurrent
 														? 'border-primary bg-primary/10 ring-1 ring-primary/40'
@@ -2519,13 +2747,14 @@ export function InspectWorld({
 																: 'border-line bg-surface/95 hover:bg-surface',
 											)}
 											style={{
-												opacity: dimmed ? 0.22 : 1,
+												opacity: dimmed ? 0.22 : depDimmed ? 0.45 : 1,
 												borderLeftWidth: 3,
-												borderLeftColor: isHotspotTarget
-													? 'var(--ui-accent-text)'
-													: isCurrent
-														? 'var(--ui-primary)'
-														: f1Colors.stripe,
+												borderLeftColor:
+													isHotspotTarget || isDepRelated
+														? 'var(--ui-accent-text)'
+														: isCurrent
+															? 'var(--ui-primary)'
+															: f1Colors.stripe,
 											}}
 										>
 											<NodePorts />
