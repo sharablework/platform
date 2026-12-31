@@ -163,6 +163,12 @@ variable "operator_emails" {
   default     = []
 }
 
+variable "signup_notify_emails" {
+  description = "Optional list of email addresses notified on new user signups (SHARABLE_SIGNUP_NOTIFY_EMAILS). Empty disables signup notifications."
+  type        = list(string)
+  default     = []
+}
+
 variable "mail_from" {
   description = "Verified SES sender address for sign-in links, codes and invitations (e.g. no-reply@app.sharable.work). Empty leaves SES off (log-only outbox). Needs the bootstrap's Mail boundary statement first."
   type        = string

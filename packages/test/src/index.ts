@@ -55,6 +55,8 @@ export async function startTestEnv(
 		billing?: BillingConfig;
 		/** Optional operator auth config for `/api/ops/v1/feedback`. */
 		ops?: FeedbackOpsConfig;
+		/** Optional recipient email(s) notified on every new user signup (`SHARABLE_SIGNUP_NOTIFY_EMAILS`). */
+		signupNotifyEmails?: string[] | false;
 	} = {},
 ): Promise<TestEnv> {
 	const pooledAdminUrl = process.env.SHARABLE_TEST_PG_ADMIN_URL;
@@ -119,6 +121,7 @@ export async function startTestEnv(
 		...(opts.slack ? { slack: opts.slack } : {}),
 		...(opts.billing ? { billing: opts.billing } : {}),
 		...(opts.ops ? { ops: opts.ops } : {}),
+		...(opts.signupNotifyEmails !== undefined ? { signupNotifyEmails: opts.signupNotifyEmails } : {}),
 		rateLimits: opts.rateLimits ?? false,
 	});
 	let http: ReturnType<typeof serve> | undefined;

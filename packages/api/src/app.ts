@@ -62,6 +62,7 @@ import { openApiFor } from './openapi.ts';
 import { onError } from './problem.ts';
 import { clientIp, DEFAULT_RATE_LIMITS, type RateLimits, rateLimit } from './rate-limit.ts';
 import { recordRoutes } from './records-routes.ts';
+import { extractSignupContextFromRequest, type SignupContextTracker } from './signup-notify.ts';
 import { versionRoutes } from './versions-routes.ts';
 
 /** URL segments of definition kinds. */
@@ -125,6 +126,7 @@ export function createApp(
 		billing?: BillingConfig;
 		ops?: FeedbackOpsConfig;
 		openaiAppsChallenge?: string;
+		signupContext?: SignupContextTracker;
 	} = {},
 ): Hono<Env> {
 	const app = new Hono<Env>();
@@ -365,7 +367,24 @@ export function createApp(
 		headers.append('set-cookie', clearLinkCookie(urls.web));
 		return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 	});
-	app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw));
+	app.on(['GET', 'POST'], '/api/auth/*', async (c) => {
+		if (!opts.signupContext) return auth.handler(c.req.raw);
+		const ctx = extractSignupContextFromRequest(c.req.raw, c.req.path);
+		if (
+			c.req.method === 'POST' &&
+			(c.req.path === '/api/auth/sign-in/magic-link' || c.req.path === '/api/auth/email-otp/send-verification-otp')
+		) {
+			try {
+				const body = (await c.req.raw.clone().json()) as { email?: unknown };
+				if (typeof body?.email === 'string' && body.email.includes('@')) {
+					opts.signupContext.rememberForEmail(body.email, ctx);
+				}
+			} catch {
+				// Non-JSON body; let Better Auth handle validation.
+			}
+		}
+		return opts.signupContext.run(ctx, () => auth.handler(c.req.raw));
+	});
 
 	const user = requireUser(auth);
 	const member = requireMember(core);
@@ -473,6 +492,18 @@ export function createApp(
 		const api = auth.api as unknown as {
 			signInMagicLink(a: { body: Record<string, string>; headers: Headers }): Promise<unknown>;
 		};
+		if (opts.signupContext && info.email) {
+			const inviteCtx = extractSignupContextFromRequest(c.req.raw, c.req.path);
+			opts.signupContext.rememberForEmail(info.email, {
+				...inviteCtx,
+				method: 'invite',
+				invitedTo: {
+					workspace: info.workspace ?? '',
+					...(info.app ? { app: info.app } : {}),
+					...(info.from ? { from: info.from } : {}),
+				},
+			});
+		}
 		const url = await captureSignInLink(() =>
 			api.signInMagicLink({
 				body: { email: info.email as string, name, callbackURL: `${urls.web}/invite` },

@@ -124,6 +124,7 @@ module "api" {
   stripe_price_ids      = var.stripe_price_ids
   openai_apps_challenge = var.openai_apps_challenge
   operator_emails       = var.operator_emails
+  signup_notify_emails  = var.signup_notify_emails
   mail_from             = var.mail_from
   mail_hosted_zone_id   = var.mail_hosted_zone_id != null ? var.mail_hosted_zone_id : var.hosted_zone_id
 }

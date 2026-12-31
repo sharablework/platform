@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
 	buildIdentifyPayload,
+	buildSignupContextHeader,
 	extractEmailDomain,
 	extractQueryAttribution,
 	parseAttributionCookie,
 	resolveGrowthAttribution,
+	SIGNUP_CONTEXT_HEADER,
 	shouldEnableGrowthTelemetry,
 } from './growth-telemetry.ts';
 
@@ -92,5 +94,40 @@ describe('growth attribution & PostHog stitch', () => {
 		});
 		expect(extractEmailDomain('founder@Sharable.Work')).toBe('sharable.work');
 		expect(extractEmailDomain('invalid')).toBe('');
+	});
+
+	it('encodes signup context (including Unicode idea and referral info) as ASCII base64url header', () => {
+		const headers = buildSignupContextHeader({
+			method: 'magic_link',
+			idea: 'Track café orders ☕️',
+			plan: 'Pro (annual)',
+			attribution: {
+				first_channel: 'organic',
+				first_detail: 'google',
+				first_landing: '/crm',
+				last_utm: { utm_source: 'google', utm_campaign: 'spring' },
+				trail: ['/crm', '/sign-up'],
+			},
+		});
+		const encoded = headers[SIGNUP_CONTEXT_HEADER];
+		expect(encoded).toBeDefined();
+		expect(encoded).toMatch(/^[A-Za-z0-9_-]+$/);
+		const decoded = JSON.parse(Buffer.from(encoded!, 'base64url').toString('utf8')) as {
+			method: string;
+			idea: string;
+			plan: string;
+			attribution: Record<string, unknown>;
+		};
+		expect(decoded.method).toBe('magic_link');
+		expect(decoded.idea).toBe('Track café orders ☕️');
+		expect(decoded.plan).toBe('Pro (annual)');
+		expect(decoded.attribution).toMatchObject({
+			firstChannel: 'organic',
+			firstDetail: 'google',
+			firstLanding: '/crm',
+			utmSource: 'google',
+			utmCampaign: 'spring',
+			trail: ['/crm', '/sign-up'],
+		});
 	});
 });

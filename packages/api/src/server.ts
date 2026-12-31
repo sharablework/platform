@@ -23,6 +23,7 @@ import { type AuthOptions, authUrls, createAuth } from './auth.ts';
 import { type BillingConfig, billingConfigFromEnv } from './billing/index.ts';
 import { connectorsFromEnv, mergeConnectorsPorts } from './connectors.ts';
 import type { FeedbackOpsConfig } from './feedback-routes.ts';
+import { notifyUserSignup, parseSignupNotifyEmails, SignupContextTracker } from './signup-notify.ts';
 
 export interface ServerOptions {
 	config?: DatabaseConfig;
@@ -48,6 +49,11 @@ export interface ServerOptions {
 	billing?: BillingConfig;
 	/** Optional operator auth overrides for `/api/ops/v1/feedback` (`SHARABLE_OPS_TOKEN` / `SHARABLE_OPERATOR_EMAILS`). */
 	ops?: FeedbackOpsConfig;
+	/**
+	 * Optional recipient email(s) notified on every new user signup (`SHARABLE_SIGNUP_NOTIFY_EMAILS`).
+	 * Defaults to off (empty) so self-hosted and open-source installs send no signup notifications unless opted in.
+	 */
+	signupNotifyEmails?: string[] | false;
 }
 
 export function createServer(opts: ServerOptions = {}) {
@@ -91,19 +97,38 @@ export function createServer(opts: ServerOptions = {}) {
 	core.sharing
 		.start(authUrls(opts.auth).web)
 		.catch((e) => console.error('Could not start reminders for unused invitations', e));
+	const signupNotifyRecipients =
+		opts.signupNotifyEmails === false
+			? []
+			: (opts.signupNotifyEmails ?? parseSignupNotifyEmails(process.env.SHARABLE_SIGNUP_NOTIFY_EMAILS));
+	const signupContext = new SignupContextTracker();
+	const urls = authUrls(opts.auth);
 	const auth = createAuth(pool, {
 		...opts.auth,
 		onUserCreated: async (user) => {
-			await core.workspaces.createWorkspace(user, { name: `${user.name || user.email.split('@')[0]}'s workspace` });
+			const workspace = await core.workspaces.createWorkspace(user, {
+				name: `${user.name || user.email.split('@')[0]}'s workspace`,
+			});
 			// Workspaces whose identity provider provisioned them (SCIM) take them in now.
 			await core.identity.userCreated(user);
+			const context = signupContext.consumeForEmail(user.email);
+			if (signupNotifyRecipients.length > 0 && host.mail) {
+				await notifyUserSignup({
+					recipients: signupNotifyRecipients,
+					mail: host.mail,
+					user,
+					workspace: { name: workspace.name, slug: workspace.slug },
+					context,
+					appUrl: urls.web,
+				});
+			}
 		},
 		onSsoSignIn: (user, providerId) => core.identity.signedIn(user, providerId),
 		...(host.mail ? { mail: host.mail } : {}),
 	});
 	const slack = opts.slack ?? slackFromEnv(process.env, pool);
 	const billing = opts.billing ?? billingConfigFromEnv(process.env);
-	const app = createApp(core, auth, authUrls(opts.auth), {
+	const app = createApp(core, auth, urls, {
 		rateLimits: opts.rateLimits ?? {
 			perMinute: Number(process.env.SHARABLE_RATE_LIMIT_PER_MINUTE) || DEFAULT_RATE_LIMITS.perMinute,
 			anonymousPerMinute:
@@ -112,6 +137,7 @@ export function createServer(opts: ServerOptions = {}) {
 		...(slack ? { slack } : {}),
 		...(opts.ops ? { ops: opts.ops } : {}),
 		billing,
+		signupContext,
 	});
 	return {
 		app,
