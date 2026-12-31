@@ -17,6 +17,7 @@ describe('billing entitlements evaluation', () => {
 		expect(ent.showSharableBadge).toBe(false);
 		expect(ent.dataRulesAndSandboxes).toBe(true);
 		expect(ent.connectors.enterprise).toBe(true);
+		expect(ent.includedApiRequestsPerMonth).toBeNull();
 	});
 
 	it('enforces Free tier limits in cloud mode', () => {
@@ -27,6 +28,7 @@ describe('billing entitlements evaluation', () => {
 		expect(ent.maxWorkspaceUsers).toBe(5);
 		expect(ent.maxApps).toBe(3);
 		expect(ent.maxConnectors).toBe(1);
+		expect(ent.includedApiRequestsPerMonth).toBe(50_000);
 		expect(ent.customDomains).toBe(false);
 		expect(ent.showSharableBadge).toBe(true);
 		expect(ent.githubSync).toBe(false);
@@ -59,6 +61,7 @@ describe('billing entitlements evaluation', () => {
 		expect(ent.ssoScim).toBe(false);
 		expect(ent.dataRulesAndSandboxes).toBe(false);
 		expect(ent.connectors).toEqual({ standard: true, enterprise: false });
+		expect(ent.includedApiRequestsPerMonth).toBe(500_000);
 		expect(ent.includedEmailsPerMonth).toBe(51_000);
 		expect(ent.includedSmsPerMonth).toBe(1_000);
 		expect(ent.paymentsFlatCap).toBe(true);
@@ -82,6 +85,7 @@ describe('billing entitlements evaluation', () => {
 		expect(ent.localRuntimeAgents).toBe(1);
 		expect(ent.sharedOrgLibrary).toBe(true);
 		expect(ent.connectors).toEqual({ standard: true, enterprise: true });
+		expect(ent.includedApiRequestsPerMonth).toBe(2_500_000);
 		expect(ent.includedEmailsPerMonth).toBe(35_000);
 		expect(ent.includedSmsPerMonth).toBe(5_000);
 	});
@@ -102,6 +106,7 @@ describe('billing entitlements evaluation', () => {
 		expect(ent.auditLogDays).toBeNull();
 		expect(ent.enterpriseCompliance).toBe(true);
 		expect(ent.paymentsFlatCap).toBe(true);
+		expect(ent.includedApiRequestsPerMonth).toBeNull();
 	});
 
 	it('reverts canceled or unpaid paid plans to Free', () => {
