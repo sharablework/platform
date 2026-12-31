@@ -6,6 +6,9 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 
+export const MigrationModeSchema = z.enum(['backend', 'blocks']);
+export type MigrationMode = z.infer<typeof MigrationModeSchema>;
+
 export const MigrationHandoffSchema = z.object({
 	version: z.literal(1),
 	issuedAt: z.number(),
@@ -15,6 +18,7 @@ export const MigrationHandoffSchema = z.object({
 	appName: z.string().optional(),
 	platform: z.string(),
 	sourceKind: z.string(),
+	mode: MigrationModeSchema.optional(),
 	supabaseUrl: z.string().optional(),
 	tables: z
 		.array(

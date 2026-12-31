@@ -20,6 +20,7 @@ export * from './lifecycle.ts';
 export * from './machine.ts';
 export * from './message-templates.ts';
 export * from './names.ts';
+export * from './origins.ts';
 export * from './package.ts';
 export * from './page-layout.ts';
 export * from './pipelines.ts';

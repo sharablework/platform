@@ -2,7 +2,7 @@
 import { type Core, type DataTokenClaims, looksLikeApiKey, type RecordPrincipal } from '@sharablework/core';
 import { ProblemError } from '@sharablework/metadata';
 import type { Context, MiddlewareHandler } from 'hono';
-import type { Auth } from './auth.ts';
+import { type Auth, appDataApiResource, authUrls, verifyOAuthAccessToken } from './auth.ts';
 import { type LinkSession, linkAllows, readLinkSession } from './link-session.ts';
 
 export interface SessionUser {
@@ -24,7 +24,55 @@ export type Env = {
 	};
 };
 
-export function requireUser(auth: Auth): MiddlewareHandler<Env> {
+const JWT_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+const APP_DATA_ROUTE = /^\/api\/w\/([^/]+)\/apps\/([^/]+)\/v1(\/|$)/;
+
+function bearerTokenOf(c: Context): string | undefined {
+	return /^Bearer\s+(\S+)$/i.exec(c.req.header('authorization') ?? '')?.[1];
+}
+
+/**
+ * Extract candidate Data API resource audiences from an unverified JWT `aud` claim strictly for `/api/me`
+ * (where `:ws` / `:app` are not in the URL). Only `${api}/api/w` and `${api}/api/w/:ws/apps/:app/v1` are
+ * ever eligible — MCP (`/mcp`, `/mcp/builder`) and unrelated audiences are strictly excluded before
+ * cryptographic verification runs.
+ */
+function meCandidateDataApiResources(token: string, apiBase: string): string[] {
+	const base = apiBase.replace(/\/$/, '');
+	const general = `${base}/api/w`;
+	const candidates = new Set<string>([general]);
+	try {
+		const parts = token.split('.');
+		if (parts.length !== 3) return [general];
+		const payload = JSON.parse(Buffer.from(parts[1] ?? '', 'base64url').toString('utf8')) as {
+			aud?: string | string[];
+		};
+		const auds = Array.isArray(payload.aud) ? payload.aud : typeof payload.aud === 'string' ? [payload.aud] : [];
+		for (const a of auds) {
+			if (a === general) {
+				candidates.add(a);
+			} else if (a.startsWith(`${base}/api/w/`)) {
+				const suffix = a.slice(base.length);
+				if (/^\/api\/w\/[^/]+\/apps\/[^/]+\/v1$/.test(suffix)) candidates.add(a);
+			}
+		}
+	} catch {
+		// Malformed JWT will fail verification cleanly below.
+	}
+	return [...candidates];
+}
+
+export interface RequireUserOptions {
+	/** Base URLs for OAuth resource audience verification. */
+	urls?: ReturnType<typeof authUrls>;
+	/** Accept OAuth 2.1 PKCE JWTs bound to the Data API resource audience. */
+	allowDataApiJwt?: boolean;
+	/** Explicit expected resource audiences (overrides path-derived audiences). */
+	expectedResources?: (c: Context<Env>) => string[];
+}
+
+export function requireUser(auth: Auth, opts: RequireUserOptions = {}): MiddlewareHandler<Env> {
+	const urls = opts.urls ?? authUrls();
 	return async (c, next) => {
 		const session = await auth.api.getSession({ headers: c.req.raw.headers });
 		if (session?.user) {
@@ -40,32 +88,57 @@ export function requireUser(auth: Auth): MiddlewareHandler<Env> {
 			await next();
 			return;
 		}
+		// OAuth 2.1 PKCE JWT access tokens issued for the Data API resource audience.
+		const bearer = bearerTokenOf(c);
+		if (opts.allowDataApiJwt && bearer && JWT_RE.test(bearer)) {
+			const resources = opts.expectedResources
+				? opts.expectedResources(c)
+				: meCandidateDataApiResources(bearer, urls.api);
+			const verified = await verifyOAuthAccessToken(auth, c.req.raw, resources);
+			if (verified) {
+				c.set('user', verified.user);
+				await next();
+				return;
+			}
+		}
 		throw new ProblemError('unauthorized', 'Sign in to continue.');
 	};
 }
 
 /** App data routes, which people outside the workspace may reach when the app's audience lets them (§12.4). */
-const APP_DATA = /^\/api\/w\/[^/]+\/apps\/([^/]+)\/v1(\/|$)/;
+const APP_DATA = APP_DATA_ROUTE;
 
 /**
  * The workspace's routes: members as usual. On an app's data routes (`/apps/:app/v1/…`, not the preview), anyone
  * else gets a visitor principal (a signed-in guest, or anonymous); the app's audience then decides (§12.4).
  */
-export function requireMemberOrVisitor(core: Core, auth: Auth): MiddlewareHandler<Env> {
-	const user = requireUser(auth);
+export function requireMemberOrVisitor(core: Core, auth: Auth, urls = authUrls()): MiddlewareHandler<Env> {
+	const standardUser = requireUser(auth, { urls });
+	const dataApiUser = requireUser(auth, {
+		urls,
+		allowDataApiJwt: true,
+		expectedResources: (c) => {
+			const m = APP_DATA.exec(new URL(c.req.url).pathname);
+			if (!m) return [urls.dataApiResource];
+			const ws = decodeURIComponent(m[1] ?? '');
+			const app = decodeURIComponent(m[2] ?? '');
+			return [appDataApiResource(urls.api, ws, app), urls.dataApiResource];
+		},
+	});
 	const member = requireMember(core);
 	return async (c, next) => {
-		if (!APP_DATA.test(new URL(c.req.url).pathname)) {
-			await user(c, async () => {
+		const pathname = new URL(c.req.url).pathname;
+		if (!APP_DATA.test(pathname)) {
+			await standardUser(c, async () => {
 				await member(c, next);
 			});
 			return;
 		}
 		const ws = c.req.param('ws') ?? '';
 		// A data API key (§14.2): its owner, in its app, in production.
-		const bearer = /^Bearer\s+(\S+)$/i.exec(c.req.header('authorization') ?? '')?.[1];
+		const bearer = bearerTokenOf(c);
 		if (bearer && looksLikeApiKey(bearer)) {
-			const app = decodeURIComponent(APP_DATA.exec(new URL(c.req.url).pathname)?.[1] ?? '');
+			const app = decodeURIComponent(APP_DATA.exec(pathname)?.[2] ?? '');
 			const p = await core.apiKeys.principal(bearer, ws, app);
 			if (p.apiKey?.readOnly && c.req.method !== 'GET' && c.req.method !== 'HEAD')
 				throw new ProblemError('forbidden', 'This key can only read.');
@@ -76,11 +149,13 @@ export function requireMemberOrVisitor(core: Core, auth: Auth): MiddlewareHandle
 		const env = c.req.header('sharable-environment') ?? c.req.query('env') ?? 'production';
 		let signedIn = false;
 		try {
-			await user(c, async () => {
+			await dataApiUser(c, async () => {
 				signedIn = true;
 			});
 		} catch (e) {
 			if (!(e instanceof ProblemError) || e.status !== 401) throw e;
+			// Never silently downgrade an explicit invalid / wrong-audience / wrong-app Bearer credential to anonymous.
+			if (bearer) throw e;
 		}
 		if (signedIn) {
 			const u = c.get('user');

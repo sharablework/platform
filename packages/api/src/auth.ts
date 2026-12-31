@@ -8,9 +8,11 @@
  * pages.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { mcp } from '@better-auth/mcp';
+import { randomBytes } from 'node:crypto';
+import { mcp, requireMcpAuth } from '@better-auth/mcp';
 import { sso } from '@better-auth/sso';
 import { signInCodeMail, signInLinkMail } from '@sharablework/core';
+import { isValidRedirectUri, ProblemError } from '@sharablework/metadata';
 import type { MailPort } from '@sharablework/platform';
 import { type BetterAuthOptions, betterAuth } from 'better-auth';
 import { getMigrations } from 'better-auth/db/migration';
@@ -73,8 +75,14 @@ export function authUrls(opts: Pick<AuthOptions, 'baseURL' | 'webURL'> = {}) {
 		web,
 		mcpResource: `${api}/mcp`,
 		mcpBuilderResource: `${api}/mcp/builder`,
+		dataApiResource: `${api}/api/w`,
 		issuer: `${api}/api/auth`,
 	};
+}
+
+/** Canonical RFC 8707 protected-resource URI for one app's Data API. */
+export function appDataApiResource(apiBaseUrl: string, workspaceSlug: string, appSlug: string): string {
+	return `${apiBaseUrl.replace(/\/$/, '')}/api/w/${encodeURIComponent(workspaceSlug)}/apps/${encodeURIComponent(appSlug)}/v1`;
 }
 
 function authConfig(pool: pg.Pool, opts: AuthOptions = {}): BetterAuthOptions {
@@ -133,16 +141,16 @@ function authConfig(pool: pg.Pool, opts: AuthOptions = {}): BetterAuthOptions {
 			}),
 			mcp({
 				resource: urls.mcpResource,
-				resources: [urls.mcpResource, urls.mcpBuilderResource],
-				clientRegistrationDefaultResources: [urls.mcpResource, urls.mcpBuilderResource],
+				resources: [urls.mcpResource, urls.mcpBuilderResource, urls.dataApiResource],
+				clientRegistrationDefaultResources: [urls.mcpResource, urls.mcpBuilderResource, urls.dataApiResource],
 				loginPage: `${urls.web}/oauth/sign-in`,
 				consentPage: `${urls.web}/oauth/consent`,
 				scopes: MCP_SCOPES,
 				// MCP hosts register themselves (RFC 7591). Client ID Metadata Documents (CIMD) are not enabled yet.
 				allowDynamicClientRegistration: true,
 				allowUnauthenticatedClientRegistration: true,
-				// MCP hosts on people's machines (Claude Code, Claude Desktop) register without `application_type`
-				// and receive the code on a loopback callback. RFC 8252 allows http there, and only there.
+				// MCP hosts on people's machines (Claude Code, Claude Desktop) and local dev SPAs
+				// receive the code on a loopback callback. RFC 8252 allows http there, and only there.
 				allowInsecureRedirectUri: (url: URL) => ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname),
 			}),
 		],
@@ -163,6 +171,183 @@ export function createAuth(pool: pg.Pool, opts: AuthOptions = {}) {
 }
 
 export type Auth = ReturnType<typeof createAuth>;
+
+export interface VerifiedOAuthToken {
+	user: { id: string; name: string; email: string };
+	claims: Record<string, unknown> & { sub: string; azp?: string; aud?: string | string[] };
+	resource: string;
+}
+
+/**
+ * Verify an OAuth 2.1 PKCE JWT access token against an explicit ordered list of acceptable resource audiences.
+ * Cryptographically checks signature (local JWKS), issuer, expiry, `azp`, and strict audience match.
+ * Returns `null` when the token fails verification for every expected resource.
+ */
+export async function verifyOAuthAccessToken(
+	auth: Auth,
+	req: Request,
+	expectedResources: readonly string[],
+): Promise<VerifiedOAuthToken | null> {
+	if (!expectedResources.length) return null;
+	for (const resource of expectedResources) {
+		let matchedClaims: (Record<string, unknown> & { sub?: string; azp?: string; aud?: string | string[] }) | null =
+			null;
+		const res = await requireMcpAuth(
+			auth,
+			async (_r, claims) => {
+				matchedClaims = claims as Record<string, unknown> & { sub?: string; azp?: string; aud?: string | string[] };
+				return new Response(null, { status: 200 });
+			},
+			{ resource },
+		)(req);
+		if (res.status === 200 && matchedClaims) {
+			const claims = matchedClaims as Record<string, unknown> & {
+				sub?: string;
+				azp?: string;
+				aud?: string | string[];
+			};
+			if (!claims.sub) return null;
+			const ctx = await auth.$context;
+			const u = await ctx.internalAdapter.findUserById(claims.sub);
+			if (!u) return null;
+			return {
+				user: { id: u.id, name: u.name, email: u.email },
+				claims: { ...claims, sub: claims.sub },
+				resource,
+			};
+		}
+	}
+	return null;
+}
+
+export interface EnsureSpaClientInput {
+	clientId?: string;
+	appName: string;
+	workspaceSlug: string;
+	appSlug: string;
+	redirectUris: string[];
+	apiBaseUrl: string;
+	userId?: string;
+}
+
+export interface EnsureSpaClientResult {
+	clientId: string;
+	resource: string;
+	redirectUris: string[];
+}
+
+/**
+ * Create or update a public PKCE SPA OAuth 2.1 client bound exclusively to one app's Data API resource
+ * (`<api>/api/w/:ws/apps/:app/v1`). Tokens issued to this client can never be replayed against `/mcp` or another app.
+ */
+export async function ensureAppSpaOAuthClient(auth: Auth, input: EnsureSpaClientInput): Promise<EnsureSpaClientResult> {
+	const redirectUris = [...new Set(input.redirectUris.map((u) => u.trim()).filter(Boolean))];
+	if (redirectUris.length === 0) {
+		throw new ProblemError('validation', 'Provide at least one redirect URI for the external frontend.');
+	}
+	for (const uri of redirectUris) {
+		if (!isValidRedirectUri(uri)) {
+			throw new ProblemError(
+				'validation',
+				`'${uri}' is not a valid OAuth redirect URI (must be https:// or loopback http://, with no fragment).`,
+			);
+		}
+	}
+
+	const resource = appDataApiResource(input.apiBaseUrl, input.workspaceSlug, input.appSlug);
+	const ctx = await auth.$context;
+	const adapter = ctx.adapter;
+	const now = new Date();
+
+	// 1. Ensure the per-app protected resource exists in `oauthResource`.
+	const existingResource = await adapter.findOne<{ identifier: string }>({
+		model: 'oauthResource',
+		where: [{ field: 'identifier', value: resource }],
+	});
+	if (!existingResource) {
+		await adapter.create({
+			model: 'oauthResource',
+			data: {
+				identifier: resource,
+				name: `${input.appName} Data API`,
+				dpopBoundAccessTokensRequired: false,
+				disabled: false,
+				policyVersion: 1,
+				createdAt: now,
+				updatedAt: now,
+			},
+		});
+	}
+
+	// 2. Create or update the public PKCE client.
+	let clientId = input.clientId?.trim();
+	const existingClient = clientId
+		? await adapter.findOne<{ clientId: string }>({
+				model: 'oauthClient',
+				where: [{ field: 'clientId', value: clientId }],
+			})
+		: null;
+
+	if (existingClient && clientId) {
+		await adapter.update({
+			model: 'oauthClient',
+			where: [{ field: 'clientId', value: clientId }],
+			update: {
+				name: input.appName,
+				redirectUris,
+				tokenEndpointAuthMethod: 'none',
+				applicationType: 'web',
+				grantTypes: ['authorization_code', 'refresh_token'],
+				responseTypes: ['code'],
+				requirePKCE: true,
+				scopes: MCP_SCOPES,
+				disabled: false,
+				updatedAt: now,
+			},
+		});
+	} else {
+		clientId = clientId || `spa_${randomBytes(12).toString('hex')}`;
+		await adapter.create({
+			model: 'oauthClient',
+			data: {
+				clientId,
+				name: input.appName,
+				redirectUris,
+				tokenEndpointAuthMethod: 'none',
+				applicationType: 'web',
+				grantTypes: ['authorization_code', 'refresh_token'],
+				responseTypes: ['code'],
+				requirePKCE: true,
+				scopes: MCP_SCOPES,
+				disabled: false,
+				skipConsent: false,
+				dpopBoundAccessTokens: false,
+				...(input.userId ? { userId: input.userId } : {}),
+				createdAt: now,
+				updatedAt: now,
+			},
+		});
+	}
+
+	// 3. Link the client exclusively to this app's Data API resource.
+	const existingLinks = await adapter.findMany<{ id: string; clientId: string; resourceId: string }>({
+		model: 'oauthClientResource',
+		where: [{ field: 'clientId', value: clientId }],
+	});
+	const alreadyLinked = existingLinks.some((l) => l.resourceId === resource);
+	if (!alreadyLinked) {
+		await adapter.create({
+			model: 'oauthClientResource',
+			data: {
+				clientId,
+				resourceId: resource,
+				createdAt: now,
+			},
+		});
+	}
+
+	return { clientId, resource, redirectUris };
+}
 
 /** Create or update Better Auth's tables (run as the owner), and let the app role use them. */
 export async function migrateAuth(pool: pg.Pool, appRole: string): Promise<void> {

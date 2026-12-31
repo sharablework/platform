@@ -9,10 +9,12 @@ import {
 	accentOf,
 	canBuild,
 	emptyApp,
+	type FunctionDef,
 	type NavItem,
 	type PageDef,
 	type Principal,
 	ProblemError,
+	type QueryDef,
 	type ResolvedRecordType,
 	type ResolvedView,
 	resolveView,
@@ -20,7 +22,7 @@ import {
 	WorkspaceBrand,
 } from '@sharablework/metadata';
 import { canDeleteApp } from './app-delete.ts';
-import { type ActionSummary, appActions } from './functions/actions.ts';
+import { type ActionSummary, appActions, ownsFunction } from './functions/actions.ts';
 import { type ComponentScript, componentScript, type RendererScript, rendererScript } from './functions/components.ts';
 import { effectiveAudience, ownAudience } from './governance.ts';
 import { buildMachine, type Machine } from './machine.ts';
@@ -550,6 +552,35 @@ export class AppsService {
 				if (t.storage === 'synced') synced.add(slug);
 			}
 			return { connectors: [...connectors], syncedConnectors: [...synced] };
+		});
+	}
+
+	/** Queries and HTTP endpoint functions belonging to an app, for OpenAPI generation. */
+	async openApiExtras(
+		p: RecordPrincipal,
+		appRef: string,
+		opts: { draft?: boolean; contract?: number } = {},
+	): Promise<{ queries: QueryDef[]; endpoints: FunctionDef[] }> {
+		return this.db.asMember(p).run(async (tx) => {
+			const snap = await this.loadSnapshot(tx, p, {
+				app: appRef,
+				draft: opts.draft,
+				...(opts.contract !== undefined ? { contract: opts.contract } : {}),
+			});
+			const app = snap.requireApp(appRef);
+			const allowedRts = new Set(appRecordTypes(app));
+			const queries: QueryDef[] = [];
+			for (const name of snap.storedQueries.keys()) {
+				const q = snap.query(name);
+				if (!q || !allowedRts.has(q.recordType)) continue;
+				const scope = snap.meta.get(`query:${name}`)?.scope;
+				if (scope && scope !== 'workspace' && scope !== app.id && !app.assets.includes(`query:${name}`)) continue;
+				queries.push(q);
+			}
+			const endpoints: FunctionDef[] = [...snap.functions.values()].filter(
+				(f) => f.trigger.kind === 'http' && ownsFunction(snap, app, f.name),
+			);
+			return { queries, endpoints };
 		});
 	}
 }

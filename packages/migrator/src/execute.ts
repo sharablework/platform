@@ -9,9 +9,15 @@
  */
 
 import { type Core, type DesignReview, type RecordPrincipal, reviewDesign } from '@sharablework/core';
-import { type NavItem, ProblemError, toApiName } from '@sharablework/metadata';
+import {
+	defaultRedirectUrisForOrigins,
+	isValidAllowedOrigin,
+	type NavItem,
+	ProblemError,
+	toApiName,
+} from '@sharablework/metadata';
 import { buildMigrationBlueprint, type MigrationBlueprint } from './blueprint.ts';
-import type { MigrationHandoff } from './handoff.ts';
+import type { MigrationHandoff, MigrationMode } from './handoff.ts';
 import { generateSupabaseLockdownSql } from './lockdown.ts';
 
 export interface ExecuteMigrationInput {
@@ -25,6 +31,14 @@ export interface ExecuteMigrationInput {
 	/** Specific native Supabase table names to bind in place (defaults to all tables in the Supabase schema). */
 	tables?: string[];
 	audience?: 'private' | 'members' | 'workspace';
+	/** Dual-mode migration: `'backend'` keeps external frontend + locks down backend; `'blocks'` builds Sharable UI blocks. */
+	mode?: MigrationMode;
+	/** External frontend origin (e.g. `https://my-app.lovable.app`) for `'backend'` mode CORS & OAuth PKCE. */
+	frontendOrigin?: string;
+	/** Explicit allowed CORS origins for `'backend'` mode. */
+	allowedOrigins?: string[];
+	/** Explicit OAuth 2.1 PKCE redirect URIs for `'backend'` mode. */
+	redirectUris?: string[];
 	/** Optional verified handoff payload from `shareablework-scanner`. */
 	handoff?: MigrationHandoff;
 	revokeAuthenticatedOnLockdown?: boolean;
@@ -40,6 +54,9 @@ export interface InstalledMigrationTable {
 export interface ExecuteMigrationResult {
 	appSlug: string;
 	appName: string;
+	mode: MigrationMode;
+	allowedOrigins: string[];
+	redirectUris: string[];
 	connectionId: string;
 	installedTables: InstalledMigrationTable[];
 	validation: { ok: boolean; errors: { path?: string; message: string }[] };
@@ -48,6 +65,20 @@ export interface ExecuteMigrationResult {
 	lockdownSql: string;
 	previewPath: string;
 	buildPath: string;
+}
+
+function extractOriginCandidate(raw: string | undefined): string | undefined {
+	if (!raw) return undefined;
+	const trimmed = raw.trim();
+	if (!trimmed) return undefined;
+	if (isValidAllowedOrigin(trimmed)) return trimmed;
+	try {
+		const u = new URL(trimmed);
+		if (isValidAllowedOrigin(u.origin)) return u.origin;
+	} catch {
+		// not a URL
+	}
+	return undefined;
 }
 
 function makeSlug(raw: string): string {
@@ -166,6 +197,20 @@ export async function executeSupabaseMigration(
 		view: `${t.recordType}_list`,
 	}));
 	const audienceKind = input.audience ?? 'workspace';
+	const mode: MigrationMode = input.mode ?? input.handoff?.mode ?? 'blocks';
+
+	const originCandidates = [
+		...(input.allowedOrigins ?? []),
+		...(input.frontendOrigin ? [input.frontendOrigin] : []),
+		...(mode === 'backend' && input.handoff?.target ? [input.handoff.target] : []),
+	]
+		.map((x) => extractOriginCandidate(x))
+		.filter((x): x is string => Boolean(x));
+	const allowedOrigins = [...new Set(originCandidates)];
+	const redirectUris =
+		input.redirectUris && input.redirectUris.length > 0
+			? [...new Set(input.redirectUris.map((u) => u.trim()).filter(Boolean))]
+			: defaultRedirectUrisForOrigins(allowedOrigins);
 
 	await core.definitions.put(
 		principal,
@@ -177,6 +222,15 @@ export async function executeSupabaseMigration(
 			assets: dataTypes,
 			navigation,
 			audience: { kind: audienceKind },
+			...(mode === 'backend' || allowedOrigins.length > 0
+				? {
+						api: {
+							enabled: true,
+							...(allowedOrigins.length ? { allowedOrigins } : {}),
+							...(redirectUris.length ? { redirectUris } : {}),
+						},
+					}
+				: {}),
 		},
 		{ origin: 'assistant', summary: `Created Sharable app ${baseAppName} over connected Supabase tables` },
 	);
@@ -203,6 +257,9 @@ export async function executeSupabaseMigration(
 	return {
 		appSlug,
 		appName: baseAppName,
+		mode,
+		allowedOrigins,
+		redirectUris,
 		connectionId,
 		installedTables,
 		validation: {

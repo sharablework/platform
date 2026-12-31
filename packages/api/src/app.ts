@@ -23,8 +23,10 @@ import {
 	canBuild,
 	DEFAULT_POLICY_PACK,
 	type DefinitionKind,
+	defaultRedirectUrisForOrigins,
 	type Filter,
 	isProblemError,
+	isValidAllowedOrigin,
 	ProblemError,
 	type SortSpec,
 	type TableDef,
@@ -36,7 +38,7 @@ import { type Context, Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { suggestFormula } from './ai-formula.ts';
 import { Assistant, type AssistantEvent } from './assistant.ts';
-import { type Auth, authUrls, captureSignInLink } from './auth.ts';
+import { type Auth, authUrls, captureSignInLink, ensureAppSpaOAuthClient } from './auth.ts';
 import {
 	assertCanAddMember,
 	assertCanConnect,
@@ -52,6 +54,7 @@ import {
 } from './billing/index.ts';
 import { FAKE_AIRTABLE_PATH, FAKE_GOOGLE_PATH, FAKE_SALESFORCE_PATH } from './connectors.ts';
 import { type Env, jsonBody, requireMember, requireMemberOrVisitor, requireUser } from './context.ts';
+import { externalFrontendCors } from './cors.ts';
 import { type FeedbackOpsConfig, opsFeedbackRoutes, workspaceFeedbackRoutes } from './feedback-routes.ts';
 import { functionAiRoute, functionFetchRoute, functionFilesRoute, functionRoutes } from './function-routes.ts';
 import { identityAdminRoutes, scimRoutes } from './identity-routes.ts';
@@ -132,6 +135,8 @@ export function createApp(
 	app.onError(onError);
 	app.notFound((c) => onError(new ProblemError('notFound', `Nothing at ${c.req.method} ${c.req.path}.`), c));
 	const trustedOrigins = new Set([new URL(urls.web).origin, new URL(urls.api).origin]);
+	// Per-app CORS for external SPA frontends (`/api/w/:ws/apps/:app/v1/*`, `/api/me`, `/api/auth/oauth2/*`).
+	app.use('*', externalFrontendCors(core, urls));
 	// Security headers & CSRF origin guard for cookie-authenticated mutating API requests.
 	app.use('/api/*', async (c, next) => {
 		const method = c.req.method.toUpperCase();
@@ -367,7 +372,8 @@ export function createApp(
 	});
 	app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw));
 
-	const user = requireUser(auth);
+	const user = requireUser(auth, { urls });
+	const dataApiMeUser = requireUser(auth, { urls, allowDataApiJwt: true });
 	const member = requireMember(core);
 	/** Who an invitation is from: the member's name in the workspace, and their address to reply to. */
 	const sharer = (c: Context<Env>) => ({
@@ -375,7 +381,7 @@ export function createApp(
 		email: c.get('user').email,
 	});
 
-	app.get('/api/me', user, async (c) => {
+	app.get('/api/me', dataApiMeUser, async (c) => {
 		const u = c.get('user');
 		const link = c.get('link');
 		const workspaces = (await core.workspaces.listForUser(u.id)).filter((w) => !link || w.id === link.workspaceId);
@@ -568,7 +574,7 @@ export function createApp(
 	// Admin API -------------------------------------------------------------------------------------
 	const admin = new Hono<Env>();
 	admin.use('*', user, member);
-	admin.route('/migrations', adminMigrateRoutes(core));
+	admin.route('/migrations', adminMigrateRoutes(core, auth, urls));
 
 	admin.get('/members', async (c) => c.json({ items: await core.workspaces.members(c.get('principal')) }));
 	admin.post('/members', async (c) => {
@@ -1085,6 +1091,80 @@ export function createApp(
 		await core.apiKeys.revoke(c.get('principal'), c.req.param('app'), c.req.param('id'));
 		return c.body(null, 204);
 	});
+	// External SPA frontend OAuth 2.1 PKCE client registration & origin sync (Lovable, v0, Bolt, Cursor, etc.).
+	admin.post('/apps/:app/oauth-client', async (c) => {
+		const p = c.get('principal');
+		if (!canBuild(p)) throw new ProblemError('forbidden', 'Only builders can configure external frontend auth.');
+		const appSlug = c.req.param('app');
+		const body = await jsonBody(c);
+		const env = await core.definitions.get(p, 'app', appSlug);
+		const existing = env.definition as {
+			name: string;
+			slug: string;
+			api: {
+				enabled: boolean;
+				audience?: unknown;
+				allowedOrigins?: string[];
+				oauthClientId?: string;
+				redirectUris?: string[];
+			};
+		};
+		const allowedOrigins = Array.isArray(body.allowedOrigins)
+			? [...new Set(body.allowedOrigins.map((x) => String(x).trim()).filter(Boolean))]
+			: (existing.api.allowedOrigins ?? []);
+		for (const o of allowedOrigins) {
+			if (!isValidAllowedOrigin(o)) {
+				throw new ProblemError(
+					'validation',
+					`'${o}' is not a valid allowed origin. Use an exact https:// origin, http://localhost, or https://*.domain.tld.`,
+				);
+			}
+		}
+		const explicitRedirects = Array.isArray(body.redirectUris)
+			? [...new Set(body.redirectUris.map((x) => String(x).trim()).filter(Boolean))]
+			: undefined;
+		const redirectUris =
+			explicitRedirects && explicitRedirects.length > 0
+				? explicitRedirects
+				: existing.api.redirectUris?.length && !Array.isArray(body.allowedOrigins)
+					? existing.api.redirectUris
+					: defaultRedirectUrisForOrigins(allowedOrigins);
+		const spa = await ensureAppSpaOAuthClient(auth, {
+			clientId: existing.api.oauthClientId,
+			appName: existing.name,
+			workspaceSlug: p.workspaceSlug,
+			appSlug: existing.slug,
+			redirectUris,
+			apiBaseUrl: urls.api,
+			userId: c.get('user').id,
+		});
+		const nextApi = {
+			...existing.api,
+			enabled: true,
+			allowedOrigins,
+			oauthClientId: spa.clientId,
+			redirectUris: spa.redirectUris,
+		};
+		await core.definitions.put(
+			p,
+			'app',
+			appSlug,
+			{ api: nextApi },
+			{ origin: origin(c), summary: 'Configured external frontend OAuth PKCE client' },
+		);
+		return c.json(
+			{
+				clientId: spa.clientId,
+				resource: spa.resource,
+				redirectUris: spa.redirectUris,
+				allowedOrigins,
+				issuer: urls.issuer,
+				authorizationEndpoint: `${urls.api}/api/auth/oauth2/authorize`,
+				tokenEndpoint: `${urls.api}/api/auth/oauth2/token`,
+			},
+			201,
+		);
+	});
 	// Outbound events (§13.4): an app's webhooks, their delivery log, a test message, turning one back on.
 	admin.get('/apps/:app/webhooks', async (c) =>
 		c.json({ items: await core.events.list(c.get('principal'), c.req.param('app')), events: EVENT_TYPES }),
@@ -1509,7 +1589,7 @@ export function createApp(
 
 	// Apps and the Data API -------------------------------------------------------------------------
 	const ws = new Hono<Env>();
-	ws.use('*', requireMemberOrVisitor(core, auth));
+	ws.use('*', requireMemberOrVisitor(core, auth, urls));
 	// App contract versions (§14.3): `Sharable-Contract: <major>` picks the contract; the answer says which one served,
 	// and when an old one is being retired.
 	ws.use('/apps/:app/v1/*', async (c, next) => {
@@ -1572,10 +1652,16 @@ export function createApp(
 		return c.json({ ...rt, showBadge });
 	});
 	ws.get('/apps/:app/v1/openapi.json', async (c) => {
-		const rt = await core.apps.runtime(c.get('principal'), c.req.param('app'));
+		const p = c.get('principal');
+		const appSlug = c.req.param('app');
+		const contract = c.get('contract');
+		const [rt, extras] = await Promise.all([
+			core.apps.runtime(p, appSlug, contract !== undefined ? { contract } : {}),
+			core.apps.openApiExtras(p, appSlug, contract !== undefined ? { contract } : {}),
+		]);
 		// The public origin, not the request's: behind CloudFront and the load balancer the request URL is internal.
 		const path = new URL(c.req.url).pathname.replace(/\/openapi\.json$/, '');
-		return c.json(openApiFor(rt, `${urls.api}${path}`));
+		return c.json(openApiFor(rt, `${urls.api}${path}`, { ...extras, apiOrigin: urls.api }));
 	});
 	// Proposals (§10.4): the person's own, confirmed here when their chat app can't show the confirmation card.
 	const ownProposal = async (c: Context<Env>) => {
@@ -2102,6 +2188,16 @@ export function createApp(
 	ws.get('/apps/:app/preview/v1/_runtime', async (c) =>
 		c.json(await core.apps.runtime(c.get('principal'), c.req.param('app'), { draft: true })),
 	);
+	ws.get('/apps/:app/preview/v1/openapi.json', async (c) => {
+		const p = c.get('principal');
+		const appSlug = c.req.param('app');
+		const [rt, extras] = await Promise.all([
+			core.apps.runtime(p, appSlug, { draft: true }),
+			core.apps.openApiExtras(p, appSlug, { draft: true }),
+		]);
+		const path = new URL(c.req.url).pathname.replace(/\/openapi\.json$/, '');
+		return c.json(openApiFor(rt, `${urls.api}${path}`, { ...extras, apiOrigin: urls.api }));
+	});
 	ws.route(
 		'/apps/:app/preview/v1',
 		recordRoutes(core, (appParam) => ({ app: appParam, channel: 'api', draft: true })),

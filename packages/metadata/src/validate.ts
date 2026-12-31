@@ -20,6 +20,7 @@ import { type FieldDef, isNumeric, MEMBER_TARGET } from './fields.ts';
 import { Filter, validateFilter } from './filter.ts';
 import { validateLifecycle } from './lifecycle.ts';
 import { validateMessageTemplates } from './message-templates.ts';
+import { isValidAllowedOrigin, isValidRedirectUri } from './origins.ts';
 import type { PathError } from './problem.ts';
 
 /** Read access to the other definitions a definition refers to (authored form). */
@@ -1063,6 +1064,26 @@ export function validateApp(app: AppDef, ctx: DefinitionContext): PathError[] {
 		});
 	});
 	if (app.templates?.length) errors.push(...validateMessageTemplates(app.templates, ctx));
+	for (let i = 0; i < (app.api.allowedOrigins?.length ?? 0); i++) {
+		const origin = app.api.allowedOrigins?.[i] ?? '';
+		if (!isValidAllowedOrigin(origin)) {
+			errors.push({
+				path: `api.allowedOrigins.${i}`,
+				code: 'invalid_origin',
+				message: `'${origin}' is not a valid allowed origin. Use an exact https:// origin, http://localhost, or https://*.domain.tld.`,
+			});
+		}
+	}
+	for (let i = 0; i < (app.api.redirectUris?.length ?? 0); i++) {
+		const uri = app.api.redirectUris?.[i] ?? '';
+		if (!isValidRedirectUri(uri)) {
+			errors.push({
+				path: `api.redirectUris.${i}`,
+				code: 'invalid_redirect_uri',
+				message: `'${uri}' is not a valid OAuth redirect URI (must be https:// or loopback http://, with no fragment).`,
+			});
+		}
+	}
 	return errors;
 }
 
