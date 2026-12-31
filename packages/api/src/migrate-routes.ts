@@ -2,7 +2,8 @@
  * In-place Supabase migration routes:
  * - `GET /api/migrate/handoff?token=…` (public, verifies HMAC handoff from `shareablework-scanner`)
  * - `POST /api/admin/v1/w/:ws/migrations/analyze` (pre-flight Blueprint, Gap Report & Lockdown SQL preview)
- * - `POST /api/admin/v1/w/:ws/migrations/execute` (binds Supabase tables in place, creates validated Sharable app)
+ * - `POST /api/admin/v1/w/:ws/migrations/execute` (binds Supabase tables in place, creates validated Sharable app,
+ *   and in `backend` mode auto-provisions an external SPA OAuth 2.1 PKCE client + CORS allowed origins)
  */
 import type { Core } from '@sharablework/core';
 import { canBuild, ProblemError } from '@sharablework/metadata';
@@ -10,10 +11,12 @@ import {
 	buildMigrationBlueprint,
 	executeSupabaseMigration,
 	type MigrationHandoff,
+	MigrationModeSchema,
 	verifyScannerHandoffToken,
 } from '@sharablework/migrator';
 import { Hono } from 'hono';
 import { z } from 'zod';
+import { type Auth, authUrls, ensureAppSpaOAuthClient } from './auth.ts';
 import type { Env } from './context.ts';
 
 const AnalyzeInput = z.object({
@@ -35,6 +38,10 @@ const ExecuteInput = z.object({
 	slug: z.string().min(1).max(60).optional(),
 	tables: z.array(z.string().min(1)).optional(),
 	audience: z.enum(['private', 'members', 'workspace']).optional(),
+	mode: MigrationModeSchema.optional(),
+	frontendOrigin: z.string().min(1).optional(),
+	allowedOrigins: z.array(z.string().min(1)).optional(),
+	redirectUris: z.array(z.string().url()).optional(),
 	revokeAuthenticatedOnLockdown: z.boolean().optional(),
 });
 
@@ -53,7 +60,7 @@ export function publicMigrateRoutes(): Hono<Env> {
 }
 
 /** Workspace builder routes for pre-flight analysis and executing in-place Supabase migrations. */
-export function adminMigrateRoutes(core: Core): Hono<Env> {
+export function adminMigrateRoutes(core: Core, auth?: Auth, urls = authUrls()): Hono<Env> {
 	const r = new Hono<Env>();
 
 	r.post('/analyze', async (c) => {
@@ -140,11 +147,71 @@ export function adminMigrateRoutes(core: Core): Hono<Env> {
 			slug: a.slug,
 			tables: a.tables,
 			audience: a.audience,
+			mode: a.mode,
+			frontendOrigin: a.frontendOrigin,
+			allowedOrigins: a.allowedOrigins,
+			redirectUris: a.redirectUris,
 			handoff,
 			revokeAuthenticatedOnLockdown: a.revokeAuthenticatedOnLockdown,
 		});
 
-		return c.json(result, 201);
+		let externalFrontend:
+			| {
+					oauthClientId?: string;
+					allowedOrigins: string[];
+					redirectUris: string[];
+					resource: string;
+					apiBaseUrl: string;
+					openApiUrl: string;
+					mcpUrl: string;
+			  }
+			| undefined;
+
+		if (result.mode === 'backend' || result.allowedOrigins.length > 0) {
+			const wsSlug = p.workspaceSlug;
+			const apiBaseUrl = `${urls.api}/api/w/${encodeURIComponent(wsSlug)}/apps/${encodeURIComponent(result.appSlug)}/v1`;
+			const openApiUrl = `${apiBaseUrl}/openapi.json`;
+			const mcpUrl = `${urls.api}/mcp/w/${encodeURIComponent(wsSlug)}/apps/${encodeURIComponent(result.appSlug)}`;
+			let oauthClientId: string | undefined;
+			let redirectUris = result.redirectUris;
+			if (auth && redirectUris.length > 0) {
+				const spa = await ensureAppSpaOAuthClient(auth, {
+					appName: result.appName,
+					workspaceSlug: wsSlug,
+					appSlug: result.appSlug,
+					redirectUris,
+					apiBaseUrl: urls.api,
+					userId: c.get('user').id,
+				});
+				oauthClientId = spa.clientId;
+				redirectUris = spa.redirectUris;
+				await core.definitions.put(
+					p,
+					'app',
+					result.appSlug,
+					{
+						api: {
+							enabled: true,
+							allowedOrigins: result.allowedOrigins,
+							oauthClientId: spa.clientId,
+							redirectUris: spa.redirectUris,
+						},
+					},
+					{ origin: 'assistant', summary: 'Auto-configured external frontend OAuth PKCE client' },
+				);
+			}
+			externalFrontend = {
+				...(oauthClientId ? { oauthClientId } : {}),
+				allowedOrigins: result.allowedOrigins,
+				redirectUris,
+				resource: apiBaseUrl,
+				apiBaseUrl,
+				openApiUrl,
+				mcpUrl,
+			};
+		}
+
+		return c.json({ ...result, ...(externalFrontend ? { externalFrontend } : {}) }, 201);
 	});
 
 	return r;

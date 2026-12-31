@@ -78,6 +78,7 @@ interface BillingStatus {
 		maxWorkspaceUsers: number | null;
 		maxApps: number | null;
 		maxConnectors: number | null;
+		includedApiRequestsPerMonth: number | null;
 		includedEmailsPerMonth: number | null;
 		includedSmsPerMonth: number;
 		paymentsFlatCap: boolean;
@@ -337,17 +338,19 @@ export function BillingPage({ ws }: { ws: string }) {
 					color="violet"
 					variant="light"
 					icon={<IconSparkles size={16} />}
-					title="Interested in Sharable Enterprise?"
+					title="Interested in Sharable Enterprise Governance?"
 				>
 					<Group justify="space-between" align="center" wrap="wrap" gap="sm" mt={4}>
 						<Text size="sm">
-							Get unlimited builders, workspaces, Local Runtime Agents, SIEM export, data residency, and BAA.
+							Custom Governance starting at $30K/yr ($2,500/mo): cross-builder fleet governance, SIEM export,
+							multi-workspace policy inheritance, dedicated VPC/BYOC, and HIPAA BAA (Local Runtime Agents: Early Access
+							/ Roadmap).
 						</Text>
 						<Button
 							size="xs"
 							color="violet"
 							component="a"
-							href="mailto:sales@sharable.work?subject=Sharable%20Enterprise%20Inquiry"
+							href="mailto:sales@sharable.work?subject=Sharable%20Enterprise%20Governance%20Inquiry"
 						>
 							Contact sales
 						</Button>
@@ -422,9 +425,17 @@ export function BillingPage({ ws }: { ws: string }) {
 												: 'Custom enterprise agreement.'}
 							</Text>
 						)}
-						{data.billingEnabled && data.entitlements.includedEmailsPerMonth !== null && (
+						{data.billingEnabled && (
 							<Text size="xs" c="dimmed" mt={4}>
-								Included messaging: <b>{data.entitlements.includedEmailsPerMonth.toLocaleString()} emails/mo</b>
+								Fair-use API cap:{' '}
+								<b>
+									{data.entitlements.includedApiRequestsPerMonth === null
+										? 'Custom'
+										: `${data.entitlements.includedApiRequestsPerMonth.toLocaleString()} req/mo`}
+								</b>
+								{data.entitlements.includedEmailsPerMonth !== null
+									? ` · ${data.entitlements.includedEmailsPerMonth.toLocaleString()} emails/mo`
+									: ''}
 								{data.entitlements.includedSmsPerMonth > 0
 									? ` · ${data.entitlements.includedSmsPerMonth.toLocaleString()} SMS/mo`
 									: ''}
@@ -530,7 +541,7 @@ export function BillingPage({ ws }: { ws: string }) {
 											{pricePerMonth === 0
 												? 'Free forever'
 												: pricePerMonth === null
-													? 'Admin-provisioned agreement'
+													? 'Starting at $30K/yr ($2,500/mo)'
 													: interval === 'annual' && tier.annualTotalUsd
 														? `Billed $${tier.annualTotalUsd.toLocaleString()}/year`
 														: 'Billed monthly'}

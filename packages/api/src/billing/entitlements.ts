@@ -45,6 +45,8 @@ export interface WorkspaceEntitlements {
 	localRuntimeAgents: number | null;
 	sharedOrgLibrary: boolean;
 	/** `null` means custom/unlimited. */
+	includedApiRequestsPerMonth: number | null;
+	/** `null` means custom/unlimited. */
 	includedEmailsPerMonth: number | null;
 	includedSmsPerMonth: number;
 	paymentsFlatCap: boolean;
@@ -92,6 +94,7 @@ export function evaluateEntitlements(
 			dataRulesAndSandboxes: true,
 			localRuntimeAgents: null,
 			sharedOrgLibrary: true,
+			includedApiRequestsPerMonth: null,
 			includedEmailsPerMonth: null,
 			includedSmsPerMonth: 0,
 			paymentsFlatCap: true,
@@ -125,6 +128,7 @@ export function evaluateEntitlements(
 				dataRulesAndSandboxes: false,
 				localRuntimeAgents: 0,
 				sharedOrgLibrary: false,
+				includedApiRequestsPerMonth: 50_000,
 				includedEmailsPerMonth: 0,
 				includedSmsPerMonth: 0,
 				paymentsFlatCap: false,
@@ -149,6 +153,7 @@ export function evaluateEntitlements(
 				dataRulesAndSandboxes: false,
 				localRuntimeAgents: 0,
 				sharedOrgLibrary: false,
+				includedApiRequestsPerMonth: 500_000,
 				includedEmailsPerMonth: 1_000 + extraEmails,
 				includedSmsPerMonth: smsPerMonth,
 				paymentsFlatCap: addons.payments_flat,
@@ -173,6 +178,7 @@ export function evaluateEntitlements(
 				dataRulesAndSandboxes: true,
 				localRuntimeAgents: 1,
 				sharedOrgLibrary: true,
+				includedApiRequestsPerMonth: 2_500_000,
 				includedEmailsPerMonth: 10_000 + extraEmails,
 				includedSmsPerMonth: smsPerMonth,
 				paymentsFlatCap: addons.payments_flat,
@@ -197,6 +203,7 @@ export function evaluateEntitlements(
 				dataRulesAndSandboxes: true,
 				localRuntimeAgents: null,
 				sharedOrgLibrary: true,
+				includedApiRequestsPerMonth: null,
 				includedEmailsPerMonth: null,
 				includedSmsPerMonth: smsPerMonth,
 				paymentsFlatCap: true,

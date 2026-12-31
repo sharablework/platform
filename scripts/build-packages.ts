@@ -42,6 +42,7 @@ export const PUBLISHABLE_PACKAGES: PublishablePackage[] = [
 		},
 	},
 	{ dir: 'packages/extension-sdk', group: 'sdks' },
+	{ dir: 'packages/client', group: 'sdks' },
 	{ dir: 'packages/cli', group: 'sdks' },
 	{
 		dir: 'packages/connector-google-gmail',

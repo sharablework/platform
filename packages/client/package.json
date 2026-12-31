@@ -1,0 +1,44 @@
+{
+	"name": "@sharablework/client",
+	"version": "0.1.0",
+	"private": false,
+	"license": "Apache-2.0",
+	"type": "module",
+	"description": "Zero-dependency browser and Node SDK for Sharable's governed Data API (OAuth 2.1 PKCE, typed records, queries, actions, approvals, files, functions, SSE realtime, and Slack unfurl links)",
+	"homepage": "https://sharable.work/docs/api#client-sdk",
+	"keywords": [
+		"sharable",
+		"client",
+		"sdk",
+		"oauth2",
+		"pkce",
+		"data-api",
+		"lovable",
+		"v0",
+		"bolt",
+		"cursor",
+		"typescript"
+	],
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/sharablework/platform.git",
+		"directory": "packages/client"
+	},
+	"files": [
+		"dist",
+		"LICENSE",
+		"README.md"
+	],
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"publishConfig": {
+		"access": "public",
+		"exports": {
+			".": {
+				"types": "./dist/index.d.ts",
+				"import": "./dist/index.js"
+			}
+		}
+	}
+}

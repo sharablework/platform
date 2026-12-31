@@ -15,6 +15,8 @@ export {
 export {
 	type MigrationHandoff,
 	MigrationHandoffSchema,
+	type MigrationMode,
+	MigrationModeSchema,
 	signScannerHandoffToken,
 	verifyScannerHandoffToken,
 } from './handoff.ts';

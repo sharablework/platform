@@ -1,4 +1,4 @@
-/** Consent for an MCP client (§10.7): who is asking, what it can do, in plain words. */
+/** Consent for an OAuth 2.1 client (AI assistants and external web apps): who is asking, what it can do, in plain words. */
 import { Alert, Button, Center, Group, List, Loader, Paper, Stack, Text, Title } from '@mantine/core';
 import { ApiError, api } from '@sharablework/renderer';
 import { useQuery } from '@tanstack/react-query';
@@ -7,9 +7,9 @@ import { SchemeLogo } from './brand/Logo.tsx';
 import { useMe } from './session.tsx';
 
 const SCOPE_WORDS: Record<string, string> = {
-	sharable: 'Build, change and publish your apps, and read and change their data, as you',
-	offline_access: 'Stay connected until you disconnect it',
-	openid: 'Know who you are',
+	sharable: 'Access your Sharable app data and actions with your permissions',
+	offline_access: 'Stay signed in until you disconnect it',
+	openid: 'Verify your identity',
 	profile: 'See your name',
 	email: 'See your email address',
 };
@@ -19,6 +19,8 @@ export function OAuthConsent() {
 	const params = new URLSearchParams(window.location.search);
 	const clientId = params.get('client_id') ?? '';
 	const scopes = (params.get('scope') ?? '').split(' ').filter(Boolean);
+	const resource = params.get('resource') ?? '';
+	const isDataApiClient = /\/api\/w(\/|$)/.test(resource);
 	const redirectInfo = (() => {
 		const raw = params.get('redirect_uri');
 		if (!raw) return null;
@@ -41,7 +43,7 @@ export function OAuthConsent() {
 	});
 	const [busy, setBusy] = useState<'allow' | 'deny' | null>(null);
 	const [error, setError] = useState<string>();
-	const name = client.data?.client_name || 'An AI assistant';
+	const name = client.data?.client_name || (isDataApiClient ? 'An external app' : 'An app or AI assistant');
 
 	const answer = async (accept: boolean) => {
 		setBusy(accept ? 'allow' : 'deny');
@@ -50,7 +52,7 @@ export function OAuthConsent() {
 			const r = await api.post<{ url: string }>('/api/auth/oauth2/consent', { accept, oauth_query: params.toString() });
 			window.location.assign(r.url);
 		} catch (e) {
-			setError(e instanceof ApiError ? e.message : 'Something went wrong. Start again from your AI assistant.');
+			setError(e instanceof ApiError ? e.message : 'Something went wrong. Please start sign-in again from the app.');
 			setBusy(null);
 		}
 	};
@@ -76,8 +78,8 @@ export function OAuthConsent() {
 						))}
 					</List>
 					<Text size="xs" c="dimmed">
-						It can only do what you can do yourself, and every change it makes is recorded in History. Apps it builds
-						start private.
+						It can only access what your workspace roles and data rules allow, and every change it makes is recorded in
+						History.
 					</Text>
 					{redirectInfo && (
 						<Text size="xs" c="dimmed">
@@ -93,7 +95,7 @@ export function OAuthConsent() {
 					{error && <Alert color="red">{error}</Alert>}
 					<Group justify="flex-end">
 						<Button variant="default" loading={busy === 'deny'} disabled={busy !== null} onClick={() => answer(false)}>
-							Don't allow
+							Don&apos;t allow
 						</Button>
 						<Button loading={busy === 'allow'} disabled={busy !== null} onClick={() => answer(true)}>
 							Allow

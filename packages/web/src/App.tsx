@@ -13,7 +13,13 @@ import { MigratePage } from './MigratePage.tsx';
 import { OAuthCompletePage } from './OAuthCompletePage.tsx';
 import { OAuthConsent } from './OAuthConsent.tsx';
 import { OutboxPage } from './OutboxPage.tsx';
-import { readPendingHandoff, readQueryHandoff, savePendingHandoff } from './pending-handoff.ts';
+import {
+	readPendingHandoff,
+	readPendingMigrationMode,
+	readQueryHandoff,
+	readQueryMigrationMode,
+	savePendingHandoff,
+} from './pending-handoff.ts';
 import { buildBillingTargetUrl, readPendingPlan, readQueryPlan, savePendingPlan } from './pending-plan.ts';
 import { readPendingPrompt, readQueryPrompt, savePendingPrompt, stripQueryPrompt } from './pending-prompt.ts';
 import { AppRuntimePage } from './runtime/AppRuntimePage.tsx';
@@ -50,10 +56,11 @@ export function App() {
 	const { pathname } = location;
 	// Preserve incoming marketing/scanner UTMs & `sh_ch` before entry routes strip query params.
 	captureIncomingQueryAttribution(location.search);
-	// Scanner handoff (`shareablework-scanner` → `app.sharable.work/migrate?handoff=…`): persist across sign-in/up.
+	// Scanner handoff (`shareablework-scanner` → `app.sharable.work/migrate?handoff=…&mode=backend`): persist across sign-in/up.
 	if (pathname === '/migrate' || pathname === '/sign-in' || pathname === '/sign-up') {
 		const qHandoff = readQueryHandoff(location.search);
-		if (qHandoff) savePendingHandoff(qHandoff);
+		const qMode = readQueryMigrationMode(location.search);
+		if (qHandoff) savePendingHandoff(qHandoff, qMode);
 	}
 	// Pricing handoff (`sharable.work/pricing` → `app.sharable.work/sign-up?plan=pro&billing=annual` or `/billing`):
 	// persist across sign-in/up so the owner lands directly on Workspace Billing ready to launch Checkout.
@@ -133,11 +140,12 @@ export function App() {
 	const first = me.data.workspaces[0]?.slug;
 	// The web start (§10.9): a scanner handoff, pricing plan intent, or prompt typed before signing in goes straight to its destination.
 	const pendingHandoff = readPendingHandoff();
+	const pendingHandoffMode = readPendingMigrationMode();
 	const pendingPlan = readPendingPlan();
 	const pending = readPendingPrompt();
 	const home = first
 		? pendingHandoff
-			? `/w/${first}/migrate?handoff=${encodeURIComponent(pendingHandoff)}`
+			? `/w/${first}/migrate?handoff=${encodeURIComponent(pendingHandoff)}${pendingHandoffMode ? `&mode=${pendingHandoffMode}` : ''}`
 			: pendingPlan
 				? buildBillingTargetUrl(first, pendingPlan)
 				: pending

@@ -17,6 +17,7 @@ import {
 	pullFeedback,
 	push,
 	resolveFeedback,
+	runTypegen,
 } from './index.ts';
 
 const HELP = `sharable <command>
@@ -26,6 +27,8 @@ const HELP = `sharable <command>
   pull <app> [--dir DIR] [--version N] Write the app's files (draft, or a version)
   push [--dir DIR]                    Send local edits to the app's draft
   publish <app> [--note TEXT]         Publish the draft as a new version
+  typegen [app] [--openapi PATH|URL] [--dir DIR] [--out FILE] [--workspace WS]
+                                      Generate TypeScript types & typed @sharablework/client helper
   delete <app> [--dry-run] [--keep-table NAME] [--yes]
                                       Permanently delete an app (keeping shared tables)
   feedback list [--status open|triaged|fixed|wontfix|all] [--workspace SLUG] [--tag TAG]
@@ -50,6 +53,8 @@ async function main() {
 			tag: { type: 'string' },
 			limit: { type: 'string' },
 			pr: { type: 'string' },
+			openapi: { type: 'string' },
+			out: { type: 'string' },
 			'dry-run': { type: 'boolean' },
 			yes: { type: 'boolean' },
 			'keep-table': { type: 'string', multiple: true },
@@ -94,6 +99,28 @@ async function main() {
 			const r = await publish(new Api(await loadCredentials()), arg, values.note);
 			console.log(`Published ${arg} version ${r.version.number}.`);
 			for (const i of r.impact) console.log(`  ${i.summary}`);
+			return;
+		}
+		case 'typegen': {
+			let apiClient: Api | undefined;
+			if (arg || (values.openapi && /^https?:\/\//i.test(values.openapi))) {
+				try {
+					apiClient = new Api(await loadCredentials());
+				} catch (err) {
+					if (arg) throw err;
+				}
+			}
+			const r = await runTypegen({
+				app: arg,
+				openapi: values.openapi,
+				dir: values.dir,
+				out: values.out,
+				workspace: values.workspace,
+				api: apiClient,
+			});
+			console.log(
+				`Wrote ${r.outPath} (${r.recordTypes.length} record types, ${r.queries.length} queries, ${r.actions.length} actions, ${r.functions.length} functions).`,
+			);
 			return;
 		}
 		case 'delete': {

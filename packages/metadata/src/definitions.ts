@@ -772,6 +772,18 @@ export const AppRole = z.object({
 });
 export type AppRole = z.infer<typeof AppRole>;
 
+export const AppApiConfig = z.object({
+	enabled: z.boolean(),
+	audience: Audience.optional(),
+	/** Allowed browser origins for external frontends (CORS), e.g. `https://my-app.lovable.app`, `https://*.vercel.app`, `http://localhost:5173`. */
+	allowedOrigins: z.array(z.string().min(1)).optional(),
+	/** Registered public OAuth 2.1 PKCE client id for external SPA frontends. */
+	oauthClientId: z.string().min(1).optional(),
+	/** Allowed OAuth 2.1 PKCE redirect URIs for external SPA frontends. */
+	redirectUris: z.array(z.string().url()).optional(),
+});
+export type AppApiConfig = z.infer<typeof AppApiConfig>;
+
 export const AppDef = z.object({
 	id: z.string().regex(/^app_[a-z0-9]+$/),
 	slug: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
@@ -794,7 +806,7 @@ export const AppDef = z.object({
 		audience: Audience.optional(),
 		instructions: z.string().optional(),
 	}),
-	api: z.object({ enabled: z.boolean(), audience: Audience.optional() }),
+	api: AppApiConfig,
 	siteDomain: z.string().optional(),
 	/**
 	 * People using the app can invite (§11.6.3): `teammates` (the default) may add workspace members, `everyone` also
