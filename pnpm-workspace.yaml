@@ -28,5 +28,5 @@ catalog:
   "react": "19.2.8"
   "react-dom": "19.2.8"
   "recharts": "^3.2.1"
-  "vite": "8.3.4"
+  "vite": "8.3.7"
   "zod": "^4.6.7"
