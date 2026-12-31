@@ -12,6 +12,7 @@ const ATTR_COOKIE = 'sharable_attr';
 const QUERY_STORAGE_KEY = 'sharable_growth_query_v1';
 const IDENTIFIED_KEY = 'sharable_growth_identified_v1';
 const OPTOUT_KEY = 'sharable_telemetry_optout';
+export const SIGNUP_CONTEXT_HEADER = 'x-sharable-signup-context';
 
 export interface MarketingAttribution {
 	aid?: string;
@@ -244,4 +245,64 @@ export function identifyGrowthUser(me: GrowthUserLike): void {
 		{ workspace_count: me.workspaces.length, email_domain: extractEmailDomain(me.user.email) },
 		me.user.id,
 	);
+}
+
+function encodeBase64Url(text: string): string {
+	const bytes = new TextEncoder().encode(text);
+	let binary = '';
+	for (const b of bytes) binary += String.fromCharCode(b);
+	return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/**
+ * Encode signup context (landing-page idea, selected plan, and first-party attribution) into an ASCII
+ * `x-sharable-signup-context` header for auth requests. Ignored by the server when signup notifications are off.
+ */
+export function buildSignupContextHeader(opts: {
+	method: string;
+	idea?: string;
+	plan?: string;
+	attribution?: MarketingAttribution;
+}): Record<string, string> {
+	try {
+		const attr = opts.attribution ?? resolveGrowthAttribution();
+		const utm = attr.last_utm ?? attr.first_utm ?? {};
+		const attribution: Record<string, unknown> = {};
+		if (attr.first_channel) attribution.firstChannel = attr.first_channel;
+		if (attr.first_detail) attribution.firstDetail = attr.first_detail;
+		if (attr.first_landing) attribution.firstLanding = attr.first_landing;
+		if (attr.first_ref) attribution.firstRef = attr.first_ref;
+		if (attr.last_channel) attribution.lastChannel = attr.last_channel;
+		if (attr.last_detail) attribution.lastDetail = attr.last_detail;
+		if (attr.last_landing) attribution.lastLanding = attr.last_landing;
+		if (attr.last_ref) attribution.lastRef = attr.last_ref;
+		if (utm.utm_source) attribution.utmSource = utm.utm_source;
+		if (utm.utm_medium) attribution.utmMedium = utm.utm_medium;
+		if (utm.utm_campaign) attribution.utmCampaign = utm.utm_campaign;
+		if (utm.utm_term) attribution.utmTerm = utm.utm_term;
+		if (utm.utm_content) attribution.utmContent = utm.utm_content;
+		if (utm.ref) attribution.ref = utm.ref;
+		if (Array.isArray(attr.trail) && attr.trail.length > 0) attribution.trail = attr.trail.slice(0, 12);
+
+		const idea = opts.idea?.trim();
+		const plan = opts.plan?.trim();
+		const payload: Record<string, unknown> = {
+			method: opts.method,
+			...(idea ? { idea: idea.slice(0, 1500) } : {}),
+			...(plan ? { plan: plan.slice(0, 120) } : {}),
+			...(Object.keys(attribution).length > 0 ? { attribution } : {}),
+		};
+		let encoded = encodeBase64Url(JSON.stringify(payload));
+		if (encoded.length > 3800 && typeof payload.idea === 'string') {
+			payload.idea = payload.idea.slice(0, 600);
+			encoded = encodeBase64Url(JSON.stringify(payload));
+		}
+		if (encoded.length > 3800) {
+			delete attribution.trail;
+			encoded = encodeBase64Url(JSON.stringify(payload));
+		}
+		return encoded.length <= 4096 ? { [SIGNUP_CONTEXT_HEADER]: encoded } : {};
+	} catch {
+		return {};
+	}
 }

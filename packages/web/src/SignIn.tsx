@@ -21,7 +21,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { SchemeLogoMark } from './brand/Logo.tsx';
-import { trackGrowthEvent } from './growth-telemetry.ts';
+import { buildSignupContextHeader, trackGrowthEvent } from './growth-telemetry.ts';
 import { describePendingPlan, type PendingPlanIntent, readPendingPlan } from './pending-plan.ts';
 import { readPendingPrompt } from './pending-prompt.ts';
 
@@ -162,6 +162,12 @@ export function SignIn({
 			navigate(m === 'in' ? '/sign-in' : '/sign-up', { replace: true });
 	};
 	const [busy, setBusy] = useState(false);
+	const planLabel = plan
+		? plan.intent === 'enterprise'
+			? 'Enterprise'
+			: `${plan.plan === 'business' ? 'Business' : 'Pro'} (${plan.billing ?? 'annual'})`
+		: undefined;
+	const signupHeaders = (method: string) => buildSignupContextHeader({ method, idea, plan: planLabel });
 
 	// Single sign-on (§11.1): the company's own sign-in page, found from the work email's domain.
 	const companySignIn = async () => {
@@ -172,10 +178,14 @@ export function SignIn({
 		setBusy(true);
 		setError(undefined);
 		try {
-			const r = await api.post<{ url?: string }>('/api/auth/sign-in/sso', {
-				email,
-				callbackURL: window.location.href,
-			});
+			const r = await api.post<{ url?: string }>(
+				'/api/auth/sign-in/sso',
+				{
+					email,
+					callbackURL: window.location.href,
+				},
+				{ headers: signupHeaders('sso') },
+			);
 			if (r?.url) window.location.assign(r.url);
 			else setError("Your company doesn't sign in with single sign-on here yet. Use your email and password.");
 		} catch {
@@ -195,7 +205,11 @@ export function SignIn({
 		setBusy(true);
 		setError(undefined);
 		try {
-			await api.post('/api/auth/sign-in/magic-link', { email, callbackURL: window.location.href });
+			await api.post(
+				'/api/auth/sign-in/magic-link',
+				{ email, callbackURL: window.location.href },
+				{ headers: signupHeaders('magic_link') },
+			);
 			trackGrowthEvent('auth_signup_submitted', {
 				method: 'magic_link',
 				mode,
@@ -214,7 +228,11 @@ export function SignIn({
 		setBusy(true);
 		setError(undefined);
 		try {
-			await api.post('/api/auth/email-otp/send-verification-otp', { email, type: 'sign-in' });
+			await api.post(
+				'/api/auth/email-otp/send-verification-otp',
+				{ email, type: 'sign-in' },
+				{ headers: signupHeaders('email_otp') },
+			);
 			setByEmail('code');
 		} catch (err) {
 			setError(err instanceof ApiError ? (err.problem.detail ?? "Couldn't send the code.") : "Couldn't send the code.");
@@ -227,7 +245,11 @@ export function SignIn({
 		setBusy(true);
 		setError(undefined);
 		try {
-			await api.post('/api/auth/sign-in/email-otp', { email, otp: code.trim() });
+			await api.post(
+				'/api/auth/sign-in/email-otp',
+				{ email, otp: code.trim() },
+				{ headers: signupHeaders('email_otp') },
+			);
 			trackGrowthEvent('auth_signup_submitted', {
 				method: 'email_otp',
 				mode,
@@ -251,12 +273,16 @@ export function SignIn({
 			const r =
 				mode === 'in'
 					? await api.post<{ url?: string }>('/api/auth/sign-in/email', { email, password, oauth_query })
-					: await api.post<{ url?: string }>('/api/auth/sign-up/email', {
-							email,
-							password,
-							name: name || email.split('@')[0],
-							oauth_query,
-						});
+					: await api.post<{ url?: string }>(
+							'/api/auth/sign-up/email',
+							{
+								email,
+								password,
+								name: name || email.split('@')[0],
+								oauth_query,
+							},
+							{ headers: signupHeaders('password') },
+						);
 			if (mode === 'up') {
 				trackGrowthEvent('auth_signup_submitted', {
 					method: 'password',

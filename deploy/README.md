@@ -277,6 +277,10 @@ Sign-in magic links, 6-digit email codes, invitations and access requests send t
    addresses. Verify your own test recipient addresses in SES (`aws sesv2 create-email-identity --region us-east-2
    --email-identity you@example.com` and click the link SES emails you), or request SES production access in the AWS
    Console (**Amazon SES → Account dashboard → Request production access**) so any user can receive magic links.
+4. **Optional signup notifications:** New-user signup alerts are **off by default** (including on all local and
+   self-hosted installs). To receive an email on each signup, set `signup_notify_emails = ["you@example.com"]` in the
+   cell's `.tfvars` (or `SHARABLE_SIGNUP_NOTIFY_EMAILS=you@example.com` on self-hosted instances). Leave it unset, empty,
+   or set `SHARABLE_SIGNUP_NOTIFY_EMAILS=off` to disable it.
 
 ## Long-running automations (Fargate)
 

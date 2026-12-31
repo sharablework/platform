@@ -197,6 +197,12 @@ variable "operator_emails" {
   default     = []
 }
 
+variable "signup_notify_emails" {
+  description = "Optional list of email addresses notified when a new user signs up (SHARABLE_SIGNUP_NOTIFY_EMAILS). Empty disables signup notifications (default for open-source/self-hosted installs)."
+  type        = list(string)
+  default     = []
+}
+
 variable "log_retention_days" {
   type    = number
   default = 30
@@ -788,7 +794,8 @@ locals {
     [for s in data.aws_secretsmanager_secret.slack_signing_secret : { name = "SLACK_SIGNING_SECRET", valueFrom = s.arn }],
     [for s in data.aws_secretsmanager_secret.slack_token_secret : { name = "SLACK_TOKEN_SECRET", valueFrom = s.arn }],
   )
-  operator_environment = length(var.operator_emails) == 0 ? [] : [{ name = "SHARABLE_OPERATOR_EMAILS", value = join(",", var.operator_emails) }]
+  operator_environment      = length(var.operator_emails) == 0 ? [] : [{ name = "SHARABLE_OPERATOR_EMAILS", value = join(",", var.operator_emails) }]
+  signup_notify_environment = length(var.signup_notify_emails) == 0 ? [] : [{ name = "SHARABLE_SIGNUP_NOTIFY_EMAILS", value = join(",", var.signup_notify_emails) }]
 }
 
 resource "aws_ecs_task_definition" "api" {
@@ -810,7 +817,7 @@ resource "aws_ecs_task_definition" "api" {
       image        = var.image
       essential    = true
       portMappings = [{ containerPort = local.port, protocol = "tcp" }]
-      environment  = concat(local.environment, local.model_environment, local.functions_environment, local.builds_environment, local.sites_environment, local.long_runs_environment, local.mail_environment, local.salesforce_environment, local.github_environment, local.sheets_environment, local.stripe_environment, local.openai_environment, local.slack_environment, local.operator_environment)
+      environment  = concat(local.environment, local.model_environment, local.functions_environment, local.builds_environment, local.sites_environment, local.long_runs_environment, local.mail_environment, local.salesforce_environment, local.github_environment, local.sheets_environment, local.stripe_environment, local.openai_environment, local.slack_environment, local.operator_environment, local.signup_notify_environment)
       secrets = concat([
         { name = "BETTER_AUTH_SECRET", valueFrom = aws_secretsmanager_secret.auth_secret.arn },
         { name = "SHARABLE_OPS_TOKEN", valueFrom = aws_secretsmanager_secret.ops_token.arn },

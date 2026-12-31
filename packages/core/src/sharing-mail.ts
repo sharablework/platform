@@ -276,3 +276,153 @@ export function signInCodeMail(o: { to: string; code: string; minutes: number })
 		tag: 'sign-in-code',
 	};
 }
+
+export interface SignupAttribution {
+	firstChannel?: string;
+	firstDetail?: string;
+	firstLanding?: string;
+	firstRef?: string;
+	lastChannel?: string;
+	lastDetail?: string;
+	lastLanding?: string;
+	lastRef?: string;
+	utmSource?: string;
+	utmMedium?: string;
+	utmCampaign?: string;
+	utmTerm?: string;
+	utmContent?: string;
+	ref?: string;
+	trail?: string[];
+}
+
+export interface NewUserSignupMailOptions {
+	to: string;
+	user: { id: string; email: string; name: string };
+	workspace?: { name: string; slug: string };
+	method?: string;
+	idea?: string;
+	plan?: string;
+	invitedTo?: { workspace: string; app?: string; from?: string };
+	attribution?: SignupAttribution;
+	referer?: string;
+	signedUpAt: Date;
+	appUrl?: string;
+}
+
+const SIGNUP_METHOD_LABELS: Record<string, string> = {
+	password: 'Email & password',
+	magic_link: 'Email magic link',
+	email_otp: '6-digit email code',
+	invite: 'Invitation link',
+	sso: 'Company SSO',
+};
+
+function formatTouch(channel?: string, detail?: string): string | undefined {
+	const c = channel?.trim();
+	const d = detail?.trim();
+	if (!c && !d) return undefined;
+	if (c && d && d !== c) return `${c} (${d})`;
+	return c || d;
+}
+
+/** Operator notification when a new user signs up (opt-in via SHARABLE_SIGNUP_NOTIFY_EMAILS; off by default). */
+export function newUserSignupMail(o: NewUserSignupMailOptions): MailMessage {
+	const displayName = line(o.user.name);
+	const email = line(o.user.email);
+	const who = displayName && displayName.toLowerCase() !== email.toLowerCase() ? `${displayName} (${email})` : email;
+	const subject = line(`New Sharable signup: ${who}`);
+
+	const rows: Array<[string, string]> = [
+		['Email', email],
+		['Name', displayName || '(not provided)'],
+	];
+	if (o.workspace) {
+		rows.push(['Workspace', `${line(o.workspace.name)} (${line(o.workspace.slug)})`]);
+	}
+	if (o.method) {
+		rows.push(['Method', SIGNUP_METHOD_LABELS[o.method] ?? line(o.method)]);
+	}
+	if (o.invitedTo) {
+		const target = o.invitedTo.app
+			? `“${line(o.invitedTo.app)}” in ${line(o.invitedTo.workspace)}`
+			: line(o.invitedTo.workspace);
+		const by = o.invitedTo.from ? ` (invited by ${line(o.invitedTo.from)})` : '';
+		rows.push(['Invited to', `${target}${by}`]);
+	}
+	if (o.plan?.trim()) {
+		rows.push(['Selected plan', line(o.plan)]);
+	}
+	rows.push(['User ID', line(o.user.id)]);
+	rows.push(['Signed up', o.signedUpAt.toISOString()]);
+
+	const attr = o.attribution;
+	const attrRows: Array<[string, string]> = [];
+	const firstTouch = formatTouch(attr?.firstChannel, attr?.firstDetail);
+	const lastTouch = formatTouch(attr?.lastChannel, attr?.lastDetail);
+	if (firstTouch) attrRows.push(['First touch', firstTouch]);
+	if (lastTouch && lastTouch !== firstTouch) attrRows.push(['Last touch', lastTouch]);
+	if (attr?.firstLanding?.trim()) attrRows.push(['First landing', line(attr.firstLanding)]);
+	if (attr?.lastLanding?.trim() && attr.lastLanding.trim() !== attr.firstLanding?.trim()) {
+		attrRows.push(['Last landing', line(attr.lastLanding)]);
+	}
+	const referrer = attr?.firstRef?.trim() || attr?.lastRef?.trim() || o.referer?.trim();
+	if (referrer) attrRows.push(['Referrer', line(referrer)]);
+
+	const utms: string[] = [];
+	if (attr?.utmSource?.trim()) utms.push(`source=${line(attr.utmSource)}`);
+	if (attr?.utmMedium?.trim()) utms.push(`medium=${line(attr.utmMedium)}`);
+	if (attr?.utmCampaign?.trim()) utms.push(`campaign=${line(attr.utmCampaign)}`);
+	if (attr?.utmTerm?.trim()) utms.push(`term=${line(attr.utmTerm)}`);
+	if (attr?.utmContent?.trim()) utms.push(`content=${line(attr.utmContent)}`);
+	if (attr?.ref?.trim()) utms.push(`ref=${line(attr.ref)}`);
+	if (utms.length > 0) attrRows.push(['UTM / Ref', utms.join(', ')]);
+	if (attr?.trail && attr.trail.length > 0) {
+		attrRows.push(['Journey', attr.trail.map((t) => line(t)).join(' > ')]);
+	}
+
+	const idea = o.idea?.trim();
+	const renderTable = (items: Array<[string, string]>) =>
+		`<table style="width:100%;border-collapse:collapse;margin:12px 0">${items
+			.map(
+				([k, v]) =>
+					`<tr><td style="padding:6px 12px 6px 0;font-size:13px;color:#8f7799;vertical-align:top;white-space:nowrap">${esc(k)}</td><td style="padding:6px 0;font-size:13px;color:#280f32;word-break:break-word">${esc(v)}</td></tr>`,
+			)
+			.join('')}</table>`;
+
+	const ideaHtml = idea
+		? `<div style="margin:16px 0;padding:12px 14px;background:#faf5fc;border-left:3px solid #a8329b;border-radius:0 8px 8px 0"><div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:#8f7799;margin-bottom:4px">Landing-page idea</div><div style="font-size:14px;line-height:1.5;color:#280f32;white-space:pre-wrap">${esc(idea)}</div></div>`
+		: '';
+	const attrHtml =
+		attrRows.length > 0
+			? `<h2 style="font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:#8f7799;margin:20px 0 4px">Referral &amp; attribution</h2>${renderTable(attrRows)}`
+			: '';
+	const footer = o.appUrl
+		? `Sent by Sharable (${esc(line(o.appUrl))}). Reply to email ${esc(email)} directly.`
+		: `Sent by Sharable. Reply to email ${esc(email)} directly.`;
+
+	const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#fffbf8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#280f32">
+<div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #ecdff0;border-radius:16px;padding:28px">
+<h1 style="font-size:18px;margin:0 0 12px">${esc(subject)}</h1>
+${ideaHtml}
+${renderTable(rows)}
+${attrHtml}
+<p style="font-size:12px;color:#8f7799;margin:20px 0 0">${footer}</p>
+</div></body></html>`;
+
+	const textLines = [
+		subject,
+		'',
+		...(idea ? ['Landing-page idea:', idea, ''] : []),
+		...rows.map(([k, v]) => `${k}: ${v}`),
+		...(attrRows.length > 0 ? ['', 'Referral & attribution:', ...attrRows.map(([k, v]) => `${k}: ${v}`)] : []),
+	];
+
+	return {
+		to: o.to,
+		subject,
+		html,
+		text: textLines.join('\n').trim(),
+		tag: 'signup-notify',
+		replyTo: email,
+	};
+}

@@ -11,3 +11,4 @@ export * from './problem.ts';
 export * from './rate-limit.ts';
 export * from './seed.ts';
 export * from './server.ts';
+export * from './signup-notify.ts';
