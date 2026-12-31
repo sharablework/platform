@@ -243,3 +243,4 @@ export async function deleteApp(api: Api, app: string, opts: { confirm: string; 
 }
 
 export * from './feedback.ts';
+export * from './typegen.ts';

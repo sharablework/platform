@@ -14,6 +14,7 @@
 		"@testcontainers/postgresql": "^11.0.0",
 		"@sharablework/api": "workspace:*",
 		"@sharablework/cli": "workspace:*",
+		"@sharablework/client": "workspace:*",
 		"@sharablework/connector-airtable": "^0.1.0",
 		"@sharablework/connector-google-sheets": "^0.1.0",
 		"@sharablework/connector-salesforce": "^0.2.0",
