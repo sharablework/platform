@@ -21,9 +21,11 @@ describe('platform telemetry — self-hosted kill switch (default off)', () => {
 	let wsId: string;
 
 	beforeAll(async () => {
-		env = await startTestEnv();
+		env = await startTestEnv({ ops: { operatorEmails: ['selfhost-admin@example.com'] } });
 		admin = await signUp(env, 'selfhost-admin@example.com', 'Sam Selfhost');
-		const me = (await admin.request('GET', '/api/me')).body.workspaces[0];
+		const meRes = (await admin.request('GET', '/api/me')).body;
+		expect(meRes.isPlatformAdmin).toBe(true);
+		const me = meRes.workspaces[0];
 		wsSlug = me.slug;
 		wsId = me.id;
 	}, 120_000);
@@ -109,18 +111,28 @@ describe('platform telemetry — hosted outcomes, admin opt-out & payload inspec
 	const sink = createRecordingTelemetry('outcomes');
 	let env: TestEnv;
 	let owner: Client;
+	let workspaceAdmin: Client;
 	let member: Client;
 	let wsSlug: string;
 	let wsId: string;
 
 	beforeAll(async () => {
-		env = await startTestEnv({ host: { telemetry: sink } });
+		env = await startTestEnv({
+			host: { telemetry: sink },
+			ops: { operatorEmails: ['telemetry-owner@example.com'] },
+		});
 		owner = await signUp(env, 'telemetry-owner@example.com', 'Olivia Owner');
+		workspaceAdmin = await signUp(env, 'workspace-admin@example.com', 'Wendy Admin');
 		member = await signUp(env, 'telemetry-member@example.com', 'Max Member');
 		const me = (await owner.request('GET', '/api/me')).body.workspaces[0];
 		wsSlug = me.slug;
 		wsId = me.id;
 		const ownerPrincipal = await env.server.core.workspaces.principalFor(owner.userId, wsSlug);
+		await env.server.core.workspaces.addMember(
+			ownerPrincipal,
+			{ id: workspaceAdmin.userId, email: 'workspace-admin@example.com', name: 'Wendy Admin' },
+			'admin',
+		);
 		await env.server.core.workspaces.addMember(
 			ownerPrincipal,
 			{ id: member.userId, email: 'telemetry-member@example.com', name: 'Max Member' },
@@ -158,11 +170,26 @@ describe('platform telemetry — hosted outcomes, admin opt-out & payload inspec
 		expect(res.body.lastPayload).toEqual(sink.rollups[0]);
 	});
 
-	it('forbids non-admin members from viewing or changing telemetry settings', async () => {
+	it('forbids non-operator workspace admins and members from viewing or changing platform operations telemetry', async () => {
+		expect((await owner.request('GET', '/api/me')).body.isPlatformAdmin).toBe(true);
+		expect((await workspaceAdmin.request('GET', '/api/me')).body.isPlatformAdmin).toBe(false);
+		expect((await member.request('GET', '/api/me')).body.isPlatformAdmin).toBe(false);
+
+		// A workspace admin not listed in SHARABLE_OPERATOR_EMAILS is blocked from platform operations endpoints.
+		expect((await workspaceAdmin.request('GET', `/api/admin/v1/w/${wsSlug}/telemetry`)).status).toBe(403);
+		expect(
+			(await workspaceAdmin.request('PUT', `/api/admin/v1/w/${wsSlug}/telemetry`, { mode: 'operational' })).status,
+		).toBe(403);
+		expect((await workspaceAdmin.request('GET', `/api/admin/v1/w/${wsSlug}/telemetry/health?window=1h`)).status).toBe(
+			403,
+		);
+
+		// Non-admin workspace members are also forbidden.
 		expect((await member.request('GET', `/api/admin/v1/w/${wsSlug}/telemetry`)).status).toBe(403);
 		expect((await member.request('PUT', `/api/admin/v1/w/${wsSlug}/telemetry`, { mode: 'operational' })).status).toBe(
 			403,
 		);
+		expect((await member.request('GET', `/api/admin/v1/w/${wsSlug}/telemetry/health?window=1h`)).status).toBe(403);
 	});
 
 	it('lets workspace admins switch off outcomes telemetry down to operational and audits the change', async () => {

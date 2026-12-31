@@ -3,143 +3,11 @@
  * diagram showing how external connections, tables, reusable library assets (including shared data flows),
  * team/sign-in settings, and security & governance fit together. Every block navigates directly to its Admin section.
  */
-import { Box, Group, Paper, SimpleGrid, Stack, Text, Title, UnstyledButton } from '@mantine/core';
+import { Badge, Box, Group, Paper, SimpleGrid, Stack, Text, Title, UnstyledButton } from '@mantine/core';
 import { api } from '@sharablework/renderer';
-import {
-	IconActivity,
-	IconArrowsShuffle,
-	IconBooks,
-	IconCreditCard,
-	IconKey,
-	IconLock,
-	IconMail,
-	IconMap2,
-	IconPalette,
-	IconPlugConnected,
-	IconShieldLock,
-	IconTable,
-	IconTableShare,
-	IconUserShield,
-	IconUsers,
-} from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
-import type { ComponentType } from 'react';
 import { Link, useNavigate } from 'react-router';
-
-interface SectionSummary {
-	slug: string;
-	label: string;
-	description: string;
-	icon: ComponentType<{ size?: number; stroke?: number; style?: React.CSSProperties }>;
-}
-
-const SECTION_GROUPS: { title: string; items: SectionSummary[] }[] = [
-	{
-		title: 'Data & building blocks',
-		items: [
-			{
-				slug: 'tables',
-				label: 'Tables',
-				description: 'Native, live-connected, and synced tables across your apps.',
-				icon: IconTable,
-			},
-			{
-				slug: 'data-flows',
-				label: 'Data flows',
-				description: 'Derived tables built from other tables, app-owned or shared in the Library.',
-				icon: IconArrowsShuffle,
-			},
-			{
-				slug: 'communications',
-				label: 'Communications',
-				description: 'Email (Gmail) and meeting transcription (Google Meet) ingestion flows.',
-				icon: IconMail,
-			},
-			{
-				slug: 'connections',
-				label: 'Connections',
-				description: 'External systems like Salesforce, Sheets, Airtable, and SQL.',
-				icon: IconPlugConnected,
-			},
-			{
-				slug: 'library',
-				label: 'Library',
-				description: 'Reusable tables, data types, and data flows shared across multiple apps.',
-				icon: IconBooks,
-			},
-			{
-				slug: 'shared-tables',
-				label: 'Shared tables',
-				description: 'Tables shared between this workspace and others.',
-				icon: IconTableShare,
-			},
-		],
-	},
-	{
-		title: 'Workspace & team',
-		items: [
-			{
-				slug: 'appearance',
-				label: 'Appearance',
-				description: 'Workspace canvas, surround, and visual defaults.',
-				icon: IconPalette,
-			},
-			{
-				slug: 'members',
-				label: 'Members',
-				description: 'Invite people and manage workspace roles.',
-				icon: IconUsers,
-			},
-			{
-				slug: 'sign-in',
-				label: 'Sign-in',
-				description: 'Single sign-on (SSO) and directory provisioning.',
-				icon: IconKey,
-			},
-			{
-				slug: 'billing',
-				label: 'Billing',
-				description: 'Plan tier, 14-day trial, usage limits, invoices, and add-ons.',
-				icon: IconCreditCard,
-			},
-		],
-	},
-	{
-		title: 'Security & governance',
-		items: [
-			{
-				slug: 'secrets',
-				label: 'Secrets',
-				description: 'Encrypted credentials and API keys for functions and connectors.',
-				icon: IconLock,
-			},
-			{
-				slug: 'data-rules',
-				label: 'Data rules',
-				description: 'Sensitivity classification, masking, and sharing guardrails.',
-				icon: IconShieldLock,
-			},
-			{
-				slug: 'data-map',
-				label: 'Data map',
-				description: 'Where sensitive fields live and how they flow.',
-				icon: IconMap2,
-			},
-			{
-				slug: 'privacy',
-				label: 'Privacy requests',
-				description: 'Data export and erasure requests for individuals.',
-				icon: IconUserShield,
-			},
-			{
-				slug: 'health',
-				label: 'Health & telemetry',
-				description: 'App outcomes, friction, limit headroom, and telemetry privacy controls.',
-				icon: IconActivity,
-			},
-		],
-	},
-];
+import { PLATFORM_OPS_SECTION_GROUPS, WORKSPACE_ADMIN_SECTION_GROUPS } from './admin-sections.ts';
 
 function plural(n: number, one: string, many = `${one}s`): string {
 	return `${n} ${n === 1 ? one : many}`;
@@ -149,10 +17,12 @@ export function AdminOverviewPage({
 	ws,
 	workspaceName,
 	tableCount,
+	isPlatformAdmin = false,
 }: {
 	ws: string;
 	workspaceName: string;
 	tableCount: number;
+	isPlatformAdmin?: boolean;
 }) {
 	const navigate = useNavigate();
 	const root = `/w/${ws}/workspace`;
@@ -578,9 +448,9 @@ export function AdminOverviewPage({
 				</svg>
 			</Paper>
 
-			{/* Concise directory mirroring the sidebar groups */}
+			{/* Concise directory mirroring the workspace-scoped sidebar groups */}
 			<SimpleGrid cols={{ base: 1, md: 3 }} spacing="lg">
-				{SECTION_GROUPS.map((group) => (
+				{WORKSPACE_ADMIN_SECTION_GROUPS.map((group) => (
 					<Stack key={group.title} gap="xs">
 						<Text size="xs" fw={600} c="dimmed" tt="uppercase" style={{ letterSpacing: '0.04em' }}>
 							{group.title}
@@ -615,6 +485,57 @@ export function AdminOverviewPage({
 					</Stack>
 				))}
 			</SimpleGrid>
+
+			{/* Platform-level operations section, shown exclusively to configured platform operators */}
+			{isPlatformAdmin &&
+				PLATFORM_OPS_SECTION_GROUPS.map((group) => (
+					<Paper key={group.title} withBorder radius="md" p="md" className="sharable-platform-ops-panel">
+						<Stack gap="sm">
+							<Group justify="space-between" align="center" wrap="wrap" gap="xs">
+								<Group gap="xs" align="center">
+									<Text size="xs" fw={600} c="dimmed" tt="uppercase" style={{ letterSpacing: '0.04em' }}>
+										{group.title}
+									</Text>
+									<Badge size="xs" variant="light" color="grape" radius="sm">
+										Platform administrators only
+									</Badge>
+								</Group>
+								{group.description && (
+									<Text size="xs" c="dimmed">
+										{group.description}
+									</Text>
+								)}
+							</Group>
+							<SimpleGrid cols={{ base: 1, md: 3 }} spacing="sm">
+								{group.items.map((item) => {
+									const Icon = item.icon;
+									return (
+										<UnstyledButton
+											key={item.slug}
+											component={Link}
+											to={`${root}/${item.slug}`}
+											className="sharable-arch-link-card"
+										>
+											<Group gap="sm" wrap="nowrap" align="flex-start">
+												<Box mt={2} style={{ color: 'var(--mantine-color-dimmed)', flex: 'none' }}>
+													<Icon size={16} stroke={1.75} />
+												</Box>
+												<Stack gap={2} style={{ minWidth: 0 }}>
+													<Text size="sm" fw={600} lh={1.3}>
+														{item.label}
+													</Text>
+													<Text size="xs" c="dimmed" lh={1.4}>
+														{item.description}
+													</Text>
+												</Stack>
+											</Group>
+										</UnstyledButton>
+									);
+								})}
+							</SimpleGrid>
+						</Stack>
+					</Paper>
+				))}
 		</Stack>
 	);
 }

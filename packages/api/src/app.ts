@@ -52,7 +52,12 @@ import {
 } from './billing/index.ts';
 import { FAKE_AIRTABLE_PATH, FAKE_GOOGLE_PATH, FAKE_SALESFORCE_PATH } from './connectors.ts';
 import { type Env, jsonBody, requireMember, requireMemberOrVisitor, requireUser } from './context.ts';
-import { type FeedbackOpsConfig, opsFeedbackRoutes, workspaceFeedbackRoutes } from './feedback-routes.ts';
+import {
+	type FeedbackOpsConfig,
+	isPlatformOperatorEmail,
+	opsFeedbackRoutes,
+	workspaceFeedbackRoutes,
+} from './feedback-routes.ts';
 import { functionAiRoute, functionFetchRoute, functionFilesRoute, functionRoutes } from './function-routes.ts';
 import { identityAdminRoutes, scimRoutes } from './identity-routes.ts';
 import { clearLinkCookie, LINK_SESSION_SECONDS, linkCookie } from './link-session.ts';
@@ -398,8 +403,14 @@ export function createApp(
 		const u = c.get('user');
 		const link = c.get('link');
 		const workspaces = (await core.workspaces.listForUser(u.id)).filter((w) => !link || w.id === link.workspaceId);
+		const isPlatformAdmin = !link && isPlatformOperatorEmail(u.email, opts.ops);
 		return c.json(
-			{ user: u, workspaces, ...(link ? { link: { app: link.app, workspace: link.workspaceSlug } } : {}) },
+			{
+				user: u,
+				workspaces,
+				isPlatformAdmin,
+				...(link ? { link: { app: link.app, workspace: link.workspaceSlug } } : {}),
+			},
 			200,
 			{ 'cache-control': 'no-store' },
 		);
@@ -1180,12 +1191,26 @@ export function createApp(
 		await core.privacy.release(c.get('principal'), c.req.param('id'));
 		return c.body(null, 204);
 	});
+	const platformAdminOnly = (c: Context<Env>) => {
+		if (c.get('link') || !isPlatformOperatorEmail(c.get('user').email, opts.ops)) {
+			throw new ProblemError(
+				'forbidden',
+				'Platform administrator access is required to inspect or manage platform operations.',
+			);
+		}
+	};
 	// Privacy-preserving platform telemetry preferences, local health & payload inspector (ADR 0002, TELEMETRY.md).
-	admin.get('/telemetry', async (c) => c.json(await core.telemetry.status(c.get('principal'))));
-	admin.put('/telemetry', async (c) =>
-		c.json(await core.telemetry.setWorkspaceSettings(c.get('principal'), await jsonBody(c))),
-	);
+	// Gated to platform operators (SHARABLE_OPERATOR_EMAILS) because these views surface cross-domain platform health.
+	admin.get('/telemetry', async (c) => {
+		platformAdminOnly(c);
+		return c.json(await core.telemetry.status(c.get('principal')));
+	});
+	admin.put('/telemetry', async (c) => {
+		platformAdminOnly(c);
+		return c.json(await core.telemetry.setWorkspaceSettings(c.get('principal'), await jsonBody(c)));
+	});
 	admin.get('/telemetry/health', async (c) => {
+		platformAdminOnly(c);
 		const w = c.req.query('window');
 		const windowKey = w === '1h' || w === '7d' ? w : '24h';
 		return c.json(await core.telemetry.workspaceHealth(c.get('principal'), windowKey));

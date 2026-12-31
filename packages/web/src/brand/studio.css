@@ -611,6 +611,28 @@ body {
 	background: var(--mantine-color-default-hover);
 }
 
+/* Dedicated platform-operator section in Admin sidebar and overview (gated to SHARABLE_OPERATOR_EMAILS). */
+.sharable-platform-ops-nav {
+	margin-top: 4px;
+	padding: 10px 6px 6px;
+	border-radius: 12px;
+	border: 1px dashed rgb(168 50 155 / 0.28);
+	background: rgb(168 50 155 / 0.05);
+}
+:root[data-mantine-color-scheme="dark"] .sharable-platform-ops-nav {
+	border-color: rgb(217 142 245 / 0.3);
+	background: rgb(217 142 245 / 0.08);
+}
+.sharable-platform-ops-panel {
+	border-style: dashed;
+	border-color: rgb(168 50 155 / 0.32);
+	background: rgb(168 50 155 / 0.04);
+}
+:root[data-mantine-color-scheme="dark"] .sharable-platform-ops-panel {
+	border-color: rgb(217 142 245 / 0.32);
+	background: rgb(217 142 245 / 0.07);
+}
+
 /* Project cards below the hero on the workspace home. */
 .sharable-project-card {
 	display: flex;
