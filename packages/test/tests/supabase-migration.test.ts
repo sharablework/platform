@@ -122,4 +122,29 @@ describe('In-place Supabase migration from scanner handoff', () => {
 		const after = await ok(maker.request('GET', `/api/w/${ws}/apps/${appSlug}/preview/v1/customers`));
 		expect(after.items.length).toBe(5);
 	});
+
+	it('supports backend mode migration: auto-provisions external frontend CORS + OAuth 2.1 PKCE client alongside Lockdown SQL', async () => {
+		const backendHandoff = signScannerHandoffToken({ ...SAMPLE_HANDOFF, mode: 'backend' });
+		const inspected = await ok(
+			maker.request('GET', `/api/migrate/handoff?token=${encodeURIComponent(backendHandoff)}`),
+		);
+		expect(inspected.handoff.mode).toBe('backend');
+
+		const res = await ok(
+			maker.request('POST', admin('/migrations/execute'), {
+				handoffToken: backendHandoff,
+				connectionId,
+				appName: 'Acme Lovable Backend',
+				tables: ['customers'],
+				audience: 'workspace',
+				mode: 'backend',
+				frontendOrigin: 'https://acme-crm.lovable.app',
+			}),
+		);
+		expect(res.mode).toBe('backend');
+		expect(res.externalFrontend?.oauthClientId).toMatch(/^spa_/);
+		expect(res.externalFrontend?.allowedOrigins).toContain('https://acme-crm.lovable.app');
+		expect(res.externalFrontend?.openApiUrl).toContain('/openapi.json');
+		expect(res.lockdownSql).toContain('REVOKE ALL ON TABLE public."customers" FROM anon;');
+	});
 });

@@ -1,7 +1,10 @@
 /**
- * In-Place Supabase Migration Wizard (`/w/:ws/migrate` and `/migrate?handoff=…`):
- * Ports an existing Lovable / Bolt / v0 / Supabase app into Sharable while keeping customer data in place
- * in Supabase via `connectors/supabase`, then provides the Supabase Lockdown SQL to close public anon access.
+ * Dual-Mode In-Place Supabase Migration Wizard (`/w/:ws/migrate` and `/migrate?handoff=…&mode=backend|blocks`):
+ * - `backend` mode ("Keep Your Frontend, Lock Down Your Backend"): connects Supabase tables in place,
+ *   auto-provisions CORS + OAuth 2.1 PKCE, generates Supabase Lockdown SQL, and provides a copy-paste prompt +
+ *   `@sharablework/client` snippet for Lovable, v0, Bolt, Cursor, and Claude Code.
+ * - `blocks` mode ("Zero-Code Sharable Blocks"): connects Supabase tables in place and builds a governed
+ *   Sharable zero-code app + Data API + App MCP on the exact same Data Plane.
  */
 import {
 	Alert,
@@ -16,7 +19,9 @@ import {
 	Loader,
 	Paper,
 	PasswordInput,
+	SegmentedControl,
 	Select,
+	SimpleGrid,
 	Stack,
 	Text,
 	TextInput,
@@ -26,9 +31,11 @@ import { api } from '@sharablework/renderer';
 import {
 	IconArrowRight,
 	IconCheck,
+	IconCode,
 	IconCopy,
 	IconDatabase,
 	IconExternalLink,
+	IconLayoutGrid,
 	IconShieldCheck,
 	IconSparkles,
 } from '@tabler/icons-react';
@@ -36,8 +43,20 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router';
 import { trackGrowthEvent } from './growth-telemetry.ts';
-import { clearPendingHandoff, readPendingHandoff, readQueryHandoff } from './pending-handoff.ts';
+import {
+	clearPendingHandoff,
+	type MigrationMode,
+	readPendingHandoff,
+	readPendingMigrationMode,
+	readQueryHandoff,
+	readQueryMigrationMode,
+} from './pending-handoff.ts';
 import { canBuild, useMe } from './session.tsx';
+import {
+	buildClientSnippet,
+	buildFrontendToolPrompt,
+	type FrontendBuilderTool,
+} from './studio/external-frontend-prompts.ts';
 import { TopBreadcrumb, WorkspaceLogoLink, WorkspaceNav } from './WorkspaceChrome.tsx';
 
 interface BlueprintTable {
@@ -64,9 +83,22 @@ interface MigrationBlueprint {
 	scanSummary?: { grade: string; score: number; critical: number; high: number; medium: number };
 }
 
+interface ExternalFrontendSummary {
+	oauthClientId?: string;
+	allowedOrigins: string[];
+	redirectUris: string[];
+	resource: string;
+	apiBaseUrl: string;
+	openApiUrl: string;
+	mcpUrl: string;
+}
+
 interface ExecuteResult {
 	appSlug: string;
 	appName: string;
+	mode: MigrationMode;
+	allowedOrigins: string[];
+	redirectUris: string[];
 	connectionId: string;
 	installedTables: { nativeName: string; tableName: string; recordType: string; created: boolean }[];
 	validation: { ok: boolean; errors: { path?: string; message: string }[] };
@@ -75,6 +107,7 @@ interface ExecuteResult {
 	lockdownSql: string;
 	previewPath: string;
 	buildPath: string;
+	externalFrontend?: ExternalFrontendSummary;
 }
 
 interface ConnectionSummary {
@@ -85,6 +118,28 @@ interface ConnectionSummary {
 	status: string;
 }
 
+function defaultToolForPlatform(platform: string | undefined): FrontendBuilderTool {
+	const p = (platform ?? '').toLowerCase();
+	if (p.includes('v0') || p.includes('vercel')) return 'v0';
+	if (p.includes('bolt')) return 'bolt';
+	if (p.includes('cursor')) return 'cursor';
+	if (p.includes('claude')) return 'claude-code';
+	return 'lovable';
+}
+
+function originFromTarget(target: string | undefined): string {
+	if (!target) return '';
+	try {
+		const u = new URL(target);
+		if (u.protocol === 'https:' || (u.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(u.hostname))) {
+			return u.origin;
+		}
+	} catch {
+		// not a URL
+	}
+	return '';
+}
+
 export function MigratePage() {
 	const { ws = '' } = useParams();
 	const location = useLocation();
@@ -92,6 +147,10 @@ export function MigratePage() {
 	const workspace = me.data?.workspaces.find((w) => w.slug === ws || w.id === ws);
 	const builder = canBuild(workspace?.role);
 	const workspaceName = workspace?.name ?? ws;
+
+	const initialQueryMode = readQueryMigrationMode(location.search) ?? readPendingMigrationMode();
+	const [mode, setMode] = useState<MigrationMode>(initialQueryMode ?? 'backend');
+	const [modeExplicit, setModeExplicit] = useState<boolean>(Boolean(initialQueryMode));
 
 	const [handoffToken, setHandoffToken] = useState<string | undefined>(() => {
 		const q = readQueryHandoff(location.search);
@@ -103,7 +162,9 @@ export function MigratePage() {
 	const [supabaseUrl, setSupabaseUrl] = useState('');
 	const [serviceRoleKey, setServiceRoleKey] = useState('');
 	const [appName, setAppName] = useState('');
+	const [frontendOrigin, setFrontendOrigin] = useState('');
 	const [audience, setAudience] = useState<'workspace' | 'members' | 'private'>('workspace');
+	const [promptTool, setPromptTool] = useState<FrontendBuilderTool>('lovable');
 
 	const [blueprint, setBlueprint] = useState<MigrationBlueprint | null>(null);
 	const [selectedTables, setSelectedTables] = useState<string[]>([]);
@@ -123,11 +184,19 @@ export function MigratePage() {
 	useEffect(() => {
 		if (!handoffToken) return;
 		api
-			.get<{ blueprint: MigrationBlueprint }>(`/api/migrate/handoff?token=${encodeURIComponent(handoffToken)}`)
+			.get<{ handoff?: { mode?: MigrationMode; target?: string }; blueprint: MigrationBlueprint }>(
+				`/api/migrate/handoff?token=${encodeURIComponent(handoffToken)}`,
+			)
 			.then((res) => {
 				setBlueprint(res.blueprint);
 				if (res.blueprint.appName) setAppName(res.blueprint.appName);
 				if (res.blueprint.supabaseUrl) setSupabaseUrl(res.blueprint.supabaseUrl);
+				if (!modeExplicit && res.handoff?.mode) {
+					setMode(res.handoff.mode);
+				}
+				const targetOrigin = originFromTarget(res.handoff?.target);
+				if (targetOrigin) setFrontendOrigin((prev) => prev || targetOrigin);
+				setPromptTool(defaultToolForPlatform(res.blueprint.platform));
 				setSelectedTables(res.blueprint.tables.map((t) => t.nativeName));
 				trackGrowthEvent(
 					'scanner_handoff_landed',
@@ -182,6 +251,8 @@ export function MigratePage() {
 				...(appName.trim() ? { appName: appName.trim() } : {}),
 				...(selectedTables.length ? { tables: selectedTables } : {}),
 				audience,
+				mode,
+				...(mode === 'backend' && frontendOrigin.trim() ? { frontendOrigin: frontendOrigin.trim() } : {}),
 			});
 			setExecuted(res);
 			trackGrowthEvent(
@@ -190,6 +261,7 @@ export function MigratePage() {
 					platform: res.blueprint.platform,
 					installed_table_count: res.installedTables.length,
 					audience,
+					mode,
 					from_handoff: Boolean(handoffToken),
 				},
 				me.data?.user.id,
@@ -205,12 +277,37 @@ export function MigratePage() {
 		setSelectedTables((prev) => (prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name]));
 	};
 
+	const originBase = window.location.origin;
+	const executedPrompt = executed
+		? buildFrontendToolPrompt(promptTool, {
+				apiOrigin: originBase,
+				webOrigin: originBase,
+				workspace: ws,
+				app: executed.appSlug,
+				appName: executed.appName,
+				oauthClientId: executed.externalFrontend?.oauthClientId,
+				tables: executed.installedTables.map((t) => t.recordType),
+				isMigration: true,
+			})
+		: '';
+	const executedSnippet = executed
+		? buildClientSnippet({
+				apiOrigin: originBase,
+				webOrigin: originBase,
+				workspace: ws,
+				app: executed.appSlug,
+				appName: executed.appName,
+				oauthClientId: executed.externalFrontend?.oauthClientId,
+				tables: executed.installedTables.map((t) => t.recordType),
+			})
+		: '';
+
 	return (
 		<Stack mih="100vh" gap={0} className="sharable-surround" px={12} pb={24}>
 			<Group h={60} px="xs" justify="space-between" wrap="nowrap">
 				<Group gap="md" wrap="nowrap" style={{ minWidth: 0 }}>
 					<WorkspaceLogoLink ws={ws} />
-					<TopBreadcrumb items={[{ label: workspaceName, to: `/w/${ws}` }, { label: 'Port app' }]} />
+					<TopBreadcrumb items={[{ label: workspaceName, to: `/w/${ws}` }, { label: 'Lock down & migrate' }]} />
 				</Group>
 				<WorkspaceNav ws={ws} builder={builder} />
 			</Group>
@@ -220,16 +317,17 @@ export function MigratePage() {
 				radius={20}
 				className="sharable-preview-card"
 				p={{ base: 'md', sm: 'xl' }}
-				maw={920}
+				maw={940}
 				w="100%"
 				mx="auto"
 			>
 				<Stack gap="lg">
 					<div>
-						<Title order={2}>Port an existing app into Sharable</Title>
+						<Title order={2}>Put Sharable&apos;s Enterprise Layer in front of your app</Title>
 						<Text c="dimmed" size="sm" mt={4}>
-							Keep your Supabase data right where it lives. Sharable connects server-side with KMS encryption, generates
-							your governed app, REST API and App MCP, and gives you the Lockdown SQL to close public access.
+							Keep your Supabase data right where it lives. Keep your existing Lovable / v0 / Bolt / Cursor frontend on
+							Sharable&apos;s governed Data API, or use Sharable&apos;s zero-code blocks — both run on the same governed
+							Data Plane.
 						</Text>
 					</div>
 
@@ -237,7 +335,7 @@ export function MigratePage() {
 						<Alert color={blueprint.scanSummary.critical > 0 ? 'red' : 'blue'} icon={<IconShieldCheck size={18} />}>
 							Imported scan report (Grade <strong>{blueprint.scanSummary.grade}</strong>, {blueprint.scanSummary.score}
 							/100 · {blueprint.scanSummary.critical} critical, {blueprint.scanSummary.high} high findings). Connecting
-							Supabase below will bind these tables in place behind Sharable’s One Data Plane.
+							Supabase below binds these tables in place behind Sharable&apos;s One Data Plane.
 						</Alert>
 					)}
 
@@ -245,6 +343,76 @@ export function MigratePage() {
 
 					{!executed ? (
 						<>
+							{/* Dual-Mode Selector */}
+							<Stack gap="xs">
+								<Text fw={600} size="sm">
+									Choose how you want to run your frontend
+								</Text>
+								<SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
+									<Card
+										withBorder
+										radius="md"
+										p="md"
+										style={{
+											cursor: 'pointer',
+											borderColor: mode === 'backend' ? 'var(--mantine-primary-color-filled)' : undefined,
+											borderWidth: mode === 'backend' ? 2 : 1,
+										}}
+										onClick={() => {
+											setMode('backend');
+											setModeExplicit(true);
+										}}
+									>
+										<Stack gap={6}>
+											<Group justify="space-between" wrap="nowrap">
+												<Group gap="xs">
+													<IconCode size={18} />
+													<Text fw={600} size="sm">
+														Keep Your Frontend, Lock Down Your Backend
+													</Text>
+												</Group>
+												<Badge size="xs" variant="light" color="teal">
+													Recommended
+												</Badge>
+											</Group>
+											<Text size="xs" c="dimmed">
+												Keep your Lovable, v0, Bolt, or Cursor UI. Sharable connects Supabase in place, sets up CORS +
+												OAuth 2.1 PKCE, locks down anon access, and gives you a copy-paste prompt to swap onto{' '}
+												<Code>@sharablework/client</Code>.
+											</Text>
+										</Stack>
+									</Card>
+
+									<Card
+										withBorder
+										radius="md"
+										p="md"
+										style={{
+											cursor: 'pointer',
+											borderColor: mode === 'blocks' ? 'var(--mantine-primary-color-filled)' : undefined,
+											borderWidth: mode === 'blocks' ? 2 : 1,
+										}}
+										onClick={() => {
+											setMode('blocks');
+											setModeExplicit(true);
+										}}
+									>
+										<Stack gap={6}>
+											<Group gap="xs">
+												<IconLayoutGrid size={18} />
+												<Text fw={600} size="sm">
+													Use Sharable Zero-Code Blocks
+												</Text>
+											</Group>
+											<Text size="xs" c="dimmed">
+												Generate instant governed tables, boards, forms, dashboards, Slack Work Objects, and App MCP
+												directly inside Sharable — zero frontend code to maintain.
+											</Text>
+										</Stack>
+									</Card>
+								</SimpleGrid>
+							</Stack>
+
 							<Card withBorder radius="md" p="md">
 								<Stack gap="sm">
 									<Group justify="space-between">
@@ -285,7 +453,7 @@ export function MigratePage() {
 										</Group>
 									)}
 
-									<Group grow>
+									<Group grow align="flex-start">
 										<TextInput
 											label="App name in Sharable"
 											placeholder="Acme Sales CRM"
@@ -303,6 +471,16 @@ export function MigratePage() {
 											onChange={(v) => setAudience((v as 'workspace' | 'members' | 'private') ?? 'workspace')}
 										/>
 									</Group>
+
+									{mode === 'backend' && (
+										<TextInput
+											label="External frontend origin (CORS & OAuth PKCE)"
+											description="Auto-configures strict CORS and an app-scoped OAuth 2.1 PKCE client for this origin (you can add more origins like http://localhost:5173 later in Studio → Connect & API)."
+											placeholder="https://your-app.lovable.app"
+											value={frontendOrigin}
+											onChange={(e) => setFrontendOrigin(e.currentTarget.value)}
+										/>
+									)}
 
 									<Group justify="flex-end" mt="xs">
 										<Button
@@ -397,7 +575,9 @@ export function MigratePage() {
 											}
 											onClick={runExecute}
 										>
-											Create governed Sharable app
+											{mode === 'backend'
+												? 'Lock down backend & generate frontend handoff'
+												: 'Create governed Sharable app'}
 										</Button>
 									</Group>
 								</Stack>
@@ -408,14 +588,16 @@ export function MigratePage() {
 							<Alert color={executed.validation.ok ? 'teal' : 'yellow'} icon={<IconCheck size={18} />}>
 								<strong>{executed.appName}</strong> is ready with {executed.installedTables.length} live Supabase{' '}
 								{executed.installedTables.length === 1 ? 'table' : 'tables'} connected in place.{' '}
-								{executed.validation.ok
-									? 'All publish checks passed.'
-									: `${executed.validation.errors.length} draft checks need attention in Build with AI.`}
+								{executed.mode === 'backend'
+									? 'Publish this app to activate its governed Data API & CORS, then paste the prompt below into your frontend tool.'
+									: executed.validation.ok
+										? 'All publish checks passed.'
+										: `${executed.validation.errors.length} draft checks need attention in Build with AI.`}
 							</Alert>
 
 							<Group>
 								<Button component={Link} to={executed.buildPath} size="md" leftSection={<IconSparkles size={16} />}>
-									Continue in Build with AI
+									{executed.mode === 'backend' ? 'Review & Publish in Studio' : 'Continue in Build with AI'}
 								</Button>
 								<Button
 									component={Link}
@@ -428,13 +610,113 @@ export function MigratePage() {
 								</Button>
 							</Group>
 
+							{executed.mode === 'backend' && (
+								<>
+									<Card withBorder radius="md" p="md">
+										<Stack gap="sm">
+											<Group justify="space-between" align="center" wrap="wrap">
+												<div>
+													<Text fw={600}>1. Swap your frontend onto Sharable&apos;s governed Data API</Text>
+													<Text size="xs" c="dimmed">
+														Paste this prompt into Lovable, v0, Bolt, Cursor, or Claude Code to wire{' '}
+														<Code>@sharablework/client</Code> + OAuth 2.1 PKCE and remove direct Supabase anon queries.
+													</Text>
+												</div>
+												<CopyButton value={executedPrompt}>
+													{({ copied, copy }) => (
+														<Button
+															size="xs"
+															variant="light"
+															leftSection={copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
+															onClick={copy}
+														>
+															{copied ? 'Copied prompt' : 'Copy prompt'}
+														</Button>
+													)}
+												</CopyButton>
+											</Group>
+
+											{executed.externalFrontend && (
+												<SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+													{executed.externalFrontend.oauthClientId && (
+														<Paper withBorder p="xs" radius="sm">
+															<Text size="xs" c="dimmed">
+																OAuth 2.1 PKCE Client ID
+															</Text>
+															<Text size="xs" ff="monospace" truncate>
+																{executed.externalFrontend.oauthClientId}
+															</Text>
+														</Paper>
+													)}
+													<Paper withBorder p="xs" radius="sm">
+														<Text size="xs" c="dimmed">
+															Data API Base URL
+														</Text>
+														<Text size="xs" ff="monospace" truncate>
+															{executed.externalFrontend.apiBaseUrl}
+														</Text>
+													</Paper>
+												</SimpleGrid>
+											)}
+
+											<SegmentedControl
+												size="xs"
+												value={promptTool}
+												onChange={(v) => setPromptTool(v as FrontendBuilderTool)}
+												data={[
+													{ label: 'Lovable', value: 'lovable' },
+													{ label: 'v0', value: 'v0' },
+													{ label: 'Bolt', value: 'bolt' },
+													{ label: 'Cursor', value: 'cursor' },
+													{ label: 'Claude Code', value: 'claude-code' },
+												]}
+											/>
+
+											<Code block style={{ maxHeight: 240, overflow: 'auto', whiteSpace: 'pre-wrap' }}>
+												{executedPrompt}
+											</Code>
+										</Stack>
+									</Card>
+
+									<Card withBorder radius="md" p="md">
+										<Stack gap="sm">
+											<Group justify="space-between">
+												<div>
+													<Text fw={600}>
+														<Code>@sharablework/client</Code> quickstart snippet
+													</Text>
+													<Text size="xs" c="dimmed">
+														Drop into <Code>src/lib/sharable.ts</Code> (zero runtime dependencies).
+													</Text>
+												</div>
+												<CopyButton value={executedSnippet}>
+													{({ copied, copy }) => (
+														<Button
+															size="xs"
+															variant="light"
+															leftSection={copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
+															onClick={copy}
+														>
+															{copied ? 'Copied snippet' : 'Copy snippet'}
+														</Button>
+													)}
+												</CopyButton>
+											</Group>
+											<Code block>{executedSnippet}</Code>
+										</Stack>
+									</Card>
+								</>
+							)}
+
 							<Card withBorder radius="md" p="md">
 								<Stack gap="sm">
 									<Group justify="space-between">
 										<div>
-											<Text fw={600}>Final step: Lock down direct public access in Supabase</Text>
+											<Text fw={600}>
+												{executed.mode === 'backend' ? '2. ' : 'Final step: '}Lock down direct public access in Supabase
+											</Text>
 											<Text size="xs" c="dimmed">
-												Run this SQL in Supabase SQL Editor once you’ve verified your Sharable preview. It enables RLS
+												Run this SQL in Supabase SQL Editor once you&apos;ve verified your Sharable app. It enables RLS
 												and revokes direct anonymous PostgREST access while Sharable keeps working seamlessly.
 											</Text>
 										</div>

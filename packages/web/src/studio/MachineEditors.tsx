@@ -32,6 +32,8 @@ import { Floor2IdentityBanner } from '../design/Floor2ConfigShell.tsx';
 import { useDefinition } from '../design/useDefinition.ts';
 import { ApiKeysView } from './ApiKeysView.tsx';
 
+export { ExternalFrontendEditor } from './ExternalFrontendEditor.tsx';
+
 /** Above the editor of a block the workspace owns: changing it changes it for every app that uses it. */
 export function WorkspaceNote({ thing, usedBy }: { thing: string; usedBy?: string[] }) {
 	return (

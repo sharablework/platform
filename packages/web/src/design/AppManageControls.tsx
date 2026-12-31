@@ -64,7 +64,7 @@ import {
 import { BuildersDialog } from '../studio/BuildersDialog.tsx';
 import { ExplainView } from '../studio/ExplainView.tsx';
 import { GitHubLinkPanel } from '../studio/GitHubPanel.tsx';
-import { AiAssistantsEditor, DataApiEditor } from '../studio/MachineEditors.tsx';
+import { AiAssistantsEditor, DataApiEditor, ExternalFrontendEditor } from '../studio/MachineEditors.tsx';
 import { problemLines, useAssetLabel } from '../studio/problem.ts';
 import { SharingComplianceView } from '../studio/SharingComplianceView.tsx';
 import { SiteDomainsView } from '../studio/SiteDomainsView.tsx';
@@ -408,6 +408,11 @@ export function AppManageControls({
 
 						<Tabs.Panel value="connect">
 							<Stack gap="xl">
+								<Stack gap="xs">
+									<Title order={5}>Connect External Frontend</Title>
+									<ExternalFrontendEditor ws={ws} app={app} />
+								</Stack>
+								<Divider />
 								<Stack gap="xs">
 									<Title order={5}>Data API &amp; keys</Title>
 									<DataApiEditor ws={ws} app={app} />
